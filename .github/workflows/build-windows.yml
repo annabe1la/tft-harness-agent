@@ -1,0 +1,66 @@
+name: Build Windows x64 Release
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Pure-Rust CPUI Windows x64 Portable Zip
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install latest stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests on Windows
+        run: cargo test
+
+      - name: Build optimized Windows x64 executable
+        run: cargo build --release
+
+      - name: Assemble portable green package
+        shell: pwsh
+        run: |
+          $pkg = "dist/tft-harness-agent"
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Copy-Item "target/release/tft-harness-agent.exe" "$pkg/"
+          Copy-Item "README.md" "$pkg/"
+          Copy-Item "config.example.json" "$pkg/config.example.json"
+          Copy-Item "config.example.json" "$pkg/config.json"
+          Copy-Item -Recurse "data" "$pkg/data"
+          Copy-Item -Recurse "harness" "$pkg/harness"
+          Compress-Archive -Path "$pkg" -DestinationPath "tft-harness-agent-windows-x64.zip" -Force
+          Get-Item "tft-harness-agent-windows-x64.zip" | Format-List Name, Length
+
+      - name: Upload Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tft-harness-agent-windows-x64
+          path: tft-harness-agent-windows-x64.zip
+          retention-days: 30
+
+      - name: Publish / Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "v0.2.0-win64"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
+          } else {
+            gh release create $tag "tft-harness-agent-windows-x64.zip" `
+              --title "TFT Harness² v0.2.0 (Windows 64位纯Rust+CPUI免安装绿色版)" `
+              --notes "解压即用：双击 tft-harness-agent.exe 启动主控推演仪表盘与右上角鼠标穿透悬浮窗。已内置国服 2026.S19 全量 93 名弈子三维数值与 92 张头像预存库。"
+          }

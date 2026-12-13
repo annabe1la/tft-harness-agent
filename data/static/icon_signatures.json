@@ -1,0 +1,1014 @@
+[
+  {
+    "name": "伊莉丝",
+    "cost": 1,
+    "icon_file": "da_elise19.png",
+    "dhash": "585ac6c4c7cec8c3",
+    "avg_rgb": [
+      155.8,
+      124.1,
+      167.4
+    ]
+  },
+  {
+    "name": "佐伊",
+    "cost": 1,
+    "icon_file": "da_zoe19.png",
+    "dhash": "9716129a8e948183",
+    "avg_rgb": [
+      135.9,
+      138.0,
+      147.0
+    ]
+  },
+  {
+    "name": "凯南",
+    "cost": 1,
+    "icon_file": "da_kennen19.png",
+    "dhash": "0d4cdc9dfff979f3",
+    "avg_rgb": [
+      84.4,
+      82.9,
+      115.4
+    ]
+  },
+  {
+    "name": "凯隐",
+    "cost": 1,
+    "icon_file": "da_kayn19.png",
+    "dhash": "78ecc6debc333327",
+    "avg_rgb": [
+      176.4,
+      128.9,
+      112.4
+    ]
+  },
+  {
+    "name": "卡特琳娜",
+    "cost": 1,
+    "icon_file": "da_katarina19.png",
+    "dhash": "99d9878cc7c4f599",
+    "avg_rgb": [
+      126.2,
+      110.9,
+      118.6
+    ]
+  },
+  {
+    "name": "可酷伯",
+    "cost": 1,
+    "icon_file": "da_kobuko19.png",
+    "dhash": "13353221a182cc60",
+    "avg_rgb": [
+      101.7,
+      93.5,
+      110.8
+    ]
+  },
+  {
+    "name": "吉格斯",
+    "cost": 1,
+    "icon_file": "da_ziggs19.png",
+    "dhash": "8392988ed98fe6e9",
+    "avg_rgb": [
+      128.6,
+      101.9,
+      118.2
+    ]
+  },
+  {
+    "name": "塔里克",
+    "cost": 1,
+    "icon_file": "da_taric19.png",
+    "dhash": "0703e1610180c0a4",
+    "avg_rgb": [
+      153.0,
+      120.8,
+      89.8
+    ]
+  },
+  {
+    "name": "奥拉夫",
+    "cost": 1,
+    "icon_file": "da_olaf19.png",
+    "dhash": "1c7c3c3f1d5b2fff",
+    "avg_rgb": [
+      136.1,
+      59.0,
+      30.6
+    ]
+  },
+  {
+    "name": "妮蔻",
+    "cost": 1,
+    "icon_file": "da_neeko19.png",
+    "dhash": "2b7fcf9acec7879f",
+    "avg_rgb": [
+      166.7,
+      106.1,
+      120.8
+    ]
+  },
+  {
+    "name": "瑟提",
+    "cost": 1,
+    "icon_file": "da_sett19.png",
+    "dhash": "0d3c746666e6e2e1",
+    "avg_rgb": [
+      159.6,
+      124.3,
+      96.6
+    ]
+  },
+  {
+    "name": "纳尔",
+    "cost": 1,
+    "icon_file": "da_gnar19.png",
+    "dhash": "f2d2d9cd6f3707c7",
+    "avg_rgb": [
+      135.4,
+      90.8,
+      69.6
+    ]
+  },
+  {
+    "name": "芸阿娜",
+    "cost": 1,
+    "icon_file": "da_yunara19.png",
+    "dhash": "0b3ef6fededef9f8",
+    "avg_rgb": [
+      195.2,
+      134.1,
+      144.3
+    ]
+  },
+  {
+    "name": "莉莉娅",
+    "cost": 1,
+    "icon_file": "da_lillia19.png",
+    "dhash": "1f71ccdcce8dc391",
+    "avg_rgb": [
+      176.8,
+      105.8,
+      117.5
+    ]
+  },
+  {
+    "name": "韦鲁斯",
+    "cost": 1,
+    "icon_file": "da_varus19.png",
+    "dhash": "0f071b4f1bdbb763",
+    "avg_rgb": [
+      140.8,
+      76.0,
+      141.5
+    ]
+  },
+  {
+    "name": "伊泽瑞尔",
+    "cost": 2,
+    "icon_file": "da_ezreal19.png",
+    "dhash": "63e1c0c88e808183",
+    "avg_rgb": [
+      209.8,
+      153.4,
+      144.7
+    ]
+  },
+  {
+    "name": "俄洛伊",
+    "cost": 2,
+    "icon_file": "da_illaoi19.png",
+    "dhash": "fcceec7ee7ceeee2",
+    "avg_rgb": [
+      133.6,
+      101.1,
+      64.3
+    ]
+  },
+  {
+    "name": "内瑟斯",
+    "cost": 2,
+    "icon_file": "da_nasus19.png",
+    "dhash": "5f7bde9c9c99f1f0",
+    "avg_rgb": [
+      145.2,
+      92.3,
+      64.0
+    ]
+  },
+  {
+    "name": "卡尔萨斯",
+    "cost": 2,
+    "icon_file": "da_karthus19.png",
+    "dhash": "173a2e2c382c2d61",
+    "avg_rgb": [
+      151.8,
+      104.2,
+      96.4
+    ]
+  },
+  {
+    "name": "卡蜜尔",
+    "cost": 2,
+    "icon_file": "da_camille19.png",
+    "dhash": "030527252dc9597d",
+    "avg_rgb": [
+      109.4,
+      98.2,
+      144.1
+    ]
+  },
+  {
+    "name": "卢锡安",
+    "cost": 2,
+    "icon_file": "da_lucian19.png",
+    "dhash": "c4ccccd5cdabb3d3",
+    "avg_rgb": [
+      116.0,
+      59.0,
+      88.0
+    ]
+  },
+  {
+    "name": "古拉加斯",
+    "cost": 2,
+    "icon_file": "da_gragas19.png",
+    "dhash": "008b8ea7f95cf8f3",
+    "avg_rgb": [
+      179.5,
+      116.8,
+      120.0
+    ]
+  },
+  {
+    "name": "奇亚娜",
+    "cost": 2,
+    "icon_file": "da_qiyana19.png",
+    "dhash": "17b3ace0e070fbd9",
+    "avg_rgb": [
+      112.1,
+      142.8,
+      174.1
+    ]
+  },
+  {
+    "name": "安妮",
+    "cost": 2,
+    "icon_file": "da_annie19.png",
+    "dhash": "78f2f6fede9abe70",
+    "avg_rgb": [
+      170.7,
+      122.6,
+      155.5
+    ]
+  },
+  {
+    "name": "崔丝塔娜",
+    "cost": 2,
+    "icon_file": "da_tristana19.png",
+    "dhash": "74587c7e3f1e0ebe",
+    "avg_rgb": [
+      116.4,
+      84.3,
+      116.8
+    ]
+  },
+  {
+    "name": "拉克丝",
+    "cost": 2,
+    "icon_file": "da_lux19.png",
+    "dhash": "9d3c4ecedc97078f",
+    "avg_rgb": [
+      189.1,
+      144.2,
+      136.6
+    ]
+  },
+  {
+    "name": "烈娜塔·戈拉斯克",
+    "cost": 2,
+    "icon_file": "da_renataglasc19.png",
+    "dhash": "cf8f8e1c2e2f2171",
+    "avg_rgb": [
+      157.5,
+      123.3,
+      119.9
+    ]
+  },
+  {
+    "name": "璐璐",
+    "cost": 2,
+    "icon_file": "da_lulu19.png",
+    "dhash": "03e164c7c7c3cac7",
+    "avg_rgb": [
+      100.0,
+      104.9,
+      117.0
+    ]
+  },
+  {
+    "name": "艾希",
+    "cost": 2,
+    "icon_file": "da_ashe19.png",
+    "dhash": "743c2834c6cee562",
+    "avg_rgb": [
+      142.4,
+      143.4,
+      165.7
+    ]
+  },
+  {
+    "name": "莎弥拉",
+    "cost": 2,
+    "icon_file": "da_samira19.png",
+    "dhash": "fe7f7f2e3f6f7b3d",
+    "avg_rgb": [
+      136.6,
+      111.0,
+      105.9
+    ]
+  },
+  {
+    "name": "萨勒芬妮",
+    "cost": 2,
+    "icon_file": "da_seraphine19_indie.png",
+    "dhash": "61850303060a0603",
+    "avg_rgb": [
+      189.4,
+      104.1,
+      132.5
+    ]
+  },
+  {
+    "name": "贾克斯",
+    "cost": 2,
+    "icon_file": "da_jax19.png",
+    "dhash": "7fe7c305255b8723",
+    "avg_rgb": [
+      128.6,
+      118.3,
+      107.0
+    ]
+  },
+  {
+    "name": "雷克顿",
+    "cost": 2,
+    "icon_file": "da_renekton19.png",
+    "dhash": "070e1cf8e3cf9c1d",
+    "avg_rgb": [
+      115.5,
+      177.7,
+      172.4
+    ]
+  },
+  {
+    "name": "伊芙琳",
+    "cost": 3,
+    "icon_file": "da_evelynn19.png",
+    "dhash": "797056dacc642824",
+    "avg_rgb": [
+      217.1,
+      142.9,
+      116.0
+    ]
+  },
+  {
+    "name": "佛耶戈",
+    "cost": 3,
+    "icon_file": "da_viego19.png",
+    "dhash": "0d0f3f2d2accc076",
+    "avg_rgb": [
+      144.9,
+      77.4,
+      68.5
+    ]
+  },
+  {
+    "name": "加里奥",
+    "cost": 3,
+    "icon_file": "da_galio19.png",
+    "dhash": "fcbc9c9cbcf02039",
+    "avg_rgb": [
+      96.7,
+      83.2,
+      123.9
+    ]
+  },
+  {
+    "name": "卡莎",
+    "cost": 3,
+    "icon_file": "da_kaisa19.png",
+    "dhash": "0e1e1f5d8f2fedc9",
+    "avg_rgb": [
+      177.1,
+      119.7,
+      120.8
+    ]
+  },
+  {
+    "name": "奎桑提",
+    "cost": 3,
+    "icon_file": "da_ksante19.png",
+    "dhash": "39ecccc448a992c0",
+    "avg_rgb": [
+      174.2,
+      138.1,
+      96.5
+    ]
+  },
+  {
+    "name": "巴德",
+    "cost": 3,
+    "icon_file": "da_bard19.png",
+    "dhash": "0980f031535b6e63",
+    "avg_rgb": [
+      136.8,
+      83.6,
+      90.3
+    ]
+  },
+  {
+    "name": "布隆",
+    "cost": 3,
+    "icon_file": "da_braum19.png",
+    "dhash": "3178d0f4e4cc789a",
+    "avg_rgb": [
+      221.2,
+      142.1,
+      97.3
+    ]
+  },
+  {
+    "name": "德莱文",
+    "cost": 3,
+    "icon_file": "da_draven19.png",
+    "dhash": "fcf8bcb4de6e2c19",
+    "avg_rgb": [
+      131.3,
+      87.7,
+      52.1
+    ]
+  },
+  {
+    "name": "提伯斯",
+    "cost": 3,
+    "icon_file": "da_tibbers19.png",
+    "dhash": "cfc787874f0bc773",
+    "avg_rgb": [
+      176.4,
+      94.3,
+      140.2
+    ]
+  },
+  {
+    "name": "斯维因",
+    "cost": 3,
+    "icon_file": "da_swain19.png",
+    "dhash": "0f0f1d3d1d7977c7",
+    "avg_rgb": [
+      139.5,
+      124.0,
+      187.0
+    ]
+  },
+  {
+    "name": "玛尔扎哈",
+    "cost": 3,
+    "icon_file": "da_malzahar19.png",
+    "dhash": "170360ecc0e0f075",
+    "avg_rgb": [
+      165.1,
+      158.8,
+      141.2
+    ]
+  },
+  {
+    "name": "艾克",
+    "cost": 3,
+    "icon_file": "da_ekko19.png",
+    "dhash": "707cf236342ce0e6",
+    "avg_rgb": [
+      85.4,
+      91.0,
+      121.2
+    ]
+  },
+  {
+    "name": "贝蕾亚",
+    "cost": 3,
+    "icon_file": "da_briar19.png",
+    "dhash": "4d1f2e7e9edcf973",
+    "avg_rgb": [
+      167.1,
+      91.7,
+      153.8
+    ]
+  },
+  {
+    "name": "赛娜",
+    "cost": 3,
+    "icon_file": "da_senna19.png",
+    "dhash": "3160f0f1e1dbf91d",
+    "avg_rgb": [
+      99.3,
+      108.3,
+      142.1
+    ]
+  },
+  {
+    "name": "辛德拉",
+    "cost": 3,
+    "icon_file": "da_syndra19.png",
+    "dhash": "e7ccfede9c1c786c",
+    "avg_rgb": [
+      123.5,
+      156.5,
+      164.7
+    ]
+  },
+  {
+    "name": "阿木木",
+    "cost": 3,
+    "icon_file": "da_amumu19.png",
+    "dhash": "e086a68ac2ccfcb8",
+    "avg_rgb": [
+      52.1,
+      79.5,
+      108.8
+    ]
+  },
+  {
+    "name": "亚索",
+    "cost": 4,
+    "icon_file": "da_yasuo19.png",
+    "dhash": "78e8e2e3f375fded",
+    "avg_rgb": [
+      107.5,
+      110.2,
+      165.9
+    ]
+  },
+  {
+    "name": "凯尔",
+    "cost": 4,
+    "icon_file": "da_kayle19.png",
+    "dhash": "1f1f3f3c3c7b7237",
+    "avg_rgb": [
+      167.9,
+      103.9,
+      99.1
+    ]
+  },
+  {
+    "name": "孙悟空",
+    "cost": 4,
+    "icon_file": "da_wukong19.png",
+    "dhash": "ec7e1aeb63f3333d",
+    "avg_rgb": [
+      183.4,
+      170.1,
+      147.7
+    ]
+  },
+  {
+    "name": "希瓦娜",
+    "cost": 4,
+    "icon_file": "da_shyvana19.png",
+    "dhash": "72c1e76bcfc7c1f0",
+    "avg_rgb": [
+      173.3,
+      122.7,
+      169.0
+    ]
+  },
+  {
+    "name": "悠米",
+    "cost": 4,
+    "icon_file": "da_yuumi19.png",
+    "dhash": "6c2c1c1f98dae8c7",
+    "avg_rgb": [
+      161.6,
+      108.3,
+      55.9
+    ]
+  },
+  {
+    "name": "扎克",
+    "cost": 4,
+    "icon_file": "da_zac19.png",
+    "dhash": "5c72707a7369781c",
+    "avg_rgb": [
+      111.5,
+      188.0,
+      212.8
+    ]
+  },
+  {
+    "name": "拉露恩",
+    "cost": 4,
+    "icon_file": "da_alune19.png",
+    "dhash": "f89e46272f1eccf8",
+    "avg_rgb": [
+      117.1,
+      83.5,
+      87.3
+    ]
+  },
+  {
+    "name": "格雷福斯",
+    "cost": 4,
+    "icon_file": "da_graves19.png",
+    "dhash": "397064787870e0c0",
+    "avg_rgb": [
+      93.6,
+      132.4,
+      160.0
+    ]
+  },
+  {
+    "name": "梅尔",
+    "cost": 4,
+    "icon_file": "da_mel19.png",
+    "dhash": "9e3872c6ce7c1c5c",
+    "avg_rgb": [
+      76.5,
+      58.3,
+      48.4
+    ]
+  },
+  {
+    "name": "洛克",
+    "cost": 4,
+    "icon_file": "da_locke19.png",
+    "dhash": "63c383c3c363e3c3",
+    "avg_rgb": [
+      87.9,
+      77.0,
+      118.2
+    ]
+  },
+  {
+    "name": "烬",
+    "cost": 4,
+    "icon_file": "da_jhin19.png",
+    "dhash": "4f07397a6262f46d",
+    "avg_rgb": [
+      163.6,
+      126.8,
+      109.3
+    ]
+  },
+  {
+    "name": "盖伦",
+    "cost": 4,
+    "icon_file": "da_garen19.png",
+    "dhash": "3978ecbc848ecbcb",
+    "avg_rgb": [
+      115.7,
+      102.5,
+      142.5
+    ]
+  },
+  {
+    "name": "约里克",
+    "cost": 4,
+    "icon_file": "da_yorick19.png",
+    "dhash": "461cbcfcece2fabc",
+    "avg_rgb": [
+      120.5,
+      69.8,
+      62.7
+    ]
+  },
+  {
+    "name": "蕾欧娜",
+    "cost": 4,
+    "icon_file": "da_leona19.png",
+    "dhash": "0144c4c84841c042",
+    "avg_rgb": [
+      152.5,
+      86.4,
+      88.0
+    ]
+  },
+  {
+    "name": "薇恩",
+    "cost": 4,
+    "icon_file": "da_vayne19.png",
+    "dhash": "7cfcbcac9c8e8c99",
+    "avg_rgb": [
+      81.5,
+      50.1,
+      87.1
+    ]
+  },
+  {
+    "name": "金克丝",
+    "cost": 4,
+    "icon_file": "da_jinx19.png",
+    "dhash": "45041808060e4d35",
+    "avg_rgb": [
+      126.7,
+      121.3,
+      162.1
+    ]
+  },
+  {
+    "name": "锤石",
+    "cost": 4,
+    "icon_file": "da_thresh19.png",
+    "dhash": "12c6c7838286d03b",
+    "avg_rgb": [
+      115.7,
+      91.7,
+      97.1
+    ]
+  },
+  {
+    "name": "阿利斯塔",
+    "cost": 4,
+    "icon_file": "da_alistar19.png",
+    "dhash": "1d391fce6e28a823",
+    "avg_rgb": [
+      102.1,
+      74.3,
+      59.0
+    ]
+  },
+  {
+    "name": "阿狸",
+    "cost": 4,
+    "icon_file": "da_19_ahri.png",
+    "dhash": "9ecccccec6cd4b0b",
+    "avg_rgb": [
+      171.7,
+      99.3,
+      107.1
+    ]
+  },
+  {
+    "name": "阿萝拉",
+    "cost": 4,
+    "icon_file": "da_aurora19.png",
+    "dhash": "f3e7e3c9d8d2e7cf",
+    "avg_rgb": [
+      205.3,
+      132.9,
+      164.9
+    ]
+  },
+  {
+    "name": "霞",
+    "cost": 4,
+    "icon_file": "da_xayah19.png",
+    "dhash": "a5f1909082a08060",
+    "avg_rgb": [
+      172.7,
+      143.9,
+      118.9
+    ]
+  },
+  {
+    "name": "努努和威朗普",
+    "cost": 5,
+    "icon_file": "da_nunu19.png",
+    "dhash": "873366664e3e27c7",
+    "avg_rgb": [
+      129.6,
+      84.4,
+      98.7
+    ]
+  },
+  {
+    "name": "厄斐琉斯",
+    "cost": 5,
+    "icon_file": "da_aphelios19.png",
+    "dhash": "c4ccae9e9ece8ece",
+    "avg_rgb": [
+      117.0,
+      93.2,
+      89.8
+    ]
+  },
+  {
+    "name": "厄运小姐",
+    "cost": 5,
+    "icon_file": "da_missfortune19.png",
+    "dhash": "3e96232d0fcbca1a",
+    "avg_rgb": [
+      173.1,
+      94.5,
+      135.2
+    ]
+  },
+  {
+    "name": "塔莉垭",
+    "cost": 5,
+    "icon_file": "da_taliyah19.png",
+    "dhash": "5af8f0f4c08c9498",
+    "avg_rgb": [
+      78.7,
+      114.9,
+      111.7
+    ]
+  },
+  {
+    "name": "奈德丽",
+    "cost": 5,
+    "icon_file": "da_nidalee19.png",
+    "dhash": "63c36262237553c7",
+    "avg_rgb": [
+      141.9,
+      83.9,
+      62.6
+    ]
+  },
+  {
+    "name": "崔斯特",
+    "cost": 5,
+    "icon_file": "da_twistedfate19.png",
+    "dhash": "ebc646cd076e7263",
+    "avg_rgb": [
+      85.6,
+      68.7,
+      81.6
+    ]
+  },
+  {
+    "name": "弗拉基米尔",
+    "cost": 5,
+    "icon_file": "da_vladimir19.png",
+    "dhash": "76339b1fd79797f4",
+    "avg_rgb": [
+      100.6,
+      89.3,
+      104.6
+    ]
+  },
+  {
+    "name": "提莫",
+    "cost": 5,
+    "icon_file": "da_teemo19.png",
+    "dhash": "13120d2f0b83573d",
+    "avg_rgb": [
+      119.0,
+      97.1,
+      113.5
+    ]
+  },
+  {
+    "name": "李青",
+    "cost": 5,
+    "icon_file": "da_leesin19.png",
+    "dhash": "cf3c386d2c1c1c1d",
+    "avg_rgb": [
+      187.5,
+      170.1,
+      149.8
+    ]
+  },
+  {
+    "name": "格温",
+    "cost": 5,
+    "icon_file": "da_gwen19.png",
+    "dhash": "30705a0c0c0cc820",
+    "avg_rgb": [
+      139.6,
+      119.9,
+      195.0
+    ]
+  },
+  {
+    "name": "泽丽",
+    "cost": 5,
+    "icon_file": "da_zeri19.png",
+    "dhash": "0c4747838b25544a",
+    "avg_rgb": [
+      95.3,
+      95.5,
+      130.9
+    ]
+  },
+  {
+    "name": "派克",
+    "cost": 5,
+    "icon_file": "da_pyke19.png",
+    "dhash": "0f072c7090d16090",
+    "avg_rgb": [
+      72.3,
+      68.6,
+      131.0
+    ]
+  },
+  {
+    "name": "芮尔",
+    "cost": 5,
+    "icon_file": "da_rell19.png",
+    "dhash": "3f7feedefe773f19",
+    "avg_rgb": [
+      124.4,
+      96.4,
+      73.3
+    ]
+  },
+  {
+    "name": "莫德凯撒",
+    "cost": 5,
+    "icon_file": "da_mordekaiser19.png",
+    "dhash": "978e1a2ee56686c4",
+    "avg_rgb": [
+      126.9,
+      75.5,
+      52.8
+    ]
+  },
+  {
+    "name": "蒙多医生",
+    "cost": 5,
+    "icon_file": "da_drmundo19.png",
+    "dhash": "71bb78fefeede462",
+    "avg_rgb": [
+      83.1,
+      81.9,
+      105.7
+    ]
+  },
+  {
+    "name": "蔚",
+    "cost": 5,
+    "icon_file": "da_vi19.png",
+    "dhash": "2f4fccf3c3838270",
+    "avg_rgb": [
+      95.5,
+      89.0,
+      113.4
+    ]
+  },
+  {
+    "name": "迦娜",
+    "cost": 5,
+    "icon_file": "da_janna19.png",
+    "dhash": "2f5e7ef6deded898",
+    "avg_rgb": [
+      178.7,
+      144.3,
+      119.2
+    ]
+  },
+  {
+    "name": "阿卡丽",
+    "cost": 5,
+    "icon_file": "da_akalikda19.png",
+    "dhash": "8b1cd6975f9e3636",
+    "avg_rgb": [
+      174.7,
+      103.9,
+      115.3
+    ]
+  },
+  {
+    "name": "史密奇",
+    "cost": 7,
+    "icon_file": "da_smeech19.png",
+    "dhash": "c9de0f0dc6c7e2f2",
+    "avg_rgb": [
+      90.9,
+      70.5,
+      92.7
+    ]
+  },
+  {
+    "name": "娑娜",
+    "cost": 7,
+    "icon_file": "da_sona19.png",
+    "dhash": "4747c7879e86ccc3",
+    "avg_rgb": [
+      102.2,
+      144.2,
+      173.5
+    ]
+  },
+  {
+    "name": "洛",
+    "cost": 7,
+    "icon_file": "da_rakan19.png",
+    "dhash": "e3d0d0d8ce2860e1",
+    "avg_rgb": [
+      143.7,
+      119.0,
+      132.6
+    ]
+  },
+  {
+    "name": "纳什男爵",
+    "cost": 7,
+    "icon_file": "da_baronnashor19.png",
+    "dhash": "6d6fc757b7eee833",
+    "avg_rgb": [
+      118.6,
+      93.9,
+      74.9
+    ]
+  }
+]

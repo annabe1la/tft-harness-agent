@@ -1,0 +1,9 @@
+/target/
+config.json
+data/bin/
+data/roi_custom.json
+harness/backups/
+harness/evolution_history.json
+legacy_python/
+.DS_Store
+*.zip

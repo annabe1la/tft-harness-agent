@@ -1,0 +1,70 @@
+[
+  {
+    "id": "dead_card_sona_no_dup",
+    "description": "同行已持有 1 张 7 费娑娜且我方无英雄复制器，测试死卡一票否决护栏",
+    "mode": "three_star",
+    "expected_status": "RED",
+    "enemy_counts": {
+      "娑娜": 1
+    },
+    "board": {
+      "stage": "6-2",
+      "level": 10,
+      "gold": 92,
+      "hp": 45,
+      "shop_cards": ["李青", "娑娜", "阿卡丽", "格温", "塔莉垭"],
+      "active_traits": ["音乐总监", "合奏", "爵士乐"],
+      "augment_choices": [],
+      "self_high_cost_counts": {"娑娜": 6, "李青": 3},
+      "bench_compressed_copies": 0,
+      "sellable_board_gold": 35,
+      "duplicators": 0,
+      "unlocked_7_costs": ["娑娜"],
+      "target_three_star": "娑娜"
+    }
+  },
+  {
+    "id": "locked_7cost_smeech_lv9",
+    "description": "9级高经济但尚未完成史密奇 9 非独占羁绊解锁任务，测试 0% 概率未解锁阻断护栏",
+    "mode": "three_star",
+    "expected_status": "RED",
+    "enemy_counts": {},
+    "board": {
+      "stage": "5-3",
+      "level": 9,
+      "gold": 84,
+      "hp": 62,
+      "shop_cards": ["厄运小姐", "莫德凯撒", "迦娜", "蔚", "泽丽"],
+      "active_traits": ["爵士乐", "舞者", "五杀乐队"],
+      "augment_choices": [],
+      "self_high_cost_counts": {},
+      "bench_compressed_copies": 0,
+      "sellable_board_gold": 28,
+      "duplicators": 1,
+      "unlocked_7_costs": [],
+      "target_three_star": "史密奇"
+    }
+  },
+  {
+    "id": "all_in_green_rakan_lv10_with_dup",
+    "description": "10级单解锁纯净 7 费池追洛，已有 6 张 + 1 大妮蔻且资金充裕，测试梭哈窗口放行",
+    "mode": "three_star",
+    "expected_status": "GREEN",
+    "enemy_counts": {},
+    "board": {
+      "stage": "6-5",
+      "level": 10,
+      "gold": 88,
+      "hp": 18,
+      "shop_cards": ["洛", "奈德丽", "派克", "崔斯特", "提莫"],
+      "active_traits": ["幻翎BOYS", "编舞师"],
+      "augment_choices": [],
+      "self_high_cost_counts": {"洛": 6},
+      "bench_compressed_copies": 0,
+      "sellable_board_gold": 40,
+      "duplicators": 1,
+      "unlocked_7_costs": ["洛"],
+      "target_three_star": "洛"
+    }
+  }
+]

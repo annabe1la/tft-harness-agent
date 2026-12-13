@@ -1,8 +1,10 @@
 {
   "counts": {
+    "augments": 355,
     "champions": 93,
-    "icon_signatures": 93,
-    "newly_downloaded_icons": 1
+    "items": 172,
+    "newly_downloaded_icons": 0,
+    "traits": 49
   },
   "season": "2026.S19",
   "source": "gtimg_cn_official_rust",

@@ -8,16 +8,18 @@ mod economy;
 mod harness;
 mod kb;
 mod llm;
+mod matchmaking;
 mod meta_advisor;
 mod quest_solver;
 mod self_learner;
+mod sentinel;
 mod state;
 #[cfg(test)]
 mod tests;
 mod vision;
 
-use app::TftHarnessApp;
-use cpui::{Appearance, Color, Locale, Options, Theme};
+use app::{TftHarnessApp, hextech_dark_theme};
+use cpui::{Appearance, Locale, Options};
 use std::env;
 use std::path::PathBuf;
 
@@ -40,18 +42,15 @@ fn resolve_base_dir() -> PathBuf {
 fn main() -> Result<(), cpui::Error> {
     let base_dir = resolve_base_dir();
     let app_state = TftHarnessApp::new(base_dir);
+    let dark = hextech_dark_theme();
 
-    let accent = Color::hex(0x0284c7);
-    let options = Options::new("TFT Harness² — OP.GG大数据 + 第一性原理自进化参谋")
-        .size(1200, 810)
-        .min_size(880, 580)
+    let options = Options::new("TFT Harness² — 云顶之弈实时动态决策参谋")
+        .size(1160, 810)
+        .min_size(900, 600)
         .centered()
         .appearance(Appearance::Dark)
         .locale(Locale::zh_cn())
-        .themes(
-            Theme::light().with_accent(accent),
-            Theme::dark().with_accent(accent),
-        );
+        .themes(dark, dark);
 
     cpui::run(options, app_state)
 }

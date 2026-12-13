@@ -1,6 +1,6 @@
 [package]
 name = "tft-harness-agent"
-version = "0.4.1"
+version = "0.6.0"
 edition = "2024"
 description = "First-principles TFT tactical simulator, 3-star 5/7-cost calculator, and Harness2 native CPUI agent"
 
@@ -8,7 +8,7 @@ description = "First-principles TFT tactical simulator, 3-star 5/7-cost calculat
 cpui = { git = "https://github.com/DEEIX-AI/cpui.git" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "socks"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 xcap = "0.8"
 global-hotkey = "0.6"

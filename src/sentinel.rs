@@ -1,0 +1,177 @@
+use crate::kb::KnowledgeBase;
+use crate::matchmaking::MatchmakingTracker;
+use crate::state::BoardState;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PivotTriggerKind {
+    AugmentSelection,        // 2-1 / 3-2 / 4-2 海克斯强化三选一决策点
+    HighRollKeyCard,         // 商店提前白嫖高费核心 Key 牌
+    DryRollBailout,          // 花费重金仍未 D 到核心牌（非酋霉运止损变阵点）
+    LowHpSurvivalLine,       // 血量跌破 35HP 生死线或单轮惨败血入
+    OpponentThreeStarDenial, // 对手高危囤牌冲三星五费/七费，需紧急卡他牌
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PivotAlert {
+    pub kind: PivotTriggerKind,
+    pub title: String,
+    pub detail: String,
+    pub stage_tag: String,
+}
+
+/// 后台 0-Token 静默观察哨：平时不打扰玩家执行多回合剧本，仅在嗅探到颠覆性战术转折点时亮灯提醒（或按配置触发重排）
+#[derive(Debug, Clone, Default)]
+pub struct TacticalSentinel {
+    pub peak_gold_since_last_plan: i32,
+    pub hp_at_last_plan: i32,
+    pub active_alert: Option<PivotAlert>,
+    fired_keys: BTreeSet<String>,
+}
+
+impl TacticalSentinel {
+    pub fn reset_on_new_match(&mut self) {
+        self.peak_gold_since_last_plan = 0;
+        self.hp_at_last_plan = 100;
+        self.active_alert = None;
+        self.fired_keys.clear();
+    }
+
+    /// 当玩家刚刚主动问完 AI 生成了新剧本后，重置当前剧本基准线并清除旧提醒
+    pub fn mark_plan_refreshed(&mut self, board: &BoardState) {
+        self.peak_gold_since_last_plan = board.gold;
+        self.hp_at_last_plan = board.hp;
+        self.active_alert = None;
+    }
+
+    /// 判断当前是否处于“花大钱搜牌却没搜出二星主C”的非酋霉运状态
+    pub fn is_dry_roll_state(&self, board: &BoardState) -> Option<i32> {
+        let gold_spent = self.peak_gold_since_last_plan - board.gold;
+        let carry_still_weak = board.ally_units.is_empty()
+            || board
+                .ally_units
+                .iter()
+                .any(|u| (u.is_designated_carry || !u.items.is_empty()) && u.star < 2);
+        if board.level >= 6 && gold_spent >= 24 && board.gold <= 26 && carry_still_weak {
+            Some(gold_spent)
+        } else {
+            None
+        }
+    }
+
+    /// 每次静默抓帧或状态更新时运行（纯本地毫秒级判定，0 Token）
+    pub fn evaluate_triggers(
+        &mut self,
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        tracker: &MatchmakingTracker,
+        detected_augments: &[String],
+    ) -> Option<PivotAlert> {
+        if board.gold > self.peak_gold_since_last_plan {
+            self.peak_gold_since_last_plan = board.gold;
+        }
+        if self.hp_at_last_plan == 0 {
+            self.hp_at_last_plan = board.hp;
+        }
+
+        // 1. 对手偷追三星 5费/7费高危卡牌预警（最高紧急度）
+        let pred = tracker.predict_next_opponents();
+        if let Some(denial) = pred.denial_hold_alerts.first() {
+            let key = format!("denial:{denial}");
+            if self.fired_keys.insert(key) {
+                let alert = PivotAlert {
+                    kind: PivotTriggerKind::OpponentThreeStarDenial,
+                    title: "高危卡牌警报 · 对手正冲三星传说卡".into(),
+                    detail: denial.clone(),
+                    stage_tag: board.stage.clone(),
+                };
+                self.active_alert = Some(alert.clone());
+                return Some(alert);
+            }
+        }
+
+        // 2. 海克斯强化符文决策期（画面检出强化卡 或 刚进入 2-1 / 3-2 / 4-2）
+        let is_aug_stage = matches!(board.stage.as_str(), "2-1" | "3-2" | "4-2");
+        if !detected_augments.is_empty() || is_aug_stage {
+            let key = format!("aug:{}", board.stage);
+            if self.fired_keys.insert(key) {
+                let aug_desc = if detected_augments.is_empty() {
+                    format!("进入阶段 {} 海克斯强化节点", board.stage)
+                } else {
+                    format!("检出符文【{}】", detected_augments.join(" / "))
+                };
+                let alert = PivotAlert {
+                    kind: PivotTriggerKind::AugmentSelection,
+                    title: "战术转折点 · 海克斯强化期".into(),
+                    detail: format!("{aug_desc}：海克斯将决定后续路线，选定后按 Alt+1 重排多回合剧本"),
+                    stage_tag: board.stage.clone(),
+                };
+                self.active_alert = Some(alert.clone());
+                return Some(alert);
+            }
+        }
+
+        // 3. 运气不好 D 不到 Key 牌 —— 霉运止损变阵警报
+        if let Some(spent) = self.is_dry_roll_state(board) {
+            let key = format!("dryroll:{}", board.stage);
+            if self.fired_keys.insert(key) {
+                let alert = PivotAlert {
+                    kind: PivotTriggerKind::DryRollBailout,
+                    title: "搜牌止损警报 · D不到核心牌切勿上头搜干".into(),
+                    detail: format!(
+                        "本轮已花 {spent}G(仅余 {}G) 但核心主C仍未二星！严禁继续赌气搜光速八，按 Alt+1 获取装备兼容平替止损方案",
+                        board.gold
+                    ),
+                    stage_tag: board.stage.clone(),
+                };
+                self.active_alert = Some(alert.clone());
+                return Some(alert);
+            }
+        }
+
+        // 4. 天胡高费 Key 牌提前降临
+        for sname in &board.shop_cards {
+            if let Some(ch) = kb.get_champion(sname)
+                && ((board.level <= 6 && ch.cost >= 4)
+                    || (board.level == 7 && ch.cost >= 5)
+                    || ch.cost == 7)
+            {
+                let key = format!("highroll:{}:{}", board.level, ch.name);
+                if self.fired_keys.insert(key) {
+                    let alert = PivotAlert {
+                        kind: PivotTriggerKind::HighRollKeyCard,
+                        title: format!("天胡 Key 牌降临 · Lv.{} 刷出 {}费【{}】", board.level, ch.cost, ch.name),
+                        detail: format!(
+                            "提前白嫖核心大 C【{}】({}/{}羁绊)，原定过渡路线可大幅提上限，按 Alt+1 查看变阵剧本",
+                            ch.name,
+                            ch.traits.first().cloned().unwrap_or_default(),
+                            ch.traits.get(1).cloned().unwrap_or_default()
+                        ),
+                        stage_tag: board.stage.clone(),
+                    };
+                    self.active_alert = Some(alert.clone());
+                    return Some(alert);
+                }
+            }
+        }
+
+        // 5. 生存红线破位（血量跌破 35HP 或距上次剧本狂掉 >= 18HP）
+        let hp_drop = self.hp_at_last_plan - board.hp;
+        if (board.hp <= 34 && self.hp_at_last_plan > 34) || hp_drop >= 18 {
+            let key = format!("lowhp:{}", board.hp / 10);
+            if self.fired_keys.insert(key) {
+                let alert = PivotAlert {
+                    kind: PivotTriggerKind::LowHpSurvivalLine,
+                    title: format!("生存红线警报 · 仅剩 {}HP (累计掉血 -{}HP)", board.hp, hp_drop.max(0)),
+                    detail: "原定存50G慢拉人口剧本已有出局风险！建议按 Alt+1 立即切换为提质量锁血保命剧本".into(),
+                    stage_tag: board.stage.clone(),
+                };
+                self.active_alert = Some(alert.clone());
+                return Some(alert);
+            }
+        }
+
+        None
+    }
+}

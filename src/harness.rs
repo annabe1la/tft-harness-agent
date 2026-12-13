@@ -1,9 +1,10 @@
 use crate::combat_sim::{CombatMatchupReport, CombatSimulator};
 use crate::config::LlmConfig;
-use crate::economy::{ChaseStatus, EconomyEngine, ThreeStarReport};
+use crate::economy::{ChaseStatus, ContestedAction, EconomyEngine, ThreeStarReport};
 use crate::kb::KnowledgeBase;
 use crate::llm::LlmClient;
-use crate::meta_advisor::{DualBrainMetaReport, MetaAdvisor, StrategyPhase};
+use crate::matchmaking::{MatchmakingTracker, NextOpponentPrediction};
+use crate::meta_advisor::{DynamicMetaReport, MetaAdvisor, TurnMilestone};
 use crate::quest_solver::{QuestSolver, SpecialQuestInsight};
 use crate::state::{BoardState, ScoutLedger};
 use serde::{Deserialize, Serialize};
@@ -14,10 +15,18 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TacticalAdvice {
-    pub overlay_lines: Vec<String>,
+    /// 询问触发时的阶段与玩家问题记录
+    pub asked_question: Option<String>,
+    /// 板块 1：核心解惑与战略定调
+    pub primary_goal_badge: String,
+    pub primary_goal_detail: String,
+    /// 板块 2：未来 3~5 回合分步时间轴剧本
+    pub timeline_steps: Vec<TurnMilestone>,
+    /// 板块 3 附加：If-Then 动态应变与非酋止损分支
+    pub if_then_branches: Vec<String>,
+    /// 战力与追三状态徽章
+    pub winrate_headline: String,
     pub three_star_badge: String,
-    pub matchup_badge: String,
-    pub detail_report: String,
     pub engine_source: String,
     pub guardrail_violations: Vec<String>,
 }
@@ -25,15 +34,14 @@ pub struct TacticalAdvice {
 impl Default for TacticalAdvice {
     fn default() -> Self {
         Self {
-            overlay_lines: vec![
-                "Alt+1 双擎推演(OPGG罗盘+物理模拟)".into(),
-                "Alt+2 切对手视角0-Token巡视记牌".into(),
-                "Alt+3 追三星五费/七费 P80 精算".into(),
-            ],
-            three_star_badge: "⚪ 待评估追三目标".into(),
-            matchup_badge: "⚖️ 双擎(OP.GG+物理)已就绪".into(),
-            detail_report: "后台已启动全自动版本数值 Diff 与 OP.GG 百万场环境同步；局内按 Alt+1 即可获取实时推演并自动从跨回合掉血偏差中学习进化。".into(),
-            engine_source: "OP.GG大数据先验 + 第一性原理物理引擎".into(),
+            asked_question: None,
+            primary_goal_badge: "按需问策待命".into(),
+            primary_goal_detail: "平时零打扰静默记录交战对手；当你对路线/海克斯/D不到牌有疑惑时，按 Alt+1 快问或 Alt+Q 带问题问 AI 生成多回合剧本".into(),
+            timeline_steps: Vec::new(),
+            if_then_branches: Vec::new(),
+            winrate_headline: "第一性原理物理引擎就绪".into(),
+            three_star_badge: String::new(),
+            engine_source: "多回合动态剧本 + 对手行为学习引擎".into(),
             guardrail_violations: Vec::new(),
         }
     }
@@ -45,42 +53,73 @@ pub struct FullAnalysisBundle {
     pub three_star: Option<ThreeStarReport>,
     pub matchup: CombatMatchupReport,
     pub quests: Vec<SpecialQuestInsight>,
-    pub meta_report: DualBrainMetaReport,
+    pub meta_report: DynamicMetaReport,
+    pub next_opponent: NextOpponentPrediction,
 }
 
 pub struct HarnessEngine;
 
 impl HarnessEngine {
+    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_instant_local(
         kb: &KnowledgeBase,
         board: &BoardState,
         ledger: &ScoutLedger,
+        tracker: &MatchmakingTracker,
         learned_offsets: &BTreeMap<String, f32>,
+        dry_roll_gold_spent: Option<i32>,
+        user_question: Option<&str>,
     ) -> (
         Option<ThreeStarReport>,
         CombatMatchupReport,
         Vec<SpecialQuestInsight>,
-        DualBrainMetaReport,
+        NextOpponentPrediction,
+        DynamicMetaReport,
     ) {
         let three_star = EconomyEngine::evaluate_three_star(kb, board, ledger);
         let matchup = CombatSimulator::simulate_matchup(kb, board);
         let quests = QuestSolver::solve_active_quests(kb, board, &matchup);
-        let meta_report = MetaAdvisor::evaluate(kb, board, ledger, learned_offsets);
-        (three_star, matchup, quests, meta_report)
+        let next_opponent = tracker.predict_next_opponents();
+        let meta_report = MetaAdvisor::evaluate_dynamic(
+            kb,
+            board,
+            ledger,
+            learned_offsets,
+            three_star.as_ref(),
+            &matchup,
+            &quests,
+            &next_opponent,
+            dry_roll_gold_spent,
+            user_question,
+        );
+        (three_star, matchup, quests, next_opponent, meta_report)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn run_full_analysis(
         base_dir: &Path,
         kb: &KnowledgeBase,
         llm_cfg: &LlmConfig,
+        proxy_url: &str,
         board: &BoardState,
         ledger: &ScoutLedger,
+        tracker: &MatchmakingTracker,
         learned_offsets: &BTreeMap<String, f32>,
+        dry_roll_gold_spent: Option<i32>,
+        user_question: Option<&str>,
         image_b64: Option<&str>,
     ) -> FullAnalysisBundle {
-        let (three_star, matchup, quests, meta_report) =
-            Self::evaluate_instant_local(kb, board, ledger, learned_offsets);
-        let pre_guardrails = Self::build_pre_guardrails(board, three_star.as_ref(), &quests, &meta_report);
+        let clean_q = user_question.map(str::trim).filter(|s| !s.is_empty());
+        let (three_star, matchup, quests, next_opponent, meta_report) = Self::evaluate_instant_local(
+            kb,
+            board,
+            ledger,
+            tracker,
+            learned_offsets,
+            dry_roll_gold_spent,
+            clean_q,
+        );
+        let pre_guardrails = Self::build_pre_guardrails(board, three_star.as_ref(), &quests, &meta_report, &next_opponent);
 
         let mut used_llm = false;
         let raw_val = if LlmClient::is_configured(llm_cfg) {
@@ -93,34 +132,30 @@ impl HarnessEngine {
                 &matchup,
                 &quests,
                 &meta_report,
+                &next_opponent,
                 &pre_guardrails,
+                clean_q,
             );
             let img = if llm_cfg.vision_enabled { image_b64 } else { None };
-            match LlmClient::chat_json(llm_cfg, &sys_p, &usr_p, img) {
+            match LlmClient::chat_json(llm_cfg, proxy_url, &sys_p, &usr_p, img) {
                 Ok(v) => {
                     used_llm = true;
                     v
                 }
-                Err(err) => Self::build_deterministic_output(
-                    board,
-                    three_star.as_ref(),
-                    &matchup,
-                    &quests,
-                    &meta_report,
-                    Some(&err),
-                ),
+                Err(err) => Self::build_deterministic_output(&meta_report, clean_q, Some(&err)),
             }
         } else {
-            Self::build_deterministic_output(board, three_star.as_ref(), &matchup, &quests, &meta_report, None)
+            Self::build_deterministic_output(&meta_report, clean_q, None)
         };
 
         let source = if used_llm {
-            format!("双擎(OP.GG+物理) + LLM ({})", llm_cfg.model)
+            format!("多回合战术剧本引擎 + LLM ({})", llm_cfg.model)
         } else {
-            "双擎(OP.GG先验 + 第一性原理物理引擎)".to_string()
+            "本地多回合动态剧本 + 霉运止损物理引擎".to_string()
         };
 
-        let advice = Self::verify_and_sanitize(&raw_val, board, three_star.as_ref(), &matchup, source);
+        let mut advice = Self::verify_and_sanitize(&raw_val, board, three_star.as_ref(), &matchup, &meta_report, source);
+        advice.asked_question = clean_q.map(|s| s.to_string());
 
         FullAnalysisBundle {
             advice,
@@ -128,6 +163,7 @@ impl HarnessEngine {
             matchup,
             quests,
             meta_report,
+            next_opponent,
         }
     }
 
@@ -135,21 +171,30 @@ impl HarnessEngine {
         board: &BoardState,
         report: Option<&ThreeStarReport>,
         quests: &[SpecialQuestInsight],
-        meta_report: &DualBrainMetaReport,
+        meta_report: &DynamicMetaReport,
+        next_opp: &NextOpponentPrediction,
     ) -> Vec<String> {
-        let mut rules = Vec::new();
-        match meta_report.phase {
-            StrategyPhase::MacroOpggCompass => {
-                rules.push(
-                    "【阶段分权规则】当前处于前中期定阵期(<=4-3)：宏观定方向必须优先参考【OP.GG 百万场统计契合路线】的过渡体系与主C核心装，避免推荐低胜率陷阱阵容；当前回合站位与穿透参考物理账单。"
-                        .into(),
-                );
-            }
-            StrategyPhase::MicroFirstPrinciples => {
-                rules.push(
-                    "【阶段分权规则】当前处于中后期决胜/特殊任务/追三期：严禁死套固定8人口毕业棋谱！一切换位、拆装与搜牌决策必须以【第一性原理物理对抗(EHP/TTC/防切入)】、【特殊棱彩任务求解】与【P80追三数学报告】为最高准则。"
-                        .into(),
-                );
+        let mut rules = vec![
+            "【多回合剧本原则】必须输出管用未来 3~5 个回合的分步时间轴计划与 If-Then 应变分支（含运气差 D 不到 Key 牌时的装备兼容平替止损路线），不要只谈当前一屏商店。".into(),
+        ];
+
+        if meta_report.bailout_plan.is_urgent {
+            rules.push(format!(
+                "【非酋止损硬指令】玩家当前搜牌受阻，必须优先采纳装备兼容止损建议：{}",
+                meta_report.bailout_plan.advice
+            ));
+        }
+
+        for denial in &next_opp.denial_hold_alerts {
+            rules.push(format!("【对手行为卡牌指令】{denial}"));
+        }
+
+        if let Some(alert) = &meta_report.pool_alert {
+            match alert.action {
+                ContestedAction::PreemptRollNow | ContestedAction::LowCostPeakWindow | ContestedAction::PivotAway => {
+                    rules.push(format!("【动态卡池博弈硬指令】{}", alert.advice));
+                }
+                ContestedAction::SafePace => {}
             }
         }
 
@@ -193,8 +238,10 @@ impl HarnessEngine {
         report: Option<&ThreeStarReport>,
         matchup: &CombatMatchupReport,
         quests: &[SpecialQuestInsight],
-        meta_report: &DualBrainMetaReport,
+        meta_report: &DynamicMetaReport,
+        next_opp: &NextOpponentPrediction,
         guardrails: &[String],
+        user_question: Option<&str>,
     ) -> (String, String) {
         let harness_dir = base_dir.join("harness");
         let sys_tpl = fs::read_to_string(harness_dir.join("prompts").join("system.md")).unwrap_or_default();
@@ -205,6 +252,9 @@ impl HarnessEngine {
         for u in board.ally_units.iter().chain(board.enemy_units.iter()) {
             involved_champs.push(u.name.clone());
         }
+        for hu in &meta_report.priority_hold_units {
+            involved_champs.push(hu.name.clone());
+        }
         if let Some(r) = report {
             involved_champs.push(r.target_name.clone());
         }
@@ -212,10 +262,16 @@ impl HarnessEngine {
         let kb_facts = kb.build_fact_context(&involved_champs, &trait_names);
         let skills_md = Self::load_matching_skills(&harness_dir, &trait_names);
 
+        let q_block = match user_question {
+            Some(q) => format!("【玩家当前主动提出的核心疑惑（请优先正面解答！）】\n>>> {q}\n\n"),
+            None => String::new(),
+        };
+
         let user_prompt = format!(
-            "【硬护栏约束】\n{}\n\n【双擎阶段与 OP.GG 百万场大数据契合路线】\n{}\n\n【第一性原理战斗物理与 4x7 站位推演账单】\n{}\n\n【特殊羁绊与棱彩任务逆向求解】\n{}\n\n【经济与追三星五费/七费精算报告】\n{}\n\n【当前盘面与对手记牌快照】\n盘面: {}\n对手高费账本: {}\n\n{}\n\n【后台自动进化挂载的策略与对局自主学习经验】\n{}",
+            "{q_block}【硬护栏约束】\n{}\n\n【本地引擎预推演的多回合剧本与非酋止损平替方案】\n{}\n\n【全厅对手排除池与行为习惯侧写】\n{}\n\n【第一性原理战斗物理账单】\n{}\n\n【特殊棱彩任务求解】\n{}\n\n【追三星五费/七费数学报告】\n{}\n\n【当前盘面与存活同行记牌快照】\n盘面: {}\n同行记牌: {}\n\n{}\n\n【本赛季版本同步与本机自学习经验】\n{}",
             guardrails.join("\n"),
             serde_json::to_string_pretty(meta_report).unwrap_or_default(),
+            serde_json::to_string_pretty(next_opp).unwrap_or_default(),
             serde_json::to_string_pretty(matchup).unwrap_or_default(),
             serde_json::to_string_pretty(quests).unwrap_or_default(),
             serde_json::to_string_pretty(&report).unwrap_or_else(|_| "无".into()),
@@ -251,162 +307,71 @@ impl HarnessEngine {
     }
 
     fn build_deterministic_output(
-        board: &BoardState,
-        report: Option<&ThreeStarReport>,
-        matchup: &CombatMatchupReport,
-        quests: &[SpecialQuestInsight],
-        meta_report: &DualBrainMetaReport,
+        meta_report: &DynamicMetaReport,
+        user_question: Option<&str>,
         llm_err: Option<&str>,
     ) -> Value {
-        let mut lines = Vec::new();
-
-        // 按阶段分权生成悬浮窗首条核心指令
-        if meta_report.phase == StrategyPhase::MacroOpggCompass
-            && let Some(top) = meta_report.top_recommendations.first()
-        {
-            lines.push(format!(
-                "定阵方向：[{}] {}（均排 {:.2} / 大成 {:.2}）",
-                top.deck.op_tier, top.deck.name_cn, top.deck.avg_placement, top.deck.full_cap_avg_placement
-            ));
-        } else if let Some(q) = quests.first() {
-            lines.push(
-                q.solver_recommendations
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| q.readiness_badge.clone()),
-            );
-        } else if let Some(pos) = matchup.positioning_adjustments.first() {
-            lines.push(pos.clone());
+        let mut goal_detail = if let Some(q) = user_question {
+            format!("针对「{q}」：{}", meta_report.primary_goal.action_text)
         } else {
-            lines.push(format!(
-                "阶段 {} | Lv.{} | 第一性原理推演胜率 {:.0}%",
-                board.stage, board.level, matchup.win_probability_pct
-            ));
-        }
-
-        // 第 2 行：站位微调或过渡留牌
-        if meta_report.phase == StrategyPhase::MacroOpggCompass
-            && let Some(top) = meta_report.top_recommendations.first()
-        {
-            let trans = if board.level <= 6 {
-                &top.deck.early_units
-            } else {
-                &top.deck.middle_units
-            };
-            if !trans.is_empty() {
-                lines.push(format!("当前过渡留牌：{}", trans.join(" / ")));
-            }
-        }
-        if lines.len() < 2
-            && let Some(pos) = matchup.positioning_adjustments.first()
-        {
-            lines.push(pos.clone());
-        }
-
-        // 第 3 行：追三星五费/七费或巡视提醒
-        if let Some(rep) = report
-            && let Some(act) = rep.tactical_actions.first()
-        {
-            lines.push(act.clone());
-        } else {
-            lines.push("按 Alt+2 巡视对手视角：0-Token 更新对抗胜率与高费卡池生死线".into());
-        }
-
-        let mut detail = String::new();
-        if let Some(e) = llm_err {
-            detail.push_str(&format!("⚠️ AI 接口调用失败 ({e})，已由本地双擎直出推演：\n\n"));
-        }
-
-        detail.push_str(&format!(
-            "【零、双擎协同相位：{}】\n• {}\n",
-            meta_report.phase.label(),
-            meta_report.compass_headline
-        ));
-        for (idx, rec) in meta_report.top_recommendations.iter().take(2).enumerate() {
-            detail.push_str(&format!(
-                "  {}. [{}] {} (契合分 {:.1} | 均排 {:.2} / 大成 {:.2} | 吃鸡 {:.1}%): 核心 {}\n",
-                idx + 1,
-                rec.deck.op_tier,
-                rec.deck.name_cn,
-                rec.fit_score,
-                rec.deck.avg_placement,
-                rec.deck.full_cap_avg_placement,
-                rec.deck.win_rate_pct,
-                rec.core_build_summary
-            ));
-        }
-
-        detail.push_str(&format!("\n【一、战局胜负第一性原理推演】\n{}\n", matchup.verdict));
-        for r in &matchup.physics_reasons {
-            detail.push_str(&format!("  • {r}\n"));
-        }
-        for p in &matchup.positioning_adjustments {
-            detail.push_str(&format!("  • {p}\n"));
-        }
-
-        if !quests.is_empty() {
-            detail.push_str("\n【二、特殊羁绊与棱彩任务逆向求解】\n");
-            for q in quests {
-                detail.push_str(&format!("◆ {} -> {}\n", q.quest_title, q.readiness_badge));
-                if let Some(rk) = &q.blocker_or_risk {
-                    detail.push_str(&format!("  ⚠️ 风险/门槛: {rk}\n"));
-                }
-                for rec in &q.solver_recommendations {
-                    detail.push_str(&format!("  • {rec}\n"));
-                }
-            }
-        }
-
-        if let Some(rep) = report {
-            detail.push_str(&format!(
-                "\n【三、追三星 [{}] ({}费) 确定性数学精算】\n状态: {} | 池余 {}/{} | 购卡本金 {}G | 中位P50 {}G | 稳妥P80 {}G (现可用 {}G)\n升级vs搜牌: {}\n",
-                rep.target_name,
-                rep.cost,
-                rep.status.label(),
-                rep.pool_remaining_target,
-                rep.pool_size,
-                rep.unit_purchase_gold,
-                rep.p50_total_gold,
-                rep.p80_total_gold,
-                rep.total_available_gold,
-                rep.level_vs_roll_advice
-            ));
-            for act in &rep.tactical_actions {
-                detail.push_str(&format!("  • {act}\n"));
-            }
+            meta_report.primary_goal.action_text.clone()
+        };
+        if let Some(err) = llm_err {
+            goal_detail = format!("{goal_detail} (AI接口回退本地剧本引擎: {err})");
         }
 
         serde_json::json!({
-            "overlay_lines": lines,
-            "three_star_badge": "",
-            "detail_markdown": detail
+            "primary_goal_badge": meta_report.primary_goal.badge,
+            "primary_goal_detail": goal_detail,
+            "timeline_steps": meta_report.timeline_playbook,
+            "if_then_branches": meta_report.if_then_branches,
+            "three_star_badge": ""
         })
     }
 
     pub fn verify_and_sanitize(
         raw: &Value,
-        board: &BoardState,
+        _board: &BoardState,
         report: Option<&ThreeStarReport>,
         matchup: &CombatMatchupReport,
+        meta_report: &DynamicMetaReport,
         engine_source: String,
     ) -> TacticalAdvice {
         let mut violations = Vec::new();
-        let mut lines: Vec<String> = raw
-            .get("overlay_lines")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|x| x.as_str())
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
 
-        while lines.len() < 3 {
-            lines.push(format!("阶段{} 胜率推演 {:.0}%", board.stage, matchup.win_probability_pct));
+        let mut goal_badge = raw
+            .get("primary_goal_badge")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if goal_badge.is_empty() {
+            goal_badge = meta_report.primary_goal.badge.clone();
         }
-        lines.truncate(3);
+
+        let mut goal_detail = raw
+            .get("primary_goal_detail")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if goal_detail.is_empty() {
+            goal_detail = meta_report.primary_goal.action_text.clone();
+        }
+
+        let mut timeline_steps: Vec<TurnMilestone> = raw
+            .get("timeline_steps")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .filter(|v: &Vec<TurnMilestone>| !v.is_empty())
+            .unwrap_or_else(|| meta_report.timeline_playbook.clone());
+        timeline_steps.truncate(4);
+
+        let mut if_then_branches: Vec<String> = raw
+            .get("if_then_branches")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .filter(|v: &Vec<String>| !v.is_empty())
+            .unwrap_or_else(|| meta_report.if_then_branches.clone());
+        if_then_branches.truncate(3);
 
         let mut badge = raw
             .get("three_star_badge")
@@ -414,15 +379,14 @@ impl HarnessEngine {
             .unwrap_or("")
             .trim()
             .to_string();
-        let detail = raw
-            .get("detail_markdown")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
 
+        // 后置硬护栏校验：拦截任何违背 9 张卡池生死线或 7 费未解锁规则的模型幻觉
         if let Some(rep) = report {
-            let combined = format!("{} {} {}", lines.join(" "), badge, detail).replace(' ', "");
+            let timeline_flat: String = timeline_steps
+                .iter()
+                .map(|s| format!("{}{}", s.stage_window, s.action_plan))
+                .collect();
+            let combined = format!("{goal_badge} {goal_detail} {timeline_flat} {badge}").replace(' ', "");
             let blocked = !rep.is_mathematically_possible || (rep.cost == 7 && !rep.is_unlocked);
             if blocked {
                 for bad in [
@@ -436,41 +400,52 @@ impl HarnessEngine {
                     }
                 }
                 badge = if !rep.is_mathematically_possible {
-                    format!("🔴 {}已死卡禁搜", rep.target_name)
+                    format!(
+                        "【{}】已死卡禁追3★ (池余 {}/{})",
+                        rep.target_name, rep.pool_remaining_target, rep.pool_size
+                    )
                 } else {
-                    format!("🔴 {}未解锁(0%)", rep.target_name)
+                    format!("【{}】未完成解锁任务 (出率 0%)", rep.target_name)
                 };
                 if !violations.is_empty()
                     && let Some(first_safe) = rep.tactical_actions.first()
                 {
-                    lines[0] = first_safe.clone();
+                    goal_badge = "死卡阻断保护".into();
+                    goal_detail = first_safe.clone();
+                    timeline_steps = meta_report.timeline_playbook.clone();
                 }
             } else if badge.is_empty() {
                 badge = format!(
-                    "{} 追三星【{}】：池余 {}/{} 张 | 80%稳妥线 {}G（纯购卡本金 {}G）",
-                    rep.status.icon(),
+                    "追3★【{}】池余 {}/{} · P80稳妥线 {}G (可用 {}G)",
                     rep.target_name,
                     rep.pool_remaining_target,
                     rep.pool_size,
                     rep.p80_total_gold,
-                    rep.unit_purchase_gold
+                    rep.total_available_gold
                 );
             }
-        }
-        if badge.is_empty() {
-            badge = format!("Lv.{} | {}G 运营中", board.level, board.gold);
+        } else if let Some(alert) = &meta_report.pool_alert
+            && badge.is_empty()
+        {
+            badge = format!(
+                "卡池追踪【{}】({}费): 我方{}张 / 同行{}张 · 池余 {}/{}",
+                alert.unit_name, alert.cost, alert.self_copies, alert.enemy_copies, alert.pool_remaining, alert.pool_size
+            );
         }
 
-        let matchup_badge = format!(
-            "推演胜率 {:.0}% | 我方扛{:.1}s vs 敌扛{:.1}s",
+        let winrate_headline = format!(
+            "当前场面推演胜率 {:.0}% · 我方前排扛 {:.1}s vs 敌崩溃 {:.1}s",
             matchup.win_probability_pct, matchup.ally_frontline_ttc_sec, matchup.enemy_frontline_ttc_sec
         );
 
         TacticalAdvice {
-            overlay_lines: lines,
+            asked_question: None,
+            primary_goal_badge: goal_badge,
+            primary_goal_detail: goal_detail,
+            timeline_steps,
+            if_then_branches,
+            winrate_headline,
             three_star_badge: badge,
-            matchup_badge,
-            detail_report: if detail.is_empty() { matchup.verdict.clone() } else { detail },
             engine_source,
             guardrail_violations: violations,
         }

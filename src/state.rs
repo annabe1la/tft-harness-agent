@@ -58,6 +58,14 @@ impl UnitInstance {
             is_designated_carry: false,
         }
     }
+
+    pub fn copies_equivalent(&self) -> i32 {
+        match self.star {
+            1 => 1,
+            2 => 3,
+            _ => 9,
+        }
+    }
 }
 
 /// 玩家当前盘面全维快照
@@ -72,6 +80,8 @@ pub struct BoardState {
     pub duplicators: i32,
     pub bench_compressed_copies: i32,
     pub shop_cards: Vec<String>,
+    #[serde(default)]
+    pub bench_units: Vec<String>,
     pub active_traits: BTreeMap<String, u8>, // 羁绊名 -> 激活人数
     pub active_augments: Vec<String>,
     pub unlocked_7_costs: Vec<String>,
@@ -81,60 +91,56 @@ pub struct BoardState {
     pub ally_units: Vec<UnitInstance>,
     /// 当前巡视锁定的主要对手棋盘参战单位列表
     pub enemy_units: Vec<UnitInstance>,
-    /// 当前正在追踪的特殊棱彩/解锁任务（如 "五杀乐队" / "真实伤害:需控败" / "真实伤害:需必胜" / "心之钢" / "K/DA"）
+    /// 当前正在追踪的特殊棱彩/解锁任务
     pub active_special_quest: String,
     pub quest_require_loss_this_turn: bool,
 }
 
+impl BoardState {
+    /// 统一聚合我方场上单位星级折算张数 + 备战席散牌 + 记牌账本中的全费级持有张数
+    pub fn owned_unit_copies(&self) -> BTreeMap<String, i32> {
+        let mut counts: BTreeMap<String, i32> = BTreeMap::new();
+        for u in &self.ally_units {
+            *counts.entry(u.name.clone()).or_insert(0) += u.copies_equivalent();
+        }
+        for b in &self.bench_units {
+            *counts.entry(b.clone()).or_insert(0) += 1;
+        }
+        for (k, &v) in &self.self_high_cost_counts {
+            let entry = counts.entry(k.clone()).or_insert(0);
+            *entry = (*entry).max(v);
+        }
+        counts
+    }
+}
+
 impl Default for BoardState {
     fn default() -> Self {
-        let mut self_hc = BTreeMap::new();
-        self_hc.insert("洛".to_string(), 6);
-
-        let mut traits = BTreeMap::new();
-        traits.insert("幻翎BOYS".to_string(), 1);
-        traits.insert("编舞师".to_string(), 2);
-        traits.insert("五杀乐队".to_string(), 7);
-
-        let mut morde = UnitInstance::new("莫德凯撒", 2, BoardCellZone::FrontLeft);
-        morde.items = vec!["汲取剑".into(), "泰坦的坚决".into(), "珠光护手".into()];
-        morde.is_designated_carry = true;
-
-        let mut rakan = UnitInstance::new("洛", 2, BoardCellZone::FrontRight);
-        rakan.items = vec!["离子火花".into(), "狂徒铠甲".into()];
-
-        let mut gwen = UnitInstance::new("格温", 2, BoardCellZone::BackLeft);
-        gwen.items = vec!["蓝霸符".into(), "纳什之牙".into()];
-
-        let mut enemy_front = UnitInstance::new("蒙多医生", 2, BoardCellZone::FrontLeft);
-        enemy_front.items = vec!["棘刺背心".into(), "巨龙之爪".into()];
-        let mut enemy_carry = UnitInstance::new("厄斐琉斯", 2, BoardCellZone::BackRight);
-        enemy_carry.items = vec!["鬼索的狂暴之刃".into(), "无尽之刃".into()];
-
         Self {
-            stage: "5-5".to_string(),
-            level: 9,
-            gold: 76,
-            hp: 58,
-            xp_to_next_level_gold: 36,
-            sellable_board_gold: 32,
-            duplicators: 1,
+            stage: "1-1".to_string(),
+            level: 2,
+            gold: 0,
+            hp: 100,
+            xp_to_next_level_gold: 4,
+            sellable_board_gold: 0,
+            duplicators: 0,
             bench_compressed_copies: 0,
-            shop_cards: vec!["洛".into(), "莫德凯撒".into(), "李青".into(), "格温".into(), "阿卡丽".into()],
-            active_traits: traits,
-            active_augments: vec!["棱彩巡演：五杀乐队".into()],
-            unlocked_7_costs: vec!["洛".into()],
-            target_three_star: "洛".to_string(),
-            self_high_cost_counts: self_hc,
-            ally_units: vec![morde, rakan, gwen],
-            enemy_units: vec![enemy_front, enemy_carry],
-            active_special_quest: "五杀乐队".to_string(),
+            shop_cards: Vec::new(),
+            bench_units: Vec::new(),
+            active_traits: BTreeMap::new(),
+            active_augments: Vec::new(),
+            unlocked_7_costs: Vec::new(),
+            target_three_star: String::new(),
+            self_high_cost_counts: BTreeMap::new(),
+            ally_units: Vec::new(),
+            enemy_units: Vec::new(),
+            active_special_quest: String::new(),
             quest_require_loss_this_turn: false,
         }
     }
 }
 
-/// 全厅对手高费巡视记牌账本
+/// 全厅同行全费级（1~7费）巡视记牌账本（驱动低费/中费同行抢卡池博弈 + 高费 9 张生死线）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScoutLedger {
     pub enemy_counts: BTreeMap<String, i32>,
@@ -147,8 +153,14 @@ impl ScoutLedger {
         self.scout_snapshots = 0;
     }
 
+    #[cfg(test)]
     pub fn set_count(&mut self, name: &str, count: i32) {
-        let c = count.clamp(0, 9);
+        self.set_count_capped(name, count, 30);
+    }
+
+    #[cfg(test)]
+    pub fn set_count_capped(&mut self, name: &str, count: i32, max_pool: i32) {
+        let c = count.clamp(0, max_pool.max(9));
         if c == 0 {
             self.enemy_counts.remove(name);
         } else {
@@ -160,13 +172,9 @@ impl ScoutLedger {
         *self.enemy_counts.get(name).unwrap_or(&0)
     }
 
-    pub fn record_snapshot(&mut self, detected: &BTreeMap<String, i32>) {
-        for (k, &v) in detected {
-            if v > 0 {
-                let cur = self.get_count(k);
-                self.enemy_counts.insert(k.clone(), cur.max(v).min(9));
-            }
-        }
+    /// 由全厅存活对手独立持牌表同步重算（当某对手阵亡淘汰时，其持牌自动从共享账本中释放回流！）
+    pub fn sync_from_alive_opponents(&mut self, aggregated_alive: BTreeMap<String, i32>) {
+        self.enemy_counts = aggregated_alive;
         self.scout_snapshots += 1;
     }
 

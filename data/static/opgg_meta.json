@@ -4,11 +4,11 @@
     "name_cn": "古典乐 烬",
     "op_tier": "OP",
     "avg_placement": 3.68,
-    "full_cap_avg_placement": 2.69,
+    "full_cap_avg_placement": 2.7,
     "win_rate_pct": 21.0,
-    "top4_rate_pct": 64.9,
-    "pick_rate_pct": 7.27,
-    "total_matches": 7181680,
+    "top4_rate_pct": 64.8,
+    "pick_rate_pct": 7.29,
+    "total_matches": 7846315,
     "team_code": "0241544a40041140841943243a42a000TFTSet19",
     "early_units": [
       "卡特琳娜",
@@ -133,9 +133,9 @@
     "avg_placement": 3.92,
     "full_cap_avg_placement": 3.25,
     "win_rate_pct": 13.4,
-    "top4_rate_pct": 62.2,
+    "top4_rate_pct": 62.3,
     "pick_rate_pct": 4.53,
-    "total_matches": 7181680,
+    "total_matches": 7846315,
     "team_code": "0240244743044943743f442420435000TFTSet19",
     "early_units": [],
     "middle_units": [],
@@ -244,11 +244,11 @@
     "name_cn": "护卫 贾克斯",
     "op_tier": "OP",
     "avg_placement": 2.41,
-    "full_cap_avg_placement": 2.41,
+    "full_cap_avg_placement": 2.42,
     "win_rate_pct": 39.5,
     "top4_rate_pct": 87.9,
-    "pick_rate_pct": 2.99,
-    "total_matches": 7181680,
+    "pick_rate_pct": 3.03,
+    "total_matches": 7846315,
     "team_code": "0240f41340744a427411412438000000TFTSet19",
     "early_units": [
       "凯南",
@@ -361,12 +361,12 @@
     "id": "2c320cb44776580e054f3971e55568a3",
     "name_cn": "主宰 艾希",
     "op_tier": "S",
-    "avg_placement": 2.78,
+    "avg_placement": 2.77,
     "full_cap_avg_placement": 2.95,
     "win_rate_pct": 21.4,
     "top4_rate_pct": 86.2,
     "pick_rate_pct": 1.55,
-    "total_matches": 7181680,
+    "total_matches": 7846315,
     "team_code": "024304443f03f241642e43f442000000TFTSet19",
     "early_units": [],
     "middle_units": [],
@@ -466,11 +466,11 @@
     "name_cn": "高能流行 吉格斯",
     "op_tier": "S",
     "avg_placement": 2.79,
-    "full_cap_avg_placement": 3.43,
+    "full_cap_avg_placement": 3.44,
     "win_rate_pct": 32.0,
     "top4_rate_pct": 82.0,
-    "pick_rate_pct": 3.02,
-    "total_matches": 7181680,
+    "pick_rate_pct": 3.01,
+    "total_matches": 7846315,
     "team_code": "0241044441642743442d401431000000TFTSet19",
     "early_units": [
       "可酷伯",
@@ -485,8 +485,8 @@
       "璐璐",
       "崔丝塔娜",
       "斯维因",
-      "提莫",
-      "DA_SeraphineSuperstar19"
+      "盖伦",
+      "DA_SeraphineRisingStar19"
     ],
     "final_units": [
       {
@@ -584,11 +584,11 @@
     "name_cn": "K/DA 妮蔻",
     "op_tier": "S",
     "avg_placement": 3.36,
-    "full_cap_avg_placement": 2.78,
-    "win_rate_pct": 22.7,
-    "top4_rate_pct": 71.7,
-    "pick_rate_pct": 1.95,
-    "total_matches": 7181680,
+    "full_cap_avg_placement": 2.79,
+    "win_rate_pct": 22.6,
+    "top4_rate_pct": 71.6,
+    "pick_rate_pct": 1.94,
+    "total_matches": 7846315,
     "team_code": "0241341c4034273fc3fe4123ec000000TFTSet19",
     "early_units": [
       "莉莉娅",
@@ -706,7 +706,7 @@
     "win_rate_pct": 25.1,
     "top4_rate_pct": 83.4,
     "pick_rate_pct": 0.91,
-    "total_matches": 7181680,
+    "total_matches": 7846315,
     "team_code": "0240e3f83ef3f743940143d43e000000TFTSet19",
     "early_units": [
       "凯隐",
@@ -816,15 +816,133 @@
     ]
   },
   {
+    "id": "38ad6b24c6c85f85959210b3b6a0ab73",
+    "name_cn": "非主流 奇亚娜",
+    "op_tier": "S",
+    "avg_placement": 3.05,
+    "full_cap_avg_placement": 3.41,
+    "win_rate_pct": 22.4,
+    "top4_rate_pct": 79.3,
+    "pick_rate_pct": 1.22,
+    "total_matches": 7846315,
+    "team_code": "0240f4034213fc3fe4113f3449000000TFTSet19",
+    "early_units": [
+      "凯南",
+      "古拉加斯",
+      "奇亚娜",
+      "艾克",
+      "伊芙琳"
+    ],
+    "middle_units": [
+      "凯南",
+      "古拉加斯",
+      "奇亚娜",
+      "艾克",
+      "伊芙琳",
+      "奎桑提",
+      "格雷福斯"
+    ],
+    "final_units": [
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 2,
+        "col": 7
+      },
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "奇亚娜",
+        "en_key": "DA_Qiyana19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "正义之手"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "艾克",
+        "en_key": "DA_Ekko19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "伊芙琳",
+        "en_key": "DA_Evelynn19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "纳什之牙",
+          "灭世者的死亡之帽",
+          "强袭者的链枷"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "阿萝拉",
+        "en_key": "DA_Aurora19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 3,
+        "col": 1
+      }
+    ]
+  },
+  {
     "id": "71d731e8487a45a19b87d785caf6a66a",
     "name_cn": "离子火花 金克丝",
     "op_tier": "S",
     "avg_placement": 3.9,
-    "full_cap_avg_placement": 3.3,
-    "win_rate_pct": 13.7,
-    "top4_rate_pct": 62.3,
-    "pick_rate_pct": 1.27,
-    "total_matches": 7181680,
+    "full_cap_avg_placement": 3.29,
+    "win_rate_pct": 13.6,
+    "top4_rate_pct": 62.2,
+    "pick_rate_pct": 1.26,
+    "total_matches": 7846315,
     "team_code": "023f04153f640040941942944142a000TFTSet19",
     "early_units": [
       "伊莉丝",
@@ -943,133 +1061,15 @@
     ]
   },
   {
-    "id": "38ad6b24c6c85f85959210b3b6a0ab73",
-    "name_cn": "非主流 奇亚娜",
-    "op_tier": "S",
-    "avg_placement": 3.06,
-    "full_cap_avg_placement": 3.42,
-    "win_rate_pct": 22.3,
-    "top4_rate_pct": 79.2,
-    "pick_rate_pct": 1.21,
-    "total_matches": 7181680,
-    "team_code": "0240f4034213fc3fe4113f3449000000TFTSet19",
-    "early_units": [
-      "凯南",
-      "古拉加斯",
-      "奇亚娜",
-      "艾克",
-      "伊芙琳"
-    ],
-    "middle_units": [
-      "凯南",
-      "古拉加斯",
-      "奇亚娜",
-      "艾克",
-      "伊芙琳",
-      "奎桑提",
-      "格雷福斯"
-    ],
-    "final_units": [
-      {
-        "name": "凯南",
-        "en_key": "DA_Kennen19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 2,
-        "col": 7
-      },
-      {
-        "name": "古拉加斯",
-        "en_key": "DA_Gragas19",
-        "tier": 3,
-        "is_core": true,
-        "items": [
-          "冕卫",
-          "石像鬼石板甲",
-          "振奋盔甲"
-        ],
-        "row": 4,
-        "col": 7
-      },
-      {
-        "name": "奇亚娜",
-        "en_key": "DA_Qiyana19",
-        "tier": 3,
-        "is_core": true,
-        "items": [
-          "夜之锋刃",
-          "正义之手",
-          "正义之手"
-        ],
-        "row": 4,
-        "col": 1
-      },
-      {
-        "name": "艾克",
-        "en_key": "DA_Ekko19",
-        "tier": 3,
-        "is_core": false,
-        "items": [],
-        "row": 4,
-        "col": 2
-      },
-      {
-        "name": "伊芙琳",
-        "en_key": "DA_Evelynn19",
-        "tier": 3,
-        "is_core": true,
-        "items": [
-          "纳什之牙",
-          "灭世者的死亡之帽",
-          "强袭者的链枷"
-        ],
-        "row": 2,
-        "col": 1
-      },
-      {
-        "name": "奎桑提",
-        "en_key": "DA_KSante19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 3,
-        "col": 7
-      },
-      {
-        "name": "阿萝拉",
-        "en_key": "DA_Aurora19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "格雷福斯",
-        "en_key": "DA_Graves19",
-        "tier": 2,
-        "is_core": false,
-        "items": [
-          "饮血剑",
-          "斯特拉克的挑战护手",
-          "泰坦的坚决"
-        ],
-        "row": 3,
-        "col": 1
-      }
-    ]
-  },
-  {
     "id": "92817713ccc1b6fc01982343c55b7304",
     "name_cn": "国风 霞",
     "op_tier": "A",
-    "avg_placement": 3.11,
+    "avg_placement": 3.12,
     "full_cap_avg_placement": 3.1,
-    "win_rate_pct": 30.8,
-    "top4_rate_pct": 74.1,
-    "pick_rate_pct": 0.7,
-    "total_matches": 7181680,
+    "win_rate_pct": 30.7,
+    "top4_rate_pct": 74.0,
+    "pick_rate_pct": 0.72,
+    "total_matches": 7846315,
     "team_code": "024113ee41243b43c3fb40644f41a000TFTSet19",
     "early_units": [
       "凯南",

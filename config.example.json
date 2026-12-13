@@ -4,28 +4,16 @@
     "api_key": "",
     "model": "gpt-4o-mini",
     "vision_enabled": false,
-    "timeout_seconds": 25,
+    "timeout_seconds": 28,
     "temperature": 0.2
   },
   "capture": {
     "source_type": "screen",
-    "monitor_index": 1,
-    "obs_source": "0",
-    "sample_image_path": "data/sample_board.png"
+    "monitor_index": 0,
+    "window_keyword": "League of Legends"
   },
-  "hotkeys": {
-    "analyze_board": "<alt>+1",
-    "scout_opponent": "<alt>+2",
-    "three_star_calc": "<alt>+3",
-    "reset_match": "<alt>+0",
-    "toggle_overlay": "<alt>+h"
-  },
-  "ui": {
-    "host": "127.0.0.1",
-    "port": 8765,
-    "enable_overlay": true,
-    "overlay_x": 30,
-    "overlay_y": 60,
-    "overlay_opacity": 0.88
-  }
+  "proxy_url": "",
+  "active_season_id": "2026.S19",
+  "pivot_trigger_mode": 0,
+  "scout_window_seconds": 5
 }

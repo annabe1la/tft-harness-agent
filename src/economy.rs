@@ -11,24 +11,6 @@ pub enum ChaseStatus {
     Red,    // 死卡一票否决 / 7费未解锁 / 资金严重不足严禁卖阵
 }
 
-impl ChaseStatus {
-    pub fn icon(&self) -> &'static str {
-        match self {
-            Self::Green => "🟢",
-            Self::Yellow => "🟡",
-            Self::Red => "🔴",
-        }
-    }
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Green => "GREEN (可梭哈)",
-            Self::Yellow => "YELLOW (慢D运营)",
-            Self::Red => "RED (硬护栏阻断)",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThreeStarReport {
     pub target_name: String,
@@ -56,9 +38,221 @@ pub struct ThreeStarReport {
     pub tactical_actions: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContestedAction {
+    PreemptRollNow,    // 有同行竞争核心卡：打破 50G 利息提前下探至 20~30G 抢搜锁卡
+    PivotAway,         // 同行已遥遥领先抽浅卡池：停止硬撞，保留通用装备动态跳车
+    LowCostPeakWindow, // 1/2/3费低费核心正处概率峰值等级：禁升人口，提前启动追三
+    SafePace,          // 卡池充裕无紧迫同行：正常卡利息慢 D 或存钱上人口
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContestedPoolAlert {
+    pub unit_name: String,
+    pub cost: u8,
+    pub self_copies: i32,
+    pub enemy_copies: i32,
+    pub pool_size: i32,
+    pub pool_remaining: i32,
+    pub optimal_level: u8,
+    pub late_roll_extra_cost_gold: f64,
+    pub action: ContestedAction,
+    pub advice: String,
+}
+
 pub struct EconomyEngine;
 
 impl EconomyEngine {
+    /// 各费级核心卡在商店刷新概率最高/最优的启动等级（脱离死公式，服务低费提前启动）
+    pub fn optimal_roll_level(cost: u8) -> u8 {
+        match cost {
+            1 => 4, // Lv.4 刷 1 费高达 55%（升 5 降至 45%，升 6 骤降至 30%）
+            2 => 6, // Lv.6 刷 2 费高达 40%（全等级峰值，升 7 反降至 30%）
+            3 => 7, // Lv.7 刷 3 费高达 40%（全等级峰值，升 8 反降至 32%）
+            4 => 8, // Lv.8 刷 4 费 24% 启动锁血（Lv.9 30%）
+            5 => 9, // Lv.9 12% / Lv.10 25%
+            _ => 10,
+        }
+    }
+
+    /// 零和共享卡池：全费级（1~7费）同行抢牌期望亏损 ΔE[RollCost] 与低费峰值提前启动判定
+    pub fn evaluate_dynamic_pool_pressure(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        ledger: &ScoutLedger,
+    ) -> Option<ContestedPoolAlert> {
+        let owned = board.owned_unit_copies();
+
+        // 根据我方实际已购买的棋子动态选出当前最核心的未满星追牌目标
+        let mut best_focus: Option<(i32, String, u8, i32, i32)> = None; // (priority, name, cost, self_cnt, goal_cnt)
+
+        // 1. 优先检查场上指定主 C 与参战棋子
+        for u in &board.ally_units {
+            let Some(ch) = kb.get_champion(&u.name) else {
+                continue;
+            };
+            let s_cnt = owned.get(&u.name).copied().unwrap_or(u.copies_equivalent());
+            if s_cnt >= 9 {
+                continue;
+            }
+            let goal = if ch.cost <= 3 && (s_cnt >= 4 || u.is_designated_carry) {
+                9 // 低费主 C 或已胡 4 张以上：追三星
+            } else if ch.cost >= 4 && s_cnt < 3 {
+                3 // 高费主力尚未二星：抢二星锁血
+            } else if ch.cost >= 4 && s_cnt >= 5 {
+                9 // 高费已持 5 张以上：冲三星
+            } else {
+                continue;
+            };
+            let enemy_cnt = ledger.get_count(&u.name);
+            let mut prio = s_cnt * 10 + (enemy_cnt * 8);
+            if u.is_designated_carry || !u.items.is_empty() {
+                prio += 40;
+            }
+            if best_focus.as_ref().is_none_or(|b| prio > b.0) {
+                best_focus = Some((prio, u.name.clone(), ch.cost, s_cnt, goal));
+            }
+        }
+
+        // 2. 检查备战席/已购持牌中已自然胡多张（>=4张）的低费或高费潜质牌
+        for (name, &s_cnt) in &owned {
+            if s_cnt < 4 || s_cnt >= 9 {
+                continue;
+            }
+            let Some(ch) = kb.get_champion(name) else {
+                continue;
+            };
+            let prio = s_cnt * 11 + ledger.get_count(name) * 8;
+            if best_focus.as_ref().is_none_or(|b| prio > b.0) {
+                best_focus = Some((prio, name.clone(), ch.cost, s_cnt, 9));
+            }
+        }
+
+        let (_, unit_name, cost, self_copies, goal_copies) = best_focus?;
+        let pool_size = kb.get_pool_size(cost);
+        let enemy_copies = ledger.get_count(&unit_name);
+        let pool_rem = (pool_size - self_copies - enemy_copies).max(0);
+        let need = (goal_copies - self_copies - board.duplicators).max(0);
+        let opt_lvl = Self::optimal_roll_level(cost);
+
+        if need == 0 {
+            return None;
+        }
+
+        let eval_lvl = board.level.max(opt_lvl.saturating_sub(1));
+        let tier_odd = kb.get_shop_odd(eval_lvl, cost).max(0.03);
+        let unique_cnt = kb.get_active_unique_default(cost) as i32;
+        let tier_rem = (unique_cnt * pool_size - self_copies - enemy_copies).max(pool_rem + 1);
+        let shop_slots = kb.season_rules.shop_slots;
+        let reroll_cost = kb.season_rules.reroll_cost as f64;
+
+        let rolls_now = Self::calc_expected_rolls(tier_odd, shop_slots, pool_rem.max(1), tier_rem, need);
+        // 模拟同行若先抢走 3 张（低费/中费）或 2 张（高费）后的刷新代价激增
+        let peer_steal = if cost <= 3 { 4 } else { 2 }.min((pool_rem - 1).max(0));
+        let rolls_later = Self::calc_expected_rolls(
+            tier_odd,
+            shop_slots,
+            (pool_rem - peer_steal).max(1),
+            (tier_rem - peer_steal).max(1),
+            need,
+        );
+        let delta_gold = ((rolls_later - rolls_now) * reroll_cost).max(0.0);
+
+        // 判定 1：同行已经抽浅/卡死卡池且大幅领先我方 -> 建议装备兼容动态跳车，拒绝硬撞双输
+        if enemy_copies > 0 && (pool_rem < need || (enemy_copies >= self_copies + 3 && pool_rem <= need + 2)) {
+            return Some(ContestedPoolAlert {
+                unit_name: unit_name.clone(),
+                cost,
+                self_copies,
+                enemy_copies,
+                pool_size,
+                pool_remaining: pool_rem,
+                optimal_level: opt_lvl,
+                late_roll_extra_cost_gold: delta_gold,
+                action: ContestedAction::PivotAway,
+                advice: format!(
+                    "⚠️ 同行撞车严重：对手已拿 {enemy_copies} 张【{unit_name}】(池仅余 {pool_rem}/{pool_size}，你还差 {need} 张)！切勿赌气硬搜，建议保留通用装备平滑跳车无同行高费主C"
+                ),
+            });
+        }
+
+        // 判定 2：存在同行竞争且现在抢先搜牌可规避显著卡池枯竭惩罚 -> 打破 50G 利息提前下探抢卡！
+        let contested_threshold = if cost <= 2 { 3 } else if cost == 3 { 2 } else { 1 };
+        if enemy_copies >= contested_threshold
+            && board.gold >= 20
+            && (delta_gold >= 5.0 || pool_rem <= need + 4)
+        {
+            let floor_gold = if board.hp <= 40 || need <= 2 { 10 } else { 20 };
+            let advice = if board.level + 1 == opt_lvl && cost >= 3 && board.gold >= board.xp_to_next_level_gold + 24 {
+                format!(
+                    "⚡ 同行抢池预警：对手也在拿【{unit_name}】(已占 {enemy_copies} 张，池余 {pool_rem}/{pool_size})！建议提前拉 Lv.{opt_lvl} 并下探至 {floor_gold}~30G 抢先抽卡池(晚搜预计多花 {delta_gold:.0}G)"
+                )
+            } else {
+                format!(
+                    "⚡ 同行抢池预警：对手已拿 {enemy_copies} 张【{unit_name}】(池余 {pool_rem}/{pool_size})！别死卡 50G 利息，立即提前下探至 {floor_gold}~30G 抢搜锁卡(晚搜预计多亏 {delta_gold:.0}G)"
+                )
+            };
+            return Some(ContestedPoolAlert {
+                unit_name,
+                cost,
+                self_copies,
+                enemy_copies,
+                pool_size,
+                pool_remaining: pool_rem,
+                optimal_level: opt_lvl,
+                late_roll_extra_cost_gold: delta_gold,
+                action: ContestedAction::PreemptRollNow,
+                advice,
+            });
+        }
+
+        // 判定 3：1/2/3 费低费阵容正处最佳刷新概率峰值窗口 -> 禁升人口，提前启动追三！
+        if cost <= 3 && (board.level == opt_lvl || (cost == 1 && board.level == 5)) {
+            let cur_odd_pct = kb.get_shop_odd(board.level, cost) * 100.0;
+            let next_odd_pct = kb.get_shop_odd((board.level + 1).min(10), cost) * 100.0;
+            let pace_tip = if cost == 1 && board.level == 4 {
+                format!(
+                    "🔥 1费峰值提前启动：当前 Lv.4 刷 1 费高达 {cur_odd_pct:.0}%(升5即跌)，严禁买经验！提前下探大搜冲三星【{unit_name}】(还差 {need} 张)"
+                )
+            } else if board.hp <= 45 || need <= 2 {
+                format!(
+                    "🔥 低费启动锁血：当前 Lv.{} 正处 {cost} 费峰值概率({cur_odd_pct:.0}%，升级反降至{next_odd_pct:.0}%)，立即下探至 20G 搜出三星【{unit_name}】",
+                    board.level
+                )
+            } else {
+                format!(
+                    "🔥 低费峰值窗口：当前 Lv.{} 为 {cost} 费最高概率({cur_odd_pct:.0}%，升级反降)，暂停拉人口，卡 30~50G 利息在此等级搜三星【{unit_name}】(已{self_copies}/9)",
+                    board.level
+                )
+            };
+            return Some(ContestedPoolAlert {
+                unit_name,
+                cost,
+                self_copies,
+                enemy_copies,
+                pool_size,
+                pool_remaining: pool_rem,
+                optimal_level: opt_lvl,
+                late_roll_extra_cost_gold: delta_gold,
+                action: ContestedAction::LowCostPeakWindow,
+                advice: pace_tip,
+            });
+        }
+
+        Some(ContestedPoolAlert {
+            unit_name,
+            cost,
+            self_copies,
+            enemy_copies,
+            pool_size,
+            pool_remaining: pool_rem,
+            optimal_level: opt_lvl,
+            late_roll_extra_cost_gold: delta_gold,
+            action: ContestedAction::SafePace,
+            advice: "当前核心卡池余量健康，无紧迫同行抢牌压力。".into(),
+        })
+    }
+
     /// 第一性原理：评估当前总搜牌预算下“先升人口再搜”与“当前等级直接搜”的数学期望交叉点
     pub fn evaluate_level_up_crossover(
         kb: &KnowledgeBase,

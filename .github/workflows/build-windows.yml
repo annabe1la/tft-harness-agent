@@ -29,7 +29,7 @@ jobs:
       - name: Build optimized Windows x64 executable
         run: cargo build --release
 
-      - name: Assemble portable green package
+      - name: Assemble clean zero-mock portable package
         shell: pwsh
         run: |
           $pkg = "dist/tft-harness-agent"
@@ -40,6 +40,10 @@ jobs:
           Copy-Item "config.example.json" "$pkg/config.json"
           Copy-Item -Recurse "data" "$pkg/data"
           Copy-Item -Recurse "harness" "$pkg/harness"
+          # Ensure zero runtime cache or mock artifacts exist in clean distribution
+          Get-ChildItem -Path "$pkg/data" -Recurse -Include "self_learning_state.json","auto_patch_diff.json" -ErrorAction SilentlyContinue | Remove-Item -Force
+          Remove-Item -Recurse -Force "$pkg/data/bin" -ErrorAction SilentlyContinue
+          Remove-Item -Force "$pkg/harness/skills/auto_self_learned.md" -ErrorAction SilentlyContinue
           Compress-Archive -Path "$pkg" -DestinationPath "tft-harness-agent-windows-x64.zip" -Force
           Get-Item "tft-harness-agent-windows-x64.zip" | Format-List Name, Length
 
@@ -55,12 +59,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v0.4.1-win64"
+          $tag = "v0.6.0-win64"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
           } else {
             gh release create $tag "tft-harness-agent-windows-x64.zip" `
-              --title "TFT Harness² v0.4.1 (可自由拖动/关闭/Alt+L锁定穿透悬浮窗 + 全棋子高清图文 Windows 64位绿色版)" `
-              --notes "1. 悬浮窗默认支持鼠标按住自由拖动移动与右上角 ✕ 关闭；2. 点击【🔒锁定穿透】或按 Alt+L 随时切换 100% 鼠标穿透模式。"
+              --title "TFT Harness² v0.6.0 (纯净无Mock实机版 · 多版本切换 · 独立代理 · 多回合剧本与止损参谋 Windows x64)" `
+              --notes "1. 已彻底清理全部预设 Mock 数据，启动即为纯净实机待命态；2. 海克斯暗黑 3-Tab 主面板（含独立 HTTP/SOCKS5 代理分流、大版本/多赛季热切换与小版本羁绊主动同步、真彩装备贴图）；3. 按需问策（Alt+1 快问 / Alt+Q 悬浮胶囊提问）生成未来 3~5 回合时间轴剧本与非酋 D 不到牌平替止损预案；4. Alt+2 双模零风险巡视 + PVP 交战对手行为自动学习。"
           }

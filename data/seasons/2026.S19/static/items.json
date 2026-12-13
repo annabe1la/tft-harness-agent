@@ -1,0 +1,1206 @@
+[
+  {
+    "id": "93682",
+    "name": "能量圣杯",
+    "effect": "提供25%法术加成和1法力回复给携带者和同一排2格内的友军。",
+    "keywords": "能量圣杯",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_chaliceofpower.png"
+  },
+  {
+    "id": "93683",
+    "name": "兰顿之兆",
+    "effect": "提供33护甲和魔法抗性给携带者和1格内的友军。",
+    "keywords": "兰顿之兆",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_randuinsomen.png"
+  },
+  {
+    "id": "93684",
+    "name": "基克的先驱",
+    "effect": "提供33%攻击速度给携带者和同一排2格内的友军。",
+    "keywords": "基克的先驱",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_zekesherald.png"
+  },
+  {
+    "id": "93685",
+    "name": "兹若特传送门",
+    "effect": "召唤1个大型虚灵。它的强度基于阶段数提升。",
+    "keywords": "兹若特传送门",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_zzrotportal.png"
+  },
+  {
+    "id": "93686",
+    "name": "适应性头盔",
+    "effect": "从所有来源中获得额外的15%法力值。携带者获得基于其角色定位的一个额外加成： 坦克和战士：获得80护甲和魔法抗性。 其它角色定位：获得10%物理加成和法术加成。",
+    "keywords": "适应性头盔",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_adaptivehelm.png"
+  },
+  {
+    "id": "93687",
+    "name": "光明版适应性头盔",
+    "effect": "从所有来源中获得额外的30%法力值。携带者获得基于其角色定位的一个额外加成： 坦克和战士：获得80护甲和魔法抗性。 其它角色定位：获得35%物理加成和法术加成。",
+    "keywords": "光明版适应性头盔",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_adaptivehelm_radiant.png"
+  },
+  {
+    "id": "93688",
+    "name": "大天使之杖",
+    "effect": "在战斗期间，每5秒获得20%法术加成。",
+    "keywords": "大天使之杖",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_archangelsstaff.png"
+  },
+  {
+    "id": "93689",
+    "name": "光明版大天使之杖",
+    "effect": "在战斗期间，每5秒获得40%法术加成。",
+    "keywords": "光明版大天使之杖",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_archangelsstaffradiant.png"
+  },
+  {
+    "id": "93690",
+    "name": "黎明圣盾",
+    "effect": "每2.5秒，从1格内的敌人处偷取3护甲，并治疗相当于携带者20%护甲值的生命值。 如果还携带了【黄昏圣盾】，则转而每1.25秒触发这件装备的效果。 治疗效果基于阶段提升。",
+    "keywords": "黎明圣盾",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_aegisofdawn.png"
+  },
+  {
+    "id": "93691",
+    "name": "黄昏圣盾",
+    "effect": "每2.5秒，从1格内的敌人处偷取3魔抗，并造成相当于携带者18%魔抗值的魔法伤害。 如果还携带了【黎明圣盾】，则转而每1.25秒触发这件装备的效果。 造成的伤害基于阶段提升。",
+    "keywords": "黄昏圣盾",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_aegisofdusk.png"
+  },
+  {
+    "id": "93692",
+    "name": "枯萎珠宝",
+    "effect": "造成魔法伤害时会将目标的魔法抗性削减3。如果目标的魔法抗性是0，则转而为携带者提供2法力值。 持续伤害每0.5秒仅能在每个敌人身上触发1次该效果。",
+    "keywords": "枯萎珠宝",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_blightingjewel.png"
+  },
+  {
+    "id": "93693",
+    "name": "帽子饮品",
+    "effect": "携带者在每次参与击杀后戴上1顶帽子。携带者从每顶帽子中获得1%物理加成和法术加成。阵亡时，失去20%总帽子数。",
+    "keywords": "帽子饮品",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_cappajuice.png"
+  },
+  {
+    "id": "93694",
+    "name": "黎明核心",
+    "effect": "携带者施放技能所消耗的法力值降低10。后续每次施放技能时，会使所消耗的法力值降低5%，直至最小值15。",
+    "keywords": "黎明核心",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_dawncore.png"
+  },
+  {
+    "id": "93695",
+    "name": "死亡蔑视",
+    "effect": "携带者受到伤害的50%会转而在4秒内作为非致命伤害逐渐承受。 唯一 - 每个弈子仅可装备1件",
+    "keywords": "死亡蔑视",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_deathsdefiance.png"
+  },
+  {
+    "id": "93696",
+    "name": "永恒契约",
+    "effect": "每场战斗仅触发1次：绑定最大生命值最高的那个己方弈子。如果该友军阵亡，则获得10法力回复和40%法术加成。 当该友军使用其技能时，则获得10法力值。每6秒，为该友军提供相当于携带者200%法术加成的护盾值。",
+    "keywords": "永恒契约",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_eternalpact.png"
+  },
+  {
+    "id": "93697",
+    "name": "鱼骨头",
+    "effect": "携带者的攻击会瞄准随机的敌人。获得+2攻击距离。",
+    "keywords": "鱼骨头",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_fishbones.png"
+  },
+  {
+    "id": "93698",
+    "name": "禁忌雕像",
+    "effect": "护盾效果会将其40%的护盾值转化为最大生命值作为替代。",
+    "keywords": "禁忌雕像",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_forbiddenidol.png"
+  },
+  {
+    "id": "93699",
+    "name": "投机者之刃",
+    "effect": "获得1%x你金币存款的额外攻击速度（在30金币时达到最大值）。 每次攻击有6%几率掉落1金币。 唯一 - 每位英雄仅可装备1件",
+    "keywords": "投机者之刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_gamblersblade.png"
+  },
+  {
+    "id": "93700",
+    "name": "金币收集者",
+    "effect": "攻击和技能会处决生命值低于最大生命值12%的目标。处决有33%几率掉落1金币。 唯一 - 每个弈子仅可装备1件",
+    "keywords": "金币收集者",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_goldcollector.png"
+  },
+  {
+    "id": "93701",
+    "name": "恶火小斧",
+    "effect": "攻击造成相当于携带者最大生命值3%的额外物理伤害。每损失1%生命值，获得1.5%攻击速度。",
+    "keywords": "恶火小斧",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_hellfirehatchet.png"
+  },
+  {
+    "id": "93702",
+    "name": "视界专注",
+    "effect": "将一名敌人眩晕时会引发闪电对其进行打击，造成相当于其30%最大生命值的魔法伤害。",
+    "keywords": "视界专注",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_horizonfocus.png"
+  },
+  {
+    "id": "93703",
+    "name": "碎舰者",
+    "effect": "战斗开始时：如果邻格内没有友军，获得500生命值、15%物理加成和15%法术加成。",
+    "keywords": "碎舰者",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_hullcrusher.png"
+  },
+  {
+    "id": "93704",
+    "name": "三相之力",
+    "effect": "成吨的一切！",
+    "keywords": "三相之力",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_infinityforce.png"
+  },
+  {
+    "id": "93705",
+    "name": "巫妖之祸",
+    "effect": "携带者在每次技能施放后的第一次攻击造成200/300/400/500/600额外魔法伤害。 这个伤害基于阶段数提升。",
+    "keywords": "巫妖之祸",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_lichbane.png"
+  },
+  {
+    "id": "93706",
+    "name": "光盾徽章",
+    "effect": "每3秒，为生命值百分比最低的友军提供持续5秒的护盾，护盾值相当于携带者70%的护甲与魔法抗性总和。 阵亡时，为所有友军提供该护盾。",
+    "keywords": "光盾徽章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_lightshieldcrest.png"
+  },
+  {
+    "id": "93707",
+    "name": "卢登的激荡",
+    "effect": "在击杀目标时，会对与目标相距最近的两个敌人造成魔法伤害，伤害值为过量伤害的100%外加130。",
+    "keywords": "卢登的激荡",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_ludenstempest.png"
+  },
+  {
+    "id": "93708",
+    "name": "魔蕴",
+    "effect": "在战斗中首次施放技能后，在5秒内持续回复共110法力值。",
+    "keywords": "魔蕴",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_manazane.png"
+  },
+  {
+    "id": "93709",
+    "name": "连指手套",
+    "effect": "将携带者缩小，为其提供移动速度提升并免疫缓速、灼烧、以及重伤。 缓速：降低攻击速度。 灼烧：每秒造成目标一部分最大生命值的真实伤害。 重伤：降低受到的治疗效果。",
+    "keywords": "连指手套",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_mittens.png"
+  },
+  {
+    "id": "93710",
+    "name": "大亨之铠",
+    "effect": "在承受伤害时提供1护甲、1魔抗和3生命值，这个效果至多叠加至35次。 在满层时，提供【GOLD】1金币并且每11秒继续提供【GOLD】1金币。 唯一 - 每位弈子仅可装备1件",
+    "keywords": "大亨之铠",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_mogulsmail.png"
+  },
+  {
+    "id": "93711",
+    "name": "纳沃利烁刃",
+    "effect": "攻击提供4%可叠加的攻击速度。每3次攻击还会提供2%物理加成和2%法术加成。",
+    "keywords": "纳沃利烁刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_navoriflickerblade.png"
+  },
+  {
+    "id": "93712",
+    "name": "疾射火炮",
+    "effect": "获得+1攻击距离，并且这个距离会在携带者每击败一个敌人时提升1。",
+    "keywords": "疾射火炮",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_rapidfirecannon.png"
+  },
+  {
+    "id": "93713",
+    "name": "探索者的护臂",
+    "effect": "参与击杀后会使携带者的护甲、魔抗和法术加成提升20。",
+    "keywords": "探索者的护臂",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_seekersarmguard.png"
+  },
+  {
+    "id": "93714",
+    "name": "密银黎明",
+    "effect": "为携带者提供免疫晕眩，并且携带者的攻击可以使目标晕眩0.8秒。 携带者的攻击速度被锁定在0.5。",
+    "keywords": "密银黎明",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_silvermeredawn.png"
+  },
+  {
+    "id": "93715",
+    "name": "斯塔缇克电刃",
+    "effect": "每第3次攻击对6名敌人造成15+携带者35%法术加成的额外魔法伤害。",
+    "keywords": "斯塔缇克电刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_statikkshiv.png"
+  },
+  {
+    "id": "93716",
+    "name": "飞升护符",
+    "effect": "在22秒后，获得100%最大生命值、12法力回复和120%伤害增幅，持续到战斗环节结束。",
+    "keywords": "飞升护符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_item_artifact_talismanofascension.png"
+  },
+  {
+    "id": "93717",
+    "name": "顽强不屈",
+    "effect": "携带者的移动速度大幅降低。 获得15%最大生命值、不可阻挡效果，并将当前目标拉到近战距离。",
+    "keywords": "顽强不屈",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_theindomitable.png"
+  },
+  {
+    "id": "93718",
+    "name": "巨型九头蛇",
+    "effect": "攻击对目标和邻格敌人造成相当于携带者最大生命值2%外加4%物理加成的额外物理伤害。",
+    "keywords": "巨型九头蛇",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_titanichydra.png"
+  },
+  {
+    "id": "93719",
+    "name": "虚空护手",
+    "effect": "储存30%最大生命值且每秒再额外储存2.5%。阵亡时，释放相当于已储存生命值的魔法伤害，由4格内的敌人均摊。 唯一 - 每个弈子仅可装备1件",
+    "keywords": "虚空护手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_voidgauntlet.png"
+  },
+  {
+    "id": "93720",
+    "name": "智慧末刃",
+    "effect": "攻击造成25/45/65/85/100额外魔法伤害。治疗携带者，数额为造成所有魔法伤害的25%。 此伤害基于阶段提升。",
+    "keywords": "智慧末刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_witsend.png"
+  },
+  {
+    "id": "93721",
+    "name": "中娅悖论",
+    "effect": "每场战斗仅触发1次：在40%生命值时，携带者获得持续3秒的免疫伤害、不可阻挡和不可被选取效果。 唯一 - 每个弈子仅可装备1件",
+    "keywords": "中娅悖论",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_artifact_zhonyasparadox.png"
+  },
+  {
+    "id": "93722",
+    "name": "饮血剑",
+    "effect": "每场战斗仅触发1次：在50%生命值时，获得相当于25%最大生命值的护盾值。在该效果触发后，获得15%全能吸血，持续至战斗结束。",
+    "keywords": "饮血剑",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_bloodthirster.png"
+  },
+  {
+    "id": "93723",
+    "name": "光明版饮血剑",
+    "effect": "每场战斗仅触发1次：在50%生命值时，获得相当于50%最大生命值的护盾值。在该效果触发后，获得30%全能吸血，持续至战斗结束。",
+    "keywords": "光明版饮血剑",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_bloodthirsterradiant.png"
+  },
+  {
+    "id": "93724",
+    "name": "蓝霸符",
+    "effect": "战斗开始时：获得10法力值。",
+    "keywords": "蓝霸符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_bluebuff.png"
+  },
+  {
+    "id": "93725",
+    "name": "光明版蓝霸符",
+    "effect": "战斗开始时：获得20法力值。",
+    "keywords": "光明版蓝霸符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_bluebuffradiant.png"
+  },
+  {
+    "id": "93726",
+    "name": "棘刺背心",
+    "effect": "获得6%最大生命值。 减免来自攻击的5%伤害。在被任一攻击命中时，对邻格所有敌人造成100魔法伤害。 冷却时间：2秒",
+    "keywords": "棘刺背心",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_bramblevest.png"
+  },
+  {
+    "id": "93727",
+    "name": "光明版棘刺背心",
+    "effect": "获得12%最大生命值。 使来自攻击的伤害降低10%。在被任一攻击命中时，对邻格所有敌人造成200魔法伤害。 冷却时间：2秒",
+    "keywords": "光明版棘刺背心",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_bramblevestradiant.png"
+  },
+  {
+    "id": "93728",
+    "name": "暴风大剑",
+    "effect": "+10%物理加成",
+    "keywords": "暴风大剑",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_bfsword.png"
+  },
+  {
+    "id": "93729",
+    "name": "锁子甲",
+    "effect": "+20护甲",
+    "keywords": "锁子甲",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_chainvest.png"
+  },
+  {
+    "id": "93730",
+    "name": "金锅锅",
+    "effect": ".……不然它怎么会在这里？",
+    "keywords": "金锅锅",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_fryingpan.png"
+  },
+  {
+    "id": "93731",
+    "name": "巨人腰带",
+    "effect": "+150生命值",
+    "keywords": "巨人腰带",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_giantsbelt.png"
+  },
+  {
+    "id": "93732",
+    "name": "无用大棒",
+    "effect": "+10%法术加成",
+    "keywords": "无用大棒",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_needlesslylargerod.png"
+  },
+  {
+    "id": "93733",
+    "name": "负极斗篷",
+    "effect": "+20魔抗",
+    "keywords": "负极斗篷",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_negatroncloak.png"
+  },
+  {
+    "id": "93734",
+    "name": "反曲之弓",
+    "effect": "+10%攻击速度",
+    "keywords": "反曲之弓",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_recurvebow.png"
+  },
+  {
+    "id": "93735",
+    "name": "拳套",
+    "effect": "+20%暴击几率",
+    "keywords": "拳套",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_sparringgloves.png"
+  },
+  {
+    "id": "93736",
+    "name": "金铲铲",
+    "effect": "它必须做点什么...",
+    "keywords": "金铲铲",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_spatula.png"
+  },
+  {
+    "id": "93737",
+    "name": "女神之泪",
+    "effect": "+1法力回复",
+    "keywords": "女神之泪",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_component_tearofthegoddess.png"
+  },
+  {
+    "id": "93738",
+    "name": "英雄复制器",
+    "effect": "用在一个弈子身上，即可生成一个该弈子的1星版本到你的备战区。 消耗品 - 此物品会在使用后消失。",
+    "keywords": "英雄复制器",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_consumable_championduplicator.png"
+  },
+  {
+    "id": "93739",
+    "name": "次级英雄复制器",
+    "effect": "对一个3费或以下的弈子使用，即可生成一个该弈子的1星版本到你的备战区。 消耗品：此物品会在使用后消失。",
+    "keywords": "次级英雄复制器",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_consumable_lesserchampionduplicator.png"
+  },
+  {
+    "id": "93740",
+    "name": "微型英雄复制器",
+    "effect": "用在一个1费弈子身上，即可生成一个该弈子的1星版本到你的备战区。 消耗品 - 此物品会在使用后消失。",
+    "keywords": "微型英雄复制器",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_consumable_tinychampionduplicator.png"
+  },
+  {
+    "id": "93741",
+    "name": "装备拆卸器",
+    "effect": "用在一个弈子身上即可取下其所有装备。 无法在战斗时对弈子们使用。 消耗品：此物品会在使用后消失。",
+    "keywords": "装备拆卸器",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_consumable_itemremover.png"
+  },
+  {
+    "id": "93742",
+    "name": "金制装备拆卸器",
+    "effect": "用在一个弈子身上，即可卸下其所有装备，次数不限。将所有未来的【装备拆卸器】转化为【装备重铸器】。 无法在战斗时对弈子使用。使用后不会消失。",
+    "keywords": "金制装备拆卸器",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_consumable_goldenitemremover.png"
+  },
+  {
+    "id": "93743",
+    "name": "冕卫",
+    "effect": "战斗开始时：获得持续8秒的相当于20%最大生命值的护盾值。 携带者获得的所有治疗量和护盾值提升25%。",
+    "keywords": "冕卫",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_crownguard.png"
+  },
+  {
+    "id": "93744",
+    "name": "棱彩版冕卫",
+    "effect": "战斗开始时：获得持续8秒的相当于30%最大生命值的护盾值。 携带者获得的所有治疗量和护盾值提升50%。",
+    "keywords": "棱彩版冕卫",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_crownguardradiant.png"
+  },
+  {
+    "id": "93745",
+    "name": "死亡之刃",
+    "effect": "从所有来源中获得15%额外物理加成。",
+    "keywords": "死亡之刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_deathblade.png"
+  },
+  {
+    "id": "93746",
+    "name": "光明版死亡之刃",
+    "effect": "从所有来源中获得30%额外物理加成。",
+    "keywords": "光明版死亡之刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_deathbladeradiant.png"
+  },
+  {
+    "id": "93747",
+    "name": "巨龙之爪",
+    "effect": "获得6%最大生命值。每2秒，回复2.5%最大生命值。",
+    "keywords": "巨龙之爪",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_dragonsclaw.png"
+  },
+  {
+    "id": "93748",
+    "name": "光明版巨龙之爪",
+    "effect": "获得28%最大生命值。 每2秒，回复5%最大生命值。",
+    "keywords": "光明版巨龙之爪",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_dragonsclawradiant.png"
+  },
+  {
+    "id": "93749",
+    "name": "夜之锋刃",
+    "effect": "在40%生命值时，短暂变为不可被选取状态、摆脱负面效果并回复15%已损失生命值。",
+    "keywords": "夜之锋刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_edgeofnight.png"
+  },
+  {
+    "id": "93750",
+    "name": "光明版夜之锋刃",
+    "effect": "在40%生命值时，短暂变为不可被选取状态、摆脱负面效果并治疗所有已损失生命值。",
+    "keywords": "光明版夜之锋刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_edgeofnightradiant.png"
+  },
+  {
+    "id": "93751",
+    "name": "薄暮法袍",
+    "effect": "2格内的敌人们会被施加30%护甲击碎。在战斗的最初15秒获得15护甲和魔抗。 护甲击碎：降低护甲值",
+    "keywords": "薄暮法袍",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_evenshroud.png"
+  },
+  {
+    "id": "93752",
+    "name": "光明版薄暮法袍",
+    "effect": "3格内的敌人们会被施加30%护甲击碎。在战斗的最初20秒获得50护甲和魔抗。 护甲击碎：降低护甲值",
+    "keywords": "光明版薄暮法袍",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_evenshroudradiant.png"
+  },
+  {
+    "id": "93753",
+    "name": "石像鬼石板甲",
+    "effect": "每有一个敌人以携带者为目标，携带者就会获得10护甲和10魔抗。",
+    "keywords": "石像鬼石板甲",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_gargoylestoneplate.png"
+  },
+  {
+    "id": "93754",
+    "name": "光明版石像鬼石板甲",
+    "effect": "每有一个敌人以携带者为目标，携带者就会获得20护甲和20魔抗。",
+    "keywords": "光明版石像鬼石板甲",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_gargoylestoneplate_radiant.png"
+  },
+  {
+    "id": "93755",
+    "name": "巨人杀手",
+    "effect": "对抗坦克时获得15%额外伤害增幅。",
+    "keywords": "巨人杀手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_giantslayer.png"
+  },
+  {
+    "id": "93756",
+    "name": "光明版巨人杀手",
+    "effect": "对抗坦克时获得30%额外伤害增幅。",
+    "keywords": "光明版巨人杀手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_giantslayer_radiant.png"
+  },
+  {
+    "id": "93757",
+    "name": "鬼索的狂暴之刃",
+    "effect": "每秒获得7%可叠加的攻击速度。",
+    "keywords": "鬼索的狂暴之刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_guinsoosrageblade.png"
+  },
+  {
+    "id": "93758",
+    "name": "光明版鬼索的狂暴之刃",
+    "effect": "每秒获得16%可叠加的攻击速度。",
+    "keywords": "光明版鬼索的狂暴之刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_guinsoosragebladeradiant.png"
+  },
+  {
+    "id": "93759",
+    "name": "正义之手",
+    "effect": "获得2个效果： • 18%物理加成和18%法术加成。 • 12%全能吸血。 生命值高于50%时，物理加成和法术加成翻倍。生命值低于50%时，全能吸血翻倍。",
+    "keywords": "正义之手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_handofjustice.png"
+  },
+  {
+    "id": "93760",
+    "name": "光明版正义之手",
+    "effect": "获得2个效果： • 35%物理加成和35%法术加成。 • 25%全能吸血。 生命值高于50%时，物理加成和法术加成翻倍。生命值低于50%时，全能吸血翻倍。",
+    "keywords": "光明版正义之手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_handofjusticeradiant.png"
+  },
+  {
+    "id": "93761",
+    "name": "海克斯科技枪刃",
+    "effect": "为生命值百分比最低的友军提供相当于造成伤害值20%的治疗。",
+    "keywords": "海克斯科技枪刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_hextechgunblade.png"
+  },
+  {
+    "id": "93762",
+    "name": "光明版海克斯科技枪刃",
+    "effect": "为生命值百分比最低的友军提供相当于造成伤害40%的治疗。",
+    "keywords": "光明版海克斯科技枪刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_hextechgunbladeradiant.png"
+  },
+  {
+    "id": "93763",
+    "name": "无尽之刃",
+    "effect": "获得技能暴击。 【技能暴击】：技能伤害可以造成暴击。额外的【技能暴击】提供10%暴击伤害。",
+    "keywords": "无尽之刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_infinityedge.png"
+  },
+  {
+    "id": "93764",
+    "name": "光明版无尽之刃",
+    "effect": "获得技能暴击。 【技能暴击】：技能伤害可以造成暴击。额外的【技能暴击】提供10%暴击伤害。",
+    "keywords": "光明版无尽之刃",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_infinityedgeradiant.png"
+  },
+  {
+    "id": "93765",
+    "name": "离子火花",
+    "effect": "对2格内的敌人们施加30%魔抗击碎。在敌人施放一次技能时，对该敌人造成相当于其150%法力值消耗的魔法伤害。 魔抗击碎：降低魔法抗性",
+    "keywords": "离子火花",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark.png"
+  },
+  {
+    "id": "93766",
+    "name": "光明版离子火花",
+    "effect": "对2格内的敌人们施加30%魔抗击碎。在敌人施放一次技能时，对该敌人造成相当于其300%法力值消耗的魔法伤害。 魔抗击碎：降低魔法抗性",
+    "keywords": "光明版离子火花",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicsparkradiant.png"
+  },
+  {
+    "id": "93767",
+    "name": "珠光护手",
+    "effect": "获得技能暴击。 【技能暴击】：技能伤害可以造成暴击。额外的【技能暴击】提供10%暴击伤害。",
+    "keywords": "珠光护手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_jeweledgauntlet.png"
+  },
+  {
+    "id": "93768",
+    "name": "光明版珠光护手",
+    "effect": "获得技能暴击。 【技能暴击】：技能伤害可以造成暴击。额外的【技能暴击】提供10%暴击伤害。",
+    "keywords": "光明版珠光护手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_jeweledgauntletradiant.png"
+  },
+  {
+    "id": "93769",
+    "name": "海妖之怒",
+    "effect": "每次攻击提供3.5%可叠加物理加成，最多叠加15次。攻击15次后，获得15%攻击速度。",
+    "keywords": "海妖之怒",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_krakensfury.png"
+  },
+  {
+    "id": "93770",
+    "name": "光明版海妖之怒",
+    "effect": "每次普攻提供7%可叠加物理加成，最多叠加15次。攻击15次后，获得30%攻击速度。",
+    "keywords": "光明版海妖之怒",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_krakensfury_radiant.png"
+  },
+  {
+    "id": "93771",
+    "name": "最后的轻语",
+    "effect": "普攻和技能伤害都会对目标施加持续3秒的30%护甲击碎。这个效果不会叠加。 护甲击碎：降低护甲值",
+    "keywords": "最后的轻语",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_lastwhisper.png"
+  },
+  {
+    "id": "93772",
+    "name": "光明版最后的轻语",
+    "effect": "攻击和技能伤害都会对目标施加持续至战斗环节结束的30%护甲击碎。这个效果不会叠加。 护甲击碎：降低护甲值",
+    "keywords": "光明版最后的轻语",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_lastwhisperradiant.png"
+  },
+  {
+    "id": "93773",
+    "name": "幸运装备宝箱",
+    "effect": "用在一个弈子身上即可开启一个武器库，包含为其特别定制的装备。 这些装备都是基于该弈子的推荐装备。",
+    "keywords": "幸运装备宝箱",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_luckyitemchest.png"
+  },
+  {
+    "id": "93774",
+    "name": "光明版幸运装备宝箱",
+    "effect": "用在一个弈子身上即可开启一个武器库，包含为其特别定制的装备。 这些装备都是基于该弈子的推荐装备。",
+    "keywords": "光明版幸运装备宝箱",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_radiantluckyitemchest.png"
+  },
+  {
+    "id": "93775",
+    "name": "杰作升级",
+    "effect": "用在一个弈子上，即可选择该弈子身上可合成的成装的一个光明版。将你所选的装备升级为光明版，并将其卸下。",
+    "keywords": "杰作升级",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_masterworkupgrade.png"
+  },
+  {
+    "id": "93776",
+    "name": "莫雷洛秘典",
+    "effect": "攻击和技能的伤害对敌人们造成持续10秒的1%灼烧效果和33%重伤效果。 灼烧：每秒造成目标一部分最大生命值的真实伤害 重伤：降低受到的治疗效果",
+    "keywords": "莫雷洛秘典",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_morellonomicon.png"
+  },
+  {
+    "id": "93777",
+    "name": "光明版莫雷洛秘典",
+    "effect": "攻击和技能的伤害对敌人们造成持续10秒的2%灼烧效果和33%重伤效果。 灼烧：每秒造成目标一部分最大生命值的真实伤害 重伤：降低受到的治疗效果",
+    "keywords": "光明版莫雷洛秘典",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_morellonomiconradiant.png"
+  },
+  {
+    "id": "93778",
+    "name": "纳什之牙",
+    "effect": "每次普攻提供2额外法力值，如果暴击则提升至4/4/4额外法力值。",
+    "keywords": "纳什之牙",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_nashorstooth.png"
+  },
+  {
+    "id": "93779",
+    "name": "光明版纳什之牙",
+    "effect": "每次普攻提供4额外法力值，如果暴击则提升至6/6/6额外法力值。",
+    "keywords": "光明版纳什之牙",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_nashorstoothradiant.png"
+  },
+  {
+    "id": "93780",
+    "name": "圣盾使的誓约",
+    "effect": "战斗开始时：获得20法力值。 生命值达到40%时，获得15法力值和相当于20%最大生命值的护盾值。",
+    "keywords": "圣盾使的誓约",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_protectorsvow.png"
+  },
+  {
+    "id": "93781",
+    "name": "光明版圣盾使的誓约",
+    "effect": "战斗开始时：获得40法力值。 生命值达到40%时，获得30法力值和相当于最大生命值50%的护盾值。",
+    "keywords": "光明版圣盾使的誓约",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_protectorsvowradiant.png"
+  },
+  {
+    "id": "93782",
+    "name": "水银",
+    "effect": "在战斗的最初18秒内获得不可阻挡效果。 每秒获得3%可叠加的攻击速度。",
+    "keywords": "水银",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_quicksilver.png"
+  },
+  {
+    "id": "93783",
+    "name": "光明版水银",
+    "effect": "在战斗的最初45秒内获得不可阻挡效果。 每秒获得6%可叠加的攻击速度。",
+    "keywords": "光明版水银",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_quicksilverradiant.png"
+  },
+  {
+    "id": "93784",
+    "name": "灭世者的死亡之帽",
+    "effect": "从所有来源中获得15%额外法术加成。",
+    "keywords": "灭世者的死亡之帽",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_rabadonsdeathcap.png"
+  },
+  {
+    "id": "93785",
+    "name": "光明版灭世者的死亡之帽",
+    "effect": "从所有来源中获得30%额外法术加成。",
+    "keywords": "光明版灭世者的死亡之帽",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_rabadonsdeathcap_radiant.png"
+  },
+  {
+    "id": "93786",
+    "name": "红霸符",
+    "effect": "攻击和技能的伤害对敌人们造成持续5秒的1%灼烧效果和33%重伤效果。 灼烧：每秒造成目标一部分最大生命值的真实伤害 重伤：降低受到的治疗效果",
+    "keywords": "红霸符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_redbuff.png"
+  },
+  {
+    "id": "93787",
+    "name": "光明版红霸符",
+    "effect": "攻击和技能的伤害对敌人们造成持续5秒的2%灼烧效果和33%重伤效果。 灼烧：每秒造成目标一部分最大生命值的真实伤害 重伤：降低受到的治疗效果",
+    "keywords": "光明版红霸符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_redbuffradiant.png"
+  },
+  {
+    "id": "93788",
+    "name": "装备重铸器",
+    "effect": "卸下所有装备并将它们随机变形为拥有相似类型和品质的全新装备。 无法在战斗中对弈子使用。 消耗品：这个物品会在使用后消失",
+    "keywords": "装备重铸器",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_reforger.png"
+  },
+  {
+    "id": "93789",
+    "name": "打捞术",
+    "effect": "用在一个弈子身上，即可移除其所有装备并将它们拆分为基础装备。 冠冕系装备和纹章无法被拆分。 无法在战斗中对弈子使用。 消耗品：这个物品会在使用后消失",
+    "keywords": "打捞术",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_scissorsalvager.png"
+  },
+  {
+    "id": "93790",
+    "name": "朔极之矛",
+    "effect": "每次普攻提供5额外法力值。",
+    "keywords": "朔极之矛",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_spearofshojin.png"
+  },
+  {
+    "id": "93791",
+    "name": "光明版朔极之矛",
+    "effect": "每次攻击提供10 额外法力值。",
+    "keywords": "光明版朔极之矛",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_spearofshojinradiant.png"
+  },
+  {
+    "id": "93792",
+    "name": "振奋盔甲",
+    "effect": "每秒回复2%已损失生命值。",
+    "keywords": "振奋盔甲",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_spiritvisage.png"
+  },
+  {
+    "id": "93793",
+    "name": "光明版振奋盔甲",
+    "effect": "每秒回复4%已损失生命值。",
+    "keywords": "光明版振奋盔甲",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_spiritvisage_radiant.png"
+  },
+  {
+    "id": "93794",
+    "name": "坚定之心",
+    "effect": "获得5%伤害减免。在高于50%生命值时，转而获得15%伤害减免。",
+    "keywords": "坚定之心",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_steadfastheart.png"
+  },
+  {
+    "id": "93795",
+    "name": "光明版坚定之心",
+    "effect": "获得10%伤害减免。在高于50%生命值时，转而获得30%伤害减免。",
+    "keywords": "光明版坚定之心",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_steadfastheartradiant.png"
+  },
+  {
+    "id": "93796",
+    "name": "斯特拉克的挑战护手",
+    "effect": "在60%生命值时，获得相当于携带者40%最大生命值的护盾值，在4秒内快速衰减。",
+    "keywords": "斯特拉克的挑战护手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_steraksgage.png"
+  },
+  {
+    "id": "93797",
+    "name": "光明版斯特拉克的挑战护手",
+    "effect": "在60%生命值时，获得相当于携带者80%最大生命值的护盾值，在6秒内快速衰减。",
+    "keywords": "光明版斯特拉克的挑战护手",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_steraksgageradiant.png"
+  },
+  {
+    "id": "93798",
+    "name": "强袭者的链枷",
+    "effect": "暴击提供持续5秒的5%伤害增幅，可叠加至多4次。",
+    "keywords": "强袭者的链枷",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_strikersflail.png"
+  },
+  {
+    "id": "93799",
+    "name": "光明版强袭者的链枷",
+    "effect": "暴击提供持续5秒的10%伤害增幅，可叠加至多4次。",
+    "keywords": "光明版强袭者的链枷",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_strikersflailradiant.png"
+  },
+  {
+    "id": "93800",
+    "name": "日炎斗篷",
+    "effect": "获得8%最大生命值。 每过2秒，对2格内的一名敌人施加持续10秒的1%灼烧效果和33%重伤效果。 灼烧：每秒造成目标一部分最大生命值的真实伤害 重伤：降低受到的治疗效果。",
+    "keywords": "日炎斗篷",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_sunfirecape.png"
+  },
+  {
+    "id": "93801",
+    "name": "光明版日炎斗篷",
+    "effect": "获得16%最大生命值。 每过2秒，对2格内的一名敌人施加持续10秒的2%灼烧效果和33%重伤效果。 灼烧：每秒造成目标一部分最大生命值的真实伤害 重伤：降低受到的治疗效果。",
+    "keywords": "光明版日炎斗篷",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_sunfirecape_radiant.png"
+  },
+  {
+    "id": "93802",
+    "name": "金锅铲冠冕",
+    "effect": "你的队伍获得最大队伍规模+1。 在战斗10秒后，有10%几率掉落1金币。 ……外加几分运气。",
+    "keywords": "金锅铲冠冕",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_tacticianscape.png"
+  },
+  {
+    "id": "93803",
+    "name": "金铲铲冠冕",
+    "effect": "你的队伍获得+1最大队伍规模。 在你赢下战斗时，有10%几率掉落1金币。 “……英雄的心……”",
+    "keywords": "金铲铲冠冕",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_tacticianscrown.png"
+  },
+  {
+    "id": "93804",
+    "name": "金锅锅冠冕",
+    "effect": "你的队伍获得+1最大队伍规模。 在携带者阵亡时，有10%几率掉落1金币。 充满了某位哲学家的智慧……",
+    "keywords": "金锅锅冠冕",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_tacticiansshield.png"
+  },
+  {
+    "id": "93805",
+    "name": "窃贼手套",
+    "effect": "每回合：装备2件随机装备 [需要用掉3个装备格。]",
+    "keywords": "窃贼手套",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_thiefsgloves.png"
+  },
+  {
+    "id": "93806",
+    "name": "光明版窃贼手套",
+    "effect": "每回合：装备2件随机光明版装备 [需要用掉3个装备格。]",
+    "keywords": "光明版窃贼手套",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_thiefsglovesradiant.png"
+  },
+  {
+    "id": "93807",
+    "name": "泰坦的坚决",
+    "effect": "在攻击或受到伤害时获得2%物理加成和法术加成，至多可叠加25次。 在叠满层数后，获得15%最大生命值，并获得不可阻挡效果。",
+    "keywords": "泰坦的坚决",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_titansresolve.png"
+  },
+  {
+    "id": "93808",
+    "name": "光明版泰坦的坚决",
+    "effect": "在攻击或受到伤害时获得4%物理加成和法术加成，至多可叠加25次。 在叠满层数后，获得30%最大生命值，并获得不可阻挡效果。",
+    "keywords": "光明版泰坦的坚决",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_titansresolve_radiant.png"
+  },
+  {
+    "id": "93809",
+    "name": "虚空之杖",
+    "effect": "攻击和技能伤害都会对目标施加持续5秒的30%魔抗击碎。这个效果不会叠加。 魔抗击碎：降低魔法抗性",
+    "keywords": "虚空之杖",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_voidstaff.png"
+  },
+  {
+    "id": "93810",
+    "name": "光明版虚空之杖",
+    "effect": "攻击和技能伤害都会对目标施加持续至战斗环节结束的30%魔抗击碎。这个效果不会叠加。 魔抗击碎：降低魔法抗性",
+    "keywords": "光明版虚空之杖",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_voidstaffradiant.png"
+  },
+  {
+    "id": "93811",
+    "name": "狂徒铠甲",
+    "effect": "获得18%最大生命值。",
+    "keywords": "狂徒铠甲",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_warmogsarmor.png"
+  },
+  {
+    "id": "93812",
+    "name": "光明版狂徒铠甲",
+    "effect": "获得36%最大生命值。",
+    "keywords": "光明版狂徒铠甲",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_warmogsarmorradiant.png"
+  },
+  {
+    "id": "93813",
+    "name": "巴德的旅者号角",
+    "effect": "将【巴德】的技能替换为一个召唤木灵的技能，你可以出售这些木灵来获取经验值。施放该技能需额外消耗130法力值。 只能由【巴德】携带该装备。将【巴德】移至备战席，即可移除该装备！在超时状态施放后，或在野怪对战回合中，会暂时中断",
+    "keywords": "巴德的旅者号角",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_bard19_uniqueitem.png"
+  },
+  {
+    "id": "93814",
+    "name": "法师纹章",
+    "effect": "携带者获得【法师】羁绊。 在击杀时获得10法力值。",
+    "keywords": "法师纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_arcanist19_emblem.png"
+  },
+  {
+    "id": "93815",
+    "name": "护卫纹章",
+    "effect": "携带者获得【护卫】羁绊。 获得相当于20%总护甲的物理加成和相当于20%总魔法抗性的法术加成。",
+    "keywords": "护卫纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_bodyguard19_emblem.png"
+  },
+  {
+    "id": "93816",
+    "name": "编舞师纹章",
+    "effect": "携带者获得【编舞师】羁绊，并根据其位于前2排还是后2排获得额外加成。 前排：提升25%治疗量和护盾值。 后排：20%攻击速度和额外移动速度。 难以捉摸 - 无法被打造。",
+    "keywords": "编舞师纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_choreographer19_emblem.png"
+  },
+  {
+    "id": "93817",
+    "name": "摇滚恶魔纹章",
+    "effect": "携带者获得【摇滚恶魔】羁绊。",
+    "keywords": "摇滚恶魔纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_demonvision19_emblem.png"
+  },
+  {
+    "id": "93818",
+    "name": "主唱纹章",
+    "effect": "携带者获得【主唱】羁绊。 攻击造成携带者12%最大生命值的魔法伤害。",
+    "keywords": "主唱纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_frontman19_emblem.png"
+  },
+  {
+    "id": "93819",
+    "name": "高能流行纹章",
+    "effect": "携带者获得【高能流行】羁绊。 难以捉摸 - 无法被打造。",
+    "keywords": "高能流行纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_glitterbomb19_emblem.png"
+  },
+  {
+    "id": "93820",
+    "name": "心之钢纹章",
+    "effect": "携带者获得【心之钢】羁绊。 【本命】效果：获得每种【心之钢】加成的125%。",
+    "keywords": "心之钢纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_heartsteel19_emblem.png"
+  },
+  {
+    "id": "93821",
+    "name": "【心之钢】棱彩任务",
+    "effect": "帮助【心之钢】成员为他们的下一次回归做准备！",
+    "keywords": "【心之钢】棱彩任务",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_heartsteel19_prismaticquestitem.png"
+  },
+  {
+    "id": "93822",
+    "name": "异兽绘卷",
+    "effect": "立刻获得相当于你20%玩家生命值的经验值。吞噬万曲之兽对你虎视眈眈，这份威压将笼罩至游戏结束。如果你连续输掉2场玩家对战，异兽会将你吞噬！ 当你赢得玩家对战时，获得4经验值，若你已到达10级则获得200经验值。通过获得999经验值到达11级后，你将开悟异兽，并羽化登仙。 只能由【国风】弈子携带该装备。",
+    "keywords": "异兽绘卷",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_heavenscale19_dangerousitem.png"
+  },
+  {
+    "id": "93823",
+    "name": "天祈绘卷",
+    "effect": "每回合：配备1件随机推荐装备。 只能由【国风】弈子携带该装备。",
+    "keywords": "天祈绘卷",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_heavenscale19_heavenlyprayer.png"
+  },
+  {
+    "id": "93824",
+    "name": "音乐制作人纹章",
+    "effect": "携带者获得【音乐制作人】羁绊。 变为1个额外的【金曲制作人】。",
+    "keywords": "音乐制作人纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_hitmaker19_emblem.png"
+  },
+  {
+    "id": "93825",
+    "name": "大触打击乐纹章",
+    "effect": "携带者获得【大触打击乐】羁绊。",
+    "keywords": "大触打击乐纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_illbeats19_emblem.png"
+  },
+  {
+    "id": "93826",
+    "name": "离子火花纹章",
+    "effect": "携带者获得【离子火花】羁绊。",
+    "keywords": "离子火花纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_emblem.png"
+  },
+  {
+    "id": "93827",
+    "name": "无畏护符",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供15%物理加成。 消耗品：这个物品会在使用后消失",
+    "keywords": "无畏护符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_smalladconsumable.png"
+  },
+  {
+    "id": "93828",
+    "name": "大型海克斯组合",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供50%法术加成。 消耗品：这个物品会在使用后消失",
+    "keywords": "大型海克斯组合",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_largeapconsumable.png"
+  },
+  {
+    "id": "93829",
+    "name": "热情护符",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供15%法术加成。 消耗品：这个物品会在使用后消失",
+    "keywords": "热情护符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_smallapconsumable.png"
+  },
+  {
+    "id": "93830",
+    "name": "大型鲨鱼薯片",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供50%攻击速度。 消耗品：这个物品会在使用后消失",
+    "keywords": "大型鲨鱼薯片",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_largeasconsumable.png"
+  },
+  {
+    "id": "93831",
+    "name": "元气护符",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供12%攻击速度。 消耗品：这个物品会在使用后消失",
+    "keywords": "元气护符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_smallasconsumable.png"
+  },
+  {
+    "id": "93832",
+    "name": "大型猫咪卷包",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供50%暴击几率。 消耗品：这个物品会在使用后消失",
+    "keywords": "大型猫咪卷包",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_largecritconsumable.png"
+  },
+  {
+    "id": "93833",
+    "name": "幸运护符",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供10%暴击几率。 消耗品：这个物品会在使用后消失",
+    "keywords": "幸运护符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_smallcritconsumable.png"
+  },
+  {
+    "id": "93834",
+    "name": "安可",
+    "effect": "用在一个【离子火花】弈子身上，即可生成1个该弈子的1星复制体到你的备战席。 消耗品：这个物品会在使用后消失",
+    "keywords": "安可",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_greaterencore.png"
+  },
+  {
+    "id": "93835",
+    "name": "小型安可应援",
+    "effect": "用在一个3费或以下的【离子火花】弈子身上，即可生成1个该弈子的1星复制体到你的备战席。 消耗品：这个物品会在使用后消失",
+    "keywords": "小型安可应援",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_lesserencore.png"
+  },
+  {
+    "id": "93836",
+    "name": "大型芹菜碎粒",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供50%最大生命值。 消耗品：这个物品会在使用后消失",
+    "keywords": "大型芹菜碎粒",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_largehpconsumable.png"
+  },
+  {
+    "id": "93837",
+    "name": "喜悦护符",
+    "effect": "用在一个【离子火花】弈子身上，可为其提供15%最大生命值。 消耗品：这个物品会在使用后消失",
+    "keywords": "喜悦护符",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_smallhpconsumable.png"
+  },
+  {
+    "id": "93838",
+    "name": "【离子火花】棱彩任务",
+    "effect": "成为离子火花的头号粉丝！",
+    "keywords": "【离子火花】棱彩任务",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_ionicspark19_prismaticquestitem.png"
+  },
+  {
+    "id": "93839",
+    "name": "爵士乐纹章",
+    "effect": "携带者获得【爵士乐】羁绊。 难以捉摸 - 无法被打造。",
+    "keywords": "爵士乐纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_jazz19_emblem.png"
+  },
+  {
+    "id": "93840",
+    "name": "主宰纹章",
+    "effect": "携带者获得【主宰】羁绊，以及不可阻挡效果。 携带者每拥有1000最大生命值，就会获得5%伤害增幅。 难以捉摸 - 无法被打造。",
+    "keywords": "主宰纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_juggernaut19_emblem.png"
+  },
+  {
+    "id": "93841",
+    "name": "K/DA纹章",
+    "effect": "携带者获得【K/DA】羁绊。",
+    "keywords": "K/DA纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_kda19_emblem.png"
+  },
+  {
+    "id": "93842",
+    "name": "【KDA】棱彩任务",
+    "effect": "【K/DA】总星级达到21！",
+    "keywords": "【KDA】棱彩任务",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_kda19_prismaticquestitem.png"
+  },
+  {
+    "id": "93843",
+    "name": "经纪人纹章",
+    "effect": "携带者获得【经纪人】羁绊。 在施放技能时，将携带者消耗法力值的20%提供给位于【聚光灯格】内的友军。 难以捉摸 - 无法被打造。",
+    "keywords": "经纪人纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_manager19_emblem.png"
+  },
+  {
+    "id": "93844",
+    "name": "舞者纹章",
+    "effect": "携带者获得【舞者】羁绊。 基于敌人的已损失生命值，对其造成至多40%额外伤害。",
+    "keywords": "舞者纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_mosher19_emblem.png"
+  },
+  {
+    "id": "93845",
+    "name": "海之歌纹章",
+    "effect": "携带者获得【海之歌】羁绊。",
+    "keywords": "海之歌纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_oceansong19_emblem.png"
+  },
+  {
+    "id": "93846",
+    "name": "五杀乐队纹章",
+    "effect": "携带者获得【五杀乐队】羁绊。",
+    "keywords": "五杀乐队纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_pentakill19_emblem.png"
+  },
+  {
+    "id": "93847",
+    "name": "【五杀乐队】棱彩任务",
+    "effect": "拿到1次五杀！",
+    "keywords": "【五杀乐队】棱彩任务",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_pentakill19_prismaticquestitem.png"
+  },
+  {
+    "id": "93848",
+    "name": "天才纹章",
+    "effect": "携带者获得【天才】羁绊。 施放技能时，每消耗10法力值，就会获得1%最大生命值。",
+    "keywords": "天才纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_prodigy19_emblem.png"
+  },
+  {
+    "id": "93849",
+    "name": "非主流纹章",
+    "effect": "携带者获得【非主流】羁绊。 暴击有50%几率造成40%额外暴击伤害。",
+    "keywords": "非主流纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_renegade19_emblem.png"
+  },
+  {
+    "id": "93850",
+    "name": "迅击鼓手纹章",
+    "effect": "携带者获得【迅击鼓手】羁绊。 攻击造成12/22/33/42/50额外真实伤害。 伤害基于阶段数提升。",
+    "keywords": "迅击鼓手纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_swiftstriker19_emblem.png"
+  },
+  {
+    "id": "93851",
+    "name": "真实伤害纹章",
+    "effect": "携带者获得【真实伤害】羁绊。 难以捉摸 - 无法被打造。",
+    "keywords": "真实伤害纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_truedamage19_emblem.png"
+  },
+  {
+    "id": "93852",
+    "name": "【真实伤害】棱彩任务",
+    "effect": "写一首【真实伤害】的混音曲！",
+    "keywords": "【真实伤害】棱彩任务",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_truedamage19_prismaticquestitem.png"
+  },
+  {
+    "id": "93853",
+    "name": "古典乐纹章",
+    "effect": "携带者获得【古典乐】羁绊。被其技能命中的敌人会陷入沉醉3秒。 陷入【沉醉】的敌人会为【古典乐】弈子提供加成。",
+    "keywords": "古典乐纹章",
+    "image_url": "https://game.gtimg.cn/images/lol/act/img/tft/equip/da_virtuosos19_emblem.png"
+  }
+]

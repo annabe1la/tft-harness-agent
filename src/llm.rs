@@ -1,6 +1,6 @@
-use crate::config::LlmConfig;
+use crate::config::{LlmConfig, build_proxied_client, normalize_proxy_url};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub struct LlmClient;
 
@@ -11,6 +11,7 @@ impl LlmClient {
 
     pub fn chat_completion(
         cfg: &LlmConfig,
+        proxy_url: &str,
         system_prompt: &str,
         user_prompt: &str,
         image_jpeg_b64: Option<&str>,
@@ -18,10 +19,7 @@ impl LlmClient {
         if !Self::is_configured(cfg) {
             return Err("尚未配置 API Key".into());
         }
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(cfg.timeout_seconds.max(8)))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let client = build_proxied_client(proxy_url, cfg.timeout_seconds.max(8))?;
 
         let user_content = if let Some(b64) = image_jpeg_b64 {
             json!([
@@ -52,7 +50,10 @@ impl LlmClient {
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
-            return Err(format!("API 返回错误 {status}: {}", body.chars().take(180).collect::<String>()));
+            return Err(format!(
+                "API 返回错误 {status}: {}",
+                body.chars().take(180).collect::<String>()
+            ));
         }
 
         let val: Value = resp.json().map_err(|e| format!("解析响应 JSON 失败: {e}"))?;
@@ -69,23 +70,51 @@ impl LlmClient {
 
     pub fn chat_json(
         cfg: &LlmConfig,
+        proxy_url: &str,
         system_prompt: &str,
         user_prompt: &str,
         image_jpeg_b64: Option<&str>,
     ) -> Result<Value, String> {
-        let raw = Self::chat_completion(cfg, system_prompt, user_prompt, image_jpeg_b64)?;
+        let raw = Self::chat_completion(cfg, proxy_url, system_prompt, user_prompt, image_jpeg_b64)?;
         Self::extract_json(&raw)
     }
 
-    pub fn test_connection(cfg: &LlmConfig) -> Result<(String, u128), String> {
+    pub fn test_connection(cfg: &LlmConfig, proxy_url: &str) -> Result<(String, u128), String> {
         let t0 = Instant::now();
         let reply = Self::chat_completion(
             cfg,
+            proxy_url,
             "你是连通性测试助手。",
-            "请仅回复：TFT Harness Rust 连接正常",
+            "请仅回复：TFT Harness 连接正常",
             None,
         )?;
         Ok((reply.chars().take(60).collect(), t0.elapsed().as_millis()))
+    }
+
+    /// 无需 API Key 即可单独测试独立代理通道是否畅通（通过 OP.GG MCP 轻量握手验证）
+    pub fn test_proxy_channel(proxy_url: &str) -> Result<(String, u128), String> {
+        let t0 = Instant::now();
+        let mode_label = normalize_proxy_url(proxy_url).unwrap_or_else(|| "本地直连(无代理)".to_string());
+        let client = build_proxied_client(proxy_url, 10)?;
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        });
+        let resp = client
+            .post("https://mcp-api.op.gg/mcp")
+            .header("Accept", "application/json, text/event-stream")
+            .json(&payload)
+            .send()
+            .map_err(|e| format!("经 [{mode_label}] 请求海外端点失败: {e}"))?;
+
+        let status = resp.status();
+        if status.is_success() {
+            Ok((format!("通道 [{mode_label}] 访问海外 OP.GG 节点畅通"), t0.elapsed().as_millis()))
+        } else {
+            Err(format!("通道 [{mode_label}] 返回状态码 {status}"))
+        }
     }
 
     pub fn extract_json(raw: &str) -> Result<Value, String> {

@@ -3,8 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChampionData {
@@ -207,8 +206,28 @@ fn default_five() -> usize {
     5
 }
 
+/// 大版本 / 多赛季独立档案元信息（供顶栏与设置页下拉热切换）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeasonProfileInfo {
+    pub season_id: String,
+    pub season_name: String,
+    pub patch_version: String,
+    pub champ_count: usize,
+    pub trait_count: usize,
+}
+
+impl SeasonProfileInfo {
+    pub fn display_label(&self) -> String {
+        format!(
+            "{} · {} (补丁 {} · {}弈子/{}羁绊)",
+            self.season_id, self.season_name, self.patch_version, self.champ_count, self.trait_count
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct KnowledgeBase {
+    pub season_id: String,
     pub version: String,
     pub season_rules: SeasonRules,
     pub champions: Vec<ChampionData>,
@@ -224,14 +243,219 @@ pub struct KnowledgeBase {
 }
 
 impl KnowledgeBase {
-    pub fn load(base_dir: &Path) -> Self {
-        let data_dir = base_dir.join("data");
-        let static_dir = data_dir.join("static");
+    pub fn seasons_root(base_dir: &Path) -> PathBuf {
+        base_dir.join("data").join("seasons")
+    }
 
-        let season_rules: SeasonRules = fs::read_to_string(data_dir.join("season_rules.json"))
+    pub fn season_dir(base_dir: &Path, season_id: &str) -> PathBuf {
+        Self::seasons_root(base_dir).join(season_id)
+    }
+
+    /// 初始化本地多赛季独立档案仓（确保主赛季 2026.S19 与返场/标准 1-5 费赛季档案均就绪）
+    pub fn ensure_season_vault(base_dir: &Path) {
+        let data_dir = base_dir.join("data");
+        let root_static = data_dir.join("static");
+        if !root_static.exists() {
+            return;
+        }
+
+        // 1. 确保当前正式赛季 2026.S19 独立档案已建立
+        let s19_dir = Self::season_dir(base_dir, "2026.S19");
+        let s19_static = s19_dir.join("static");
+        if !s19_static.join("champions.json").exists() {
+            let _ = fs::create_dir_all(&s19_static);
+            let _ = fs::copy(data_dir.join("season_rules.json"), s19_dir.join("season_rules.json"));
+            for fname in [
+                "meta.json",
+                "champions.json",
+                "traits.json",
+                "items.json",
+                "augments.json",
+                "opgg_meta.json",
+                "icon_signatures.json",
+            ] {
+                let src = root_static.join(fname);
+                if src.exists() {
+                    let _ = fs::copy(src, s19_static.join(fname));
+                }
+            }
+        }
+
+        // 2. 预置「返场怀旧 / 常规 1~5费标准赛季」独立规则模板（应对国服限时返场赛季切换）
+        let rev_dir = Self::season_dir(base_dir, "Revival.Standard");
+        let rev_static = rev_dir.join("static");
+        if !rev_dir.join("season_rules.json").exists() {
+            let _ = fs::create_dir_all(&rev_static);
+            let standard_rules = serde_json::json!({
+                "season_id": "Revival.Standard",
+                "season_name": "返场怀旧 / 标准1-5费赛季模式",
+                "pool_sizes": { "1": 30, "2": 25, "3": 18, "4": 10, "5": 9 },
+                "active_unique_champions_default": { "5": 8 },
+                "copies_for_three_star": 9,
+                "reroll_cost": 2,
+                "shop_slots": 5,
+                "shop_odds": {
+                    "2":  {"1": 1.00, "2": 0.00, "3": 0.00, "4": 0.00, "5": 0.00},
+                    "3":  {"1": 0.75, "2": 0.25, "3": 0.00, "4": 0.00, "5": 0.00},
+                    "4":  {"1": 0.55, "2": 0.30, "3": 0.15, "4": 0.00, "5": 0.00},
+                    "5":  {"1": 0.45, "2": 0.33, "3": 0.20, "4": 0.02, "5": 0.00},
+                    "6":  {"1": 0.30, "2": 0.40, "3": 0.25, "4": 0.05, "5": 0.00},
+                    "7":  {"1": 0.19, "2": 0.30, "3": 0.40, "4": 0.10, "5": 0.01},
+                    "8":  {"1": 0.18, "2": 0.25, "3": 0.32, "4": 0.22, "5": 0.03},
+                    "9":  {"1": 0.15, "2": 0.20, "3": 0.25, "4": 0.30, "5": 0.10},
+                    "10": {"1": 0.05, "2": 0.10, "3": 0.20, "4": 0.40, "5": 0.25}
+                },
+                "seven_cost_unlocks": {},
+                "prismatic_quests": {}
+            });
+            let _ = fs::write(
+                rev_dir.join("season_rules.json"),
+                serde_json::to_string_pretty(&standard_rules).unwrap_or_default(),
+            );
+            // 复制基础静态库并过滤掉 7 费特殊弈子作为 1~5 费纯净返场模板
+            if let Ok(raw_c) = fs::read_to_string(root_static.join("champions.json"))
+                && let Ok(mut cs) = serde_json::from_str::<Vec<ChampionData>>(&raw_c)
+            {
+                cs.retain(|c| c.cost <= 5);
+                let _ = fs::write(
+                    rev_static.join("champions.json"),
+                    serde_json::to_string_pretty(&cs).unwrap_or_default(),
+                );
+            }
+            for fname in ["traits.json", "items.json", "augments.json", "icon_signatures.json"] {
+                let src = root_static.join(fname);
+                if src.exists() {
+                    let _ = fs::copy(src, rev_static.join(fname));
+                }
+            }
+            let rev_meta = serde_json::json!({
+                "season": "Revival.Standard",
+                "version": "1-5费通用",
+                "source": "local_revival_profile"
+            });
+            let _ = fs::write(
+                rev_static.join("meta.json"),
+                serde_json::to_string_pretty(&rev_meta).unwrap_or_default(),
+            );
+        }
+    }
+
+    /// 枚举本地已归档的全部大版本 / 赛季列表
+    pub fn list_seasons(base_dir: &Path) -> Vec<SeasonProfileInfo> {
+        Self::ensure_season_vault(base_dir);
+        let root = Self::seasons_root(base_dir);
+        let mut list = Vec::new();
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let sid = entry.file_name().to_string_lossy().to_string();
+                let rules: SeasonRules = fs::read_to_string(p.join("season_rules.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
+                let meta_val: Value = fs::read_to_string(p.join("static").join("meta.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or(Value::Null);
+                let patch = meta_val
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("latest")
+                    .to_string();
+                let champs: Vec<ChampionData> = fs::read_to_string(p.join("static").join("champions.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
+                let trs: Vec<TraitData> = fs::read_to_string(p.join("static").join("traits.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
+
+                let sname = if rules.season_name.is_empty() {
+                    sid.clone()
+                } else {
+                    rules.season_name
+                };
+                list.push(SeasonProfileInfo {
+                    season_id: sid,
+                    season_name: sname,
+                    patch_version: patch,
+                    champ_count: champs.len(),
+                    trait_count: trs.len(),
+                });
+            }
+        }
+        // 将主赛季 2026.S19 排在首位，其余按字母倒序
+        list.sort_by(|a, b| {
+            let a_main = a.season_id.starts_with("202");
+            let b_main = b.season_id.starts_with("202");
+            b_main.cmp(&a_main).then_with(|| b.season_id.cmp(&a.season_id))
+        });
+        list
+    }
+
+    /// 将当前赛季与羁绊状态一键归档为独立版本快照（应对季中大改版回溯或双版本并存）
+    pub fn archive_season_snapshot(base_dir: &Path, from_season_id: &str) -> Result<String, String> {
+        Self::ensure_season_vault(base_dir);
+        let kb = Self::load_season(base_dir, from_season_id);
+        let new_id = format!("{}_P{}", kb.season_id, kb.version.replace('.', "_"));
+        let src_dir = Self::season_dir(base_dir, &kb.season_id);
+        let dst_dir = Self::season_dir(base_dir, &new_id);
+        let dst_static = dst_dir.join("static");
+        fs::create_dir_all(&dst_static).map_err(|e| e.to_string())?;
+
+        let mut rules = kb.season_rules.clone();
+        rules.season_id = new_id.clone();
+        rules.season_name = format!("{} [归档快照 {}]", kb.season_rules.season_name, kb.version);
+        fs::write(
+            dst_dir.join("season_rules.json"),
+            serde_json::to_string_pretty(&rules).unwrap_or_default(),
+        )
+        .map_err(|e| e.to_string())?;
+
+        if let Ok(entries) = fs::read_dir(src_dir.join("static")) {
+            for e in entries.flatten() {
+                if e.path().is_file() {
+                    let _ = fs::copy(e.path(), dst_static.join(e.file_name()));
+                }
+            }
+        }
+        Ok(new_id)
+    }
+
+    #[cfg(test)]
+    pub fn load(base_dir: &Path) -> Self {
+        Self::load_season(base_dir, "2026.S19")
+    }
+
+    pub fn load_season(base_dir: &Path, season_id: &str) -> Self {
+        Self::ensure_season_vault(base_dir);
+        let candidate_dir = Self::season_dir(base_dir, season_id);
+        let (rules_path, static_dir, resolved_id) = if candidate_dir.join("static").exists() {
+            (
+                candidate_dir.join("season_rules.json"),
+                candidate_dir.join("static"),
+                season_id.to_string(),
+            )
+        } else {
+            let data_dir = base_dir.join("data");
+            (
+                data_dir.join("season_rules.json"),
+                data_dir.join("static"),
+                "2026.S19".to_string(),
+            )
+        };
+
+        let mut season_rules: SeasonRules = fs::read_to_string(&rules_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        if season_rules.season_id.is_empty() {
+            season_rules.season_id = resolved_id.clone();
+        }
 
         let meta_val: Value = fs::read_to_string(static_dir.join("meta.json"))
             .ok()
@@ -301,6 +525,7 @@ impl KnowledgeBase {
         let trait_by_name = traits.iter().map(|t| (t.name.clone(), t.clone())).collect();
 
         Self {
+            season_id: resolved_id,
             version,
             season_rules,
             champions,
@@ -364,7 +589,7 @@ impl KnowledgeBase {
             .unwrap_or_else(|| self.champions.iter().filter(|c| c.cost == cost).count().max(1))
     }
 
-    /// 中文 OCR 近形字编辑距离 + 子串纠错（例如 "纳什男雀" -> "纳什男爵"）
+    /// 中文 OCR 近形字编辑距离 + 子串纠错
     pub fn match_champion_name(&self, raw_ocr: &str) -> Option<String> {
         let cleaned: String = raw_ocr
             .chars()
@@ -376,7 +601,6 @@ impl KnowledgeBase {
         if self.champ_by_name.contains_key(&cleaned) {
             return Some(cleaned);
         }
-        // 长名优先子串包含匹配
         let mut names: Vec<&String> = self.champ_by_name.keys().collect();
         names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
         for name in &names {
@@ -384,7 +608,6 @@ impl KnowledgeBase {
                 return Some((*name).clone());
             }
         }
-        // 归一化字符级编辑距离相似度 >= 0.60
         let mut best: Option<(f32, String)> = None;
         for name in names {
             let sim = char_similarity(&cleaned, name);
@@ -395,7 +618,7 @@ impl KnowledgeBase {
         best.map(|(_, n)| n)
     }
 
-    /// 右侧参战伤害统计栏 2D 头像本地 64-bit dHash + RGB 色彩指纹毫秒匹配（离线 0 训练）
+    /// 2D 官方头像本地 64-bit dHash + RGB 色彩指纹毫秒匹配（离线 0 训练）
     pub fn match_avatar_crop(&self, img: &image::DynamicImage) -> Option<(String, f32)> {
         if self.icon_sigs.is_empty() {
             return None;
@@ -408,7 +631,6 @@ impl KnowledgeBase {
                 + (query_rgb[1] - sig.avg_rgb[1]).powi(2)
                 + (query_rgb[2] - sig.avg_rgb[2]).powi(2))
             .sqrt();
-            // 综合距离越小越匹配 (hamming <= 18 且色彩相近)
             let score = hamming + rgb_dist * 0.08;
             if hamming <= 18.0 && best.as_ref().is_none_or(|(b, _)| score < *b) {
                 best = Some((score, sig.name.clone()));
@@ -417,7 +639,7 @@ impl KnowledgeBase {
         best.map(|(s, n)| (n, (1.0 - s / 32.0).clamp(0.1, 1.0)))
     }
 
-    /// 羁绊二分图最短拼图求解：给定当前场上单位，推荐能立刻新开最多非独占羁绊的低费挂件（如解锁 7费【史密奇】）
+    /// 羁绊二分图最短拼图求解
     pub fn recommend_trait_puzzle_fillers(&self, current_unit_names: &[String], top_k: usize) -> Vec<(String, Vec<String>)> {
         let mut existing_traits = BTreeSet::new();
         let existing_units: BTreeSet<&str> = current_unit_names.iter().map(|s| s.as_str()).collect();
@@ -428,7 +650,6 @@ impl KnowledgeBase {
                 }
             }
         }
-        // 统计每个羁绊被多少个英雄共享，过滤掉只有 1 个英雄拥有的单人独占羁绊
         let mut trait_holder_counts: BTreeMap<&str, usize> = BTreeMap::new();
         for c in &self.champions {
             for t in &c.traits {
@@ -454,16 +675,14 @@ impl KnowledgeBase {
                 scored.push((new_non_unique.len(), c.cost, c.name.clone(), new_non_unique));
             }
         }
-        // 按新增非独占羁绊数降序、费用升序排列
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         scored.into_iter().take(top_k).map(|(_, _, n, tr)| (n, tr)).collect()
     }
 
-    /// 生成供 LLM 推理的当前盘面相关弈子精确三维面板与羁绊事实摘要
     pub fn build_fact_context(&self, champ_names: &[String], trait_names: &[String]) -> String {
         let mut out = format!(
-            "【本地预存知识库】赛季: {} (补丁 {})\n",
-            self.season_rules.season_name, self.version
+            "【本地预存知识库】大版本: {} · {} (补丁 {})\n",
+            self.season_id, self.season_rules.season_name, self.version
         );
         let mut seen = BTreeSet::new();
         for name in champ_names {
@@ -492,37 +711,36 @@ impl KnowledgeBase {
                 out.push_str(&format!(
                     "- 羁绊【{}】: {}\n",
                     t.name,
-                    t.desc.chars().take(90).collect::<String>()
+                    t.desc.chars().take(95).collect::<String>()
                 ));
             }
         }
         out
     }
 
-    /// 纯 Rust 内置在线同步器：一键直连腾讯国服官方 gtimg 检查并增量更新三维数值与本地 PNG 头像库
-    pub fn sync_online_gtimg(base_dir: &Path) -> Result<String, String> {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .user_agent("Mozilla/5.0")
-            .build()
-            .map_err(|e| e.to_string())?;
+    /// 全量同步腾讯国服官方 5 大接口（chess.js + race.js + job.js + equip.js + hex.js）
+    /// 若官方进入全新大赛季则自动创建新赛季独立目录，绝不覆盖旧赛季/返场档案！
+    pub fn sync_online_gtimg_full(base_dir: &Path) -> Result<(String, String), String> {
+        Self::ensure_season_vault(base_dir);
+        let client = crate::config::build_direct_client(20)?;
 
         let chess_json: Value = client
             .get("https://game.gtimg.cn/images/lol/act/img/tft/js/chess.js")
             .send()
-            .map_err(|e| format!("请求国服官方接口失败: {e}"))?
+            .map_err(|e| format!("请求国服官方 chess.js 失败: {e}"))?
             .json()
-            .map_err(|e| format!("解析国服 JSON 失败: {e}"))?;
+            .map_err(|e| format!("解析 chess.js JSON 失败: {e}"))?;
 
         let version = chess_json
             .get("version")
             .and_then(|v| v.as_str())
             .unwrap_or("latest")
             .to_string();
-        let season = chess_json
+        let online_season = chess_json
             .get("season")
             .and_then(|v| v.as_str())
             .unwrap_or("2026.S19")
+            .trim()
             .to_string();
 
         let raw_list = chess_json
@@ -635,12 +853,128 @@ impl KnowledgeBase {
         let mut champions: Vec<ChampionData> = merged.into_values().collect();
         champions.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.name.cmp(&b.name)));
 
-        let static_dir = base_dir.join("data").join("static");
-        let icon_dir = base_dir.join("data").join("icons").join("champions");
-        fs::create_dir_all(&static_dir).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&icon_dir).map_err(|e| e.to_string())?;
+        // 2. 同步赛季特质 (race.js) 与职业 (job.js) 羁绊库（应对季中羁绊增删改！）
+        let mut synced_traits: Vec<TraitData> = Vec::new();
+        for (kind, endpoint) in [
+            ("race", "https://game.gtimg.cn/images/lol/act/img/tft/js/race.js"),
+            ("job", "https://game.gtimg.cn/images/lol/act/img/tft/js/job.js"),
+        ] {
+            if let Ok(resp) = client.get(endpoint).send()
+                && let Ok(val) = resp.json::<Value>()
+                && let Some(arr) = val.get("data").and_then(|d| d.as_array())
+            {
+                for tr in arr {
+                    let tname = tr.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    if tname.is_empty() {
+                        continue;
+                    }
+                    let id = tr
+                        .get("raceId")
+                        .or_else(|| tr.get("jobId"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&tname)
+                        .to_string();
+                    let intro = strip_html_tags(tr.get("introduce").and_then(|v| v.as_str()).unwrap_or(""));
+                    let mut level_parts = Vec::new();
+                    if let Some(lv_obj) = tr.get("level").and_then(|l| l.as_object()) {
+                        for (k, v) in lv_obj {
+                            if let Some(s) = v.as_str() {
+                                level_parts.push(format!("({k}){}", strip_html_tags(s)));
+                            }
+                        }
+                    }
+                    let full_desc = if level_parts.is_empty() {
+                        intro
+                    } else {
+                        format!("{intro} {}", level_parts.join(" "))
+                    };
+                    if !synced_traits.iter().any(|x| x.name == tname) {
+                        synced_traits.push(TraitData {
+                            id,
+                            name: tname,
+                            kind: kind.to_string(),
+                            desc: full_desc,
+                        });
+                    }
+                }
+            }
+        }
 
-        // 增量下载缺失头像并更新本地视觉哈希指纹
+        // 3. 同步装备与赛季转职纹章 (equip.js)
+        let mut synced_items: Vec<ItemData> = Vec::new();
+        if let Ok(resp) = client.get("https://game.gtimg.cn/images/lol/act/img/tft/js/equip.js").send()
+            && let Ok(val) = resp.json::<Value>()
+            && let Some(arr) = val.get("data").and_then(|d| d.as_array())
+        {
+            for eq in arr {
+                let iname = eq.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                if iname.is_empty() {
+                    continue;
+                }
+                synced_items.push(ItemData {
+                    id: eq.get("equipId").and_then(|v| v.as_str()).unwrap_or(&iname).to_string(),
+                    name: iname,
+                    effect: strip_html_tags(eq.get("effect").and_then(|v| v.as_str()).unwrap_or("")),
+                    keywords: eq.get("keywords").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    image_url: eq.get("imagePath").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                });
+            }
+        }
+
+        // 4. 同步海克斯强化符文 (hex.js，兼容 data 为 dict 或 list)
+        let mut synced_augments: Vec<AugmentData> = Vec::new();
+        if let Ok(resp) = client.get("https://game.gtimg.cn/images/lol/act/img/tft/js/hex.js").send()
+            && let Ok(val) = resp.json::<Value>()
+            && let Some(d) = val.get("data")
+        {
+            let iter_vals: Vec<&Value> = if let Some(obj) = d.as_object() {
+                obj.values().collect()
+            } else if let Some(arr) = d.as_array() {
+                arr.iter().collect()
+            } else {
+                Vec::new()
+            };
+            for hx in iter_vals {
+                let hname = hx.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                if !hname.is_empty() {
+                    synced_augments.push(AugmentData {
+                        id: hx.get("hexId").and_then(|v| v.as_str()).unwrap_or(&hname).to_string(),
+                        name: hname,
+                        desc: strip_html_tags(hx.get("description").and_then(|v| v.as_str()).unwrap_or("")),
+                    });
+                }
+            }
+        }
+
+        // 确定写入的目标赛季档案仓（若线上升级到了全新大赛季，自动开辟新目录保护旧赛季档案！）
+        let target_season_dir = Self::season_dir(base_dir, &online_season);
+        let target_static = target_season_dir.join("static");
+        fs::create_dir_all(&target_static).map_err(|e| e.to_string())?;
+        if !target_season_dir.join("season_rules.json").exists() {
+            let has_seven_cost = champions.iter().any(|c| c.cost == 7);
+            let base_rules_src = if has_seven_cost {
+                base_dir.join("data").join("season_rules.json")
+            } else {
+                Self::season_dir(base_dir, "Revival.Standard").join("season_rules.json")
+            };
+            if let Ok(raw_r) = fs::read_to_string(base_rules_src)
+                && let Ok(mut sr) = serde_json::from_str::<SeasonRules>(&raw_r)
+            {
+                sr.season_id = online_season.clone();
+                sr.season_name = format!("自动建档赛季 {online_season}");
+                let _ = fs::write(
+                    target_season_dir.join("season_rules.json"),
+                    serde_json::to_string_pretty(&sr).unwrap_or_default(),
+                );
+            }
+        }
+
+        let icon_dir = base_dir.join("data").join("icons").join("champions");
+        let item_icon_dir = base_dir.join("data").join("icons").join("items");
+        fs::create_dir_all(&icon_dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&item_icon_dir).map_err(|e| e.to_string())?;
+
+        // 增量下载缺失英雄头像与装备贴图
         let mut sigs = Vec::new();
         let mut new_icons = 0usize;
         for ch in &champions {
@@ -667,37 +1001,76 @@ impl KnowledgeBase {
             }
         }
 
-        fs::write(
-            static_dir.join("champions.json"),
-            serde_json::to_string_pretty(&champions).unwrap_or_default(),
-        )
-        .map_err(|e| e.to_string())?;
-        fs::write(
-            static_dir.join("icon_signatures.json"),
-            serde_json::to_string_pretty(&sigs).unwrap_or_default(),
-        )
-        .map_err(|e| e.to_string())?;
-
-        let meta = serde_json::json!({
-            "source": "gtimg_cn_official_rust",
-            "version": version,
-            "season": season,
-            "counts": {
-                "champions": champions.len(),
-                "icon_signatures": sigs.len(),
-                "newly_downloaded_icons": new_icons
+        for it in &synced_items {
+            if let Some(fname) = it.image_url.rsplit('/').next()
+                && !fname.is_empty()
+            {
+                let p = item_icon_dir.join(fname);
+                if !p.exists()
+                    && let Ok(resp) = client.get(&it.image_url).send()
+                    && let Ok(bytes) = resp.bytes()
+                {
+                    let _ = fs::write(&p, &bytes);
+                }
             }
-        });
-        fs::write(
-            static_dir.join("meta.json"),
-            serde_json::to_string_pretty(&meta).unwrap_or_default(),
-        )
-        .map_err(|e| e.to_string())?;
+        }
 
-        Ok(format!(
-            "同步完成: 赛季 {season} (补丁 {version}) | 弈子 {} 名 | 本地头像指纹 {} 个 (新增下载 {new_icons})",
-            champions.len(),
-            sigs.len()
+        // 写入该赛季档案仓（并同步镜像到默认 data/static 保持单测兼容）
+        for dir in [&target_static, &base_dir.join("data").join("static")] {
+            let _ = fs::create_dir_all(dir);
+            let _ = fs::write(
+                dir.join("champions.json"),
+                serde_json::to_string_pretty(&champions).unwrap_or_default(),
+            );
+            let _ = fs::write(
+                dir.join("icon_signatures.json"),
+                serde_json::to_string_pretty(&sigs).unwrap_or_default(),
+            );
+            if !synced_traits.is_empty() {
+                let _ = fs::write(
+                    dir.join("traits.json"),
+                    serde_json::to_string_pretty(&synced_traits).unwrap_or_default(),
+                );
+            }
+            if !synced_items.is_empty() {
+                let _ = fs::write(
+                    dir.join("items.json"),
+                    serde_json::to_string_pretty(&synced_items).unwrap_or_default(),
+                );
+            }
+            if !synced_augments.is_empty() {
+                let _ = fs::write(
+                    dir.join("augments.json"),
+                    serde_json::to_string_pretty(&synced_augments).unwrap_or_default(),
+                );
+            }
+            let meta = serde_json::json!({
+                "source": "gtimg_cn_official_rust",
+                "version": version,
+                "season": online_season,
+                "counts": {
+                    "champions": champions.len(),
+                    "traits": synced_traits.len(),
+                    "items": synced_items.len(),
+                    "augments": synced_augments.len(),
+                    "newly_downloaded_icons": new_icons
+                }
+            });
+            let _ = fs::write(
+                dir.join("meta.json"),
+                serde_json::to_string_pretty(&meta).unwrap_or_default(),
+            );
+        }
+
+        Ok((
+            online_season.clone(),
+            format!(
+                "国服全量同步成功: 赛季 {online_season} (补丁 {version}) · 弈子 {} · 羁绊 {} · 装备 {} · 符文 {}",
+                champions.len(),
+                synced_traits.len(),
+                synced_items.len(),
+                synced_augments.len()
+            ),
         ))
     }
 }
@@ -764,7 +1137,11 @@ fn strip_html_tags(input: &str) -> String {
 
 fn parse_f32_field(item: &Value, key: &str, default_val: f32) -> f32 {
     item.get(key)
-        .and_then(|v| v.as_str().and_then(|s| s.parse::<f32>().ok()).or_else(|| v.as_f64().map(|f| f as f32)))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse::<f32>().ok())
+                .or_else(|| v.as_f64().map(|f| f as f32))
+        })
         .filter(|&v| v > 0.0 || key == "startMagic")
         .unwrap_or(default_val)
 }

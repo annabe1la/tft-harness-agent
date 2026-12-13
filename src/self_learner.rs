@@ -29,34 +29,55 @@ pub struct PersistentLearningStore {
 
 pub struct SelfLearner {
     pub store: PersistentLearningStore,
+    pub season_id: String,
     pub current_match_turns: Vec<TurnSnapshot>,
     pub pending_surprises: Vec<String>,
 }
 
 impl SelfLearner {
+    #[cfg(test)]
     pub fn load(base_dir: &Path) -> Self {
-        let p = Self::store_path(base_dir);
+        Self::load_for_season(base_dir, "2026.S19")
+    }
+
+    pub fn load_for_season(base_dir: &Path, season_id: &str) -> Self {
+        let p = Self::store_path(base_dir, season_id);
+        let fallback_p = base_dir.join("data").join("static").join("self_learning_state.json");
         let store: PersistentLearningStore = fs::read_to_string(&p)
+            .or_else(|_| fs::read_to_string(&fallback_p))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         Self {
             store,
+            season_id: season_id.to_string(),
             current_match_turns: Vec::new(),
             pending_surprises: Vec::new(),
         }
     }
 
-    fn store_path(base_dir: &Path) -> std::path::PathBuf {
-        base_dir.join("data").join("static").join("self_learning_state.json")
+    fn store_path(base_dir: &Path, season_id: &str) -> std::path::PathBuf {
+        let season_static = base_dir.join("data").join("seasons").join(season_id).join("static");
+        if season_static.exists() {
+            season_static.join("self_learning_state.json")
+        } else {
+            base_dir.join("data").join("static").join("self_learning_state.json")
+        }
     }
 
     fn save_store(&self, base_dir: &Path) {
-        let p = Self::store_path(base_dir);
+        let p = Self::store_path(base_dir, &self.season_id);
         if let Some(parent) = p.parent() {
             let _ = fs::create_dir_all(parent);
         }
         let _ = fs::write(&p, serde_json::to_string_pretty(&self.store).unwrap_or_default());
+    }
+
+    /// 记录本局观测到的关键对手行为模式（如分段流行 4-1 激进抢池、高频换位抓角），在跨局进化时写入策略卡
+    pub fn record_opponent_behavior_lesson(&mut self, lesson: String) {
+        if !lesson.trim().is_empty() && !self.pending_surprises.contains(&lesson) {
+            self.pending_surprises.push(lesson);
+        }
     }
 
     /// 每次抓屏分析时静默调用：检测是否跨局轮换，或对比跨回合真实掉血偏差 ΔHP 自主捕捉反思样本

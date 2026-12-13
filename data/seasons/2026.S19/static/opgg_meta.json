@@ -1,0 +1,1190 @@
+[
+  {
+    "id": "88cfcc62547738bdb48a58bc45c60bc7",
+    "name_cn": "古典乐 烬",
+    "op_tier": "OP",
+    "avg_placement": 3.68,
+    "full_cap_avg_placement": 2.7,
+    "win_rate_pct": 21.0,
+    "top4_rate_pct": 64.8,
+    "pick_rate_pct": 7.29,
+    "total_matches": 7846315,
+    "team_code": "0241544a40041140841943243a42a000TFTSet19",
+    "early_units": [
+      "卡特琳娜",
+      "内瑟斯",
+      "烈娜塔·戈拉斯克",
+      "莎弥拉",
+      "奎桑提"
+    ],
+    "middle_units": [
+      "卢锡安",
+      "内瑟斯",
+      "烈娜塔·戈拉斯克",
+      "莎弥拉",
+      "加里奥",
+      "奎桑提",
+      "锤石"
+    ],
+    "final_units": [
+      {
+        "name": "卢锡安",
+        "en_key": "DA_Lucian19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "内瑟斯",
+        "en_key": "DA_Nasus19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "烬",
+        "en_key": "DA_Jhin19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "死亡之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 1,
+        "col": 7
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "锤石",
+        "en_key": "DA_Thresh19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "弗拉基米尔",
+        "en_key": "DA_Vladimir19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "适应性头盔",
+          "蓝霸符",
+          "莫雷洛秘典"
+        ],
+        "row": 2,
+        "col": 4
+      },
+      {
+        "name": "史密奇",
+        "en_key": "DA_Smeech19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 6
+      }
+    ]
+  },
+  {
+    "id": "a7bbb81dc0861fb3133bfed3950b6749",
+    "name_cn": "主宰 薇恩",
+    "op_tier": "OP",
+    "avg_placement": 3.92,
+    "full_cap_avg_placement": 3.25,
+    "win_rate_pct": 13.4,
+    "top4_rate_pct": 62.3,
+    "pick_rate_pct": 4.53,
+    "total_matches": 7846315,
+    "team_code": "0240244743044943743f442420435000TFTSet19",
+    "early_units": [],
+    "middle_units": [],
+    "final_units": [
+      {
+        "name": "纳尔",
+        "en_key": "DA_Gnar19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "斯特拉克的挑战护手",
+          "强袭者的链枷"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "薇恩",
+        "en_key": "DA_Vayne19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "海妖之怒",
+          "最后的轻语"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "派克",
+        "en_key": "DA_Pyke19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "崔斯特",
+        "en_key": "DA_TwistedFate19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      }
+    ]
+  },
+  {
+    "id": "087f00f41bd869249b2d86386abadedb",
+    "name_cn": "护卫 贾克斯",
+    "op_tier": "OP",
+    "avg_placement": 2.41,
+    "full_cap_avg_placement": 2.42,
+    "win_rate_pct": 39.5,
+    "top4_rate_pct": 87.9,
+    "pick_rate_pct": 3.03,
+    "total_matches": 7846315,
+    "team_code": "0240f41340744a427411412438000000TFTSet19",
+    "early_units": [
+      "凯南",
+      "莉莉娅",
+      "贾克斯",
+      "内瑟斯",
+      "DA_SeraphineIndie19"
+    ],
+    "middle_units": [
+      "莉莉娅",
+      "贾克斯",
+      "内瑟斯",
+      "烈娜塔·戈拉斯克",
+      "奎桑提",
+      "提伯斯",
+      "蕾欧娜"
+    ],
+    "final_units": [
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "朔极之矛",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "内瑟斯",
+        "en_key": "DA_Nasus19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_Seraphine19_Indie",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "蔚",
+        "en_key": "DA_Vi19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 1
+      }
+    ]
+  },
+  {
+    "id": "2c320cb44776580e054f3971e55568a3",
+    "name_cn": "主宰 艾希",
+    "op_tier": "S",
+    "avg_placement": 2.77,
+    "full_cap_avg_placement": 2.95,
+    "win_rate_pct": 21.4,
+    "top4_rate_pct": 86.2,
+    "pick_rate_pct": 1.55,
+    "total_matches": 7846315,
+    "team_code": "024304443f03f241642e43f442000000TFTSet19",
+    "early_units": [],
+    "middle_units": [],
+    "final_units": [
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 3,
+        "is_core": false,
+        "items": [
+          "石像鬼石板甲",
+          "日炎斗篷",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "吉格斯",
+        "en_key": "DA_Ziggs19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "石像鬼石板甲"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "艾希",
+        "en_key": "DA_Ashe19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "死亡之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "璐璐",
+        "en_key": "DA_Lulu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "大天使之杖",
+          "蓝霸符",
+          "朔极之矛"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "辛德拉",
+        "en_key": "DA_Syndra19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      }
+    ]
+  },
+  {
+    "id": "8a9116931aca83faec8ada666d19f584",
+    "name_cn": "高能流行 吉格斯",
+    "op_tier": "S",
+    "avg_placement": 2.79,
+    "full_cap_avg_placement": 3.44,
+    "win_rate_pct": 32.0,
+    "top4_rate_pct": 82.0,
+    "pick_rate_pct": 3.01,
+    "total_matches": 7846315,
+    "team_code": "0241044441642743442d401431000000TFTSet19",
+    "early_units": [
+      "可酷伯",
+      "吉格斯",
+      "璐璐",
+      "崔丝塔娜",
+      "DA_SeraphineIndie19"
+    ],
+    "middle_units": [
+      "可酷伯",
+      "吉格斯",
+      "璐璐",
+      "崔丝塔娜",
+      "斯维因",
+      "盖伦",
+      "DA_SeraphineRisingStar19"
+    ],
+    "final_units": [
+      {
+        "name": "可酷伯",
+        "en_key": "DA_Kobuko19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "吉格斯",
+        "en_key": "DA_Ziggs19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "珠光护手",
+          "强袭者的链枷"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "璐璐",
+        "en_key": "DA_Lulu19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_Seraphine19_Indie",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "崔丝塔娜",
+        "en_key": "DA_Tristana19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "提莫",
+        "en_key": "DA_Teemo19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 1,
+        "col": 1
+      }
+    ]
+  },
+  {
+    "id": "e95522aecaad50c2cf8ea119c1c38302",
+    "name_cn": "K/DA 妮蔻",
+    "op_tier": "S",
+    "avg_placement": 3.36,
+    "full_cap_avg_placement": 2.79,
+    "win_rate_pct": 22.6,
+    "top4_rate_pct": 71.6,
+    "pick_rate_pct": 1.94,
+    "total_matches": 7846315,
+    "team_code": "0241341c4034273fc3fe4123ec000000TFTSet19",
+    "early_units": [
+      "莉莉娅",
+      "妮蔻",
+      "古拉加斯",
+      "伊芙琳",
+      "DA_SeraphineIndie19"
+    ],
+    "middle_units": [
+      "莉莉娅",
+      "妮蔻",
+      "古拉加斯",
+      "伊芙琳",
+      "卡莎",
+      "蕾欧娜",
+      "阿卡丽"
+    ],
+    "final_units": [
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "妮蔻",
+        "en_key": "DA_Neeko19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_Seraphine19_Indie",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "艾克",
+        "en_key": "DA_Ekko19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "伊芙琳",
+        "en_key": "DA_Evelynn19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "阿卡丽",
+        "en_key": "DA_AkaliKDA19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "红霸符"
+        ],
+        "row": 1,
+        "col": 1
+      }
+    ]
+  },
+  {
+    "id": "f5760254a6ef7cf04b463acdc092715c",
+    "name_cn": "舞者 佛耶戈",
+    "op_tier": "S",
+    "avg_placement": 2.83,
+    "full_cap_avg_placement": 2.94,
+    "win_rate_pct": 25.1,
+    "top4_rate_pct": 83.4,
+    "pick_rate_pct": 0.91,
+    "total_matches": 7846315,
+    "team_code": "0240e3f83ef3f743940143d43e000000TFTSet19",
+    "early_units": [
+      "凯隐",
+      "卡蜜尔",
+      "阿木木",
+      "贝蕾亚",
+      "佛耶戈"
+    ],
+    "middle_units": [
+      "凯隐",
+      "卡蜜尔",
+      "阿木木",
+      "贝蕾亚",
+      "佛耶戈",
+      "亚索",
+      "永恩"
+    ],
+    "final_units": [
+      {
+        "name": "凯隐",
+        "en_key": "DA_Kayn19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "卡蜜尔",
+        "en_key": "DA_Camille19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "阿木木",
+        "en_key": "DA_Amumu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "贝蕾亚",
+        "en_key": "DA_Briar19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "佛耶戈",
+        "en_key": "DA_Viego19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "无尽之刃"
+        ],
+        "row": 1,
+        "col": 7
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "亚索",
+        "en_key": "DA_Yasuo19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 4
+      }
+    ]
+  },
+  {
+    "id": "38ad6b24c6c85f85959210b3b6a0ab73",
+    "name_cn": "非主流 奇亚娜",
+    "op_tier": "S",
+    "avg_placement": 3.05,
+    "full_cap_avg_placement": 3.41,
+    "win_rate_pct": 22.4,
+    "top4_rate_pct": 79.3,
+    "pick_rate_pct": 1.22,
+    "total_matches": 7846315,
+    "team_code": "0240f4034213fc3fe4113f3449000000TFTSet19",
+    "early_units": [
+      "凯南",
+      "古拉加斯",
+      "奇亚娜",
+      "艾克",
+      "伊芙琳"
+    ],
+    "middle_units": [
+      "凯南",
+      "古拉加斯",
+      "奇亚娜",
+      "艾克",
+      "伊芙琳",
+      "奎桑提",
+      "格雷福斯"
+    ],
+    "final_units": [
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 2,
+        "col": 7
+      },
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "奇亚娜",
+        "en_key": "DA_Qiyana19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "正义之手"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "艾克",
+        "en_key": "DA_Ekko19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "伊芙琳",
+        "en_key": "DA_Evelynn19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "纳什之牙",
+          "灭世者的死亡之帽",
+          "强袭者的链枷"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "阿萝拉",
+        "en_key": "DA_Aurora19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 3,
+        "col": 1
+      }
+    ]
+  },
+  {
+    "id": "71d731e8487a45a19b87d785caf6a66a",
+    "name_cn": "离子火花 金克丝",
+    "op_tier": "S",
+    "avg_placement": 3.9,
+    "full_cap_avg_placement": 3.29,
+    "win_rate_pct": 13.6,
+    "top4_rate_pct": 62.2,
+    "pick_rate_pct": 1.26,
+    "total_matches": 7846315,
+    "team_code": "023f04153f640040941942944142a000TFTSet19",
+    "early_units": [
+      "伊莉丝",
+      "芸阿娜",
+      "安妮",
+      "拉克丝",
+      "贝蕾亚"
+    ],
+    "middle_units": [
+      "安妮",
+      "卢锡安",
+      "布隆",
+      "加里奥",
+      "金克丝",
+      "希瓦娜",
+      "悠米"
+    ],
+    "final_units": [
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "卢锡安",
+        "en_key": "DA_Lucian19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "金克丝",
+        "en_key": "DA_Jinx19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 1,
+        "col": 7
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "希瓦娜",
+        "en_key": "DA_Shyvana19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "悠米",
+        "en_key": "DA_Yuumi19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "史密奇",
+        "en_key": "DA_Smeech19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 6
+      }
+    ]
+  },
+  {
+    "id": "92817713ccc1b6fc01982343c55b7304",
+    "name_cn": "国风 霞",
+    "op_tier": "A",
+    "avg_placement": 3.12,
+    "full_cap_avg_placement": 3.1,
+    "win_rate_pct": 30.7,
+    "top4_rate_pct": 74.0,
+    "pick_rate_pct": 0.72,
+    "total_matches": 7846315,
+    "team_code": "024113ee41243b43c3fb40644f41a000TFTSet19",
+    "early_units": [
+      "凯南",
+      "莉莉娅",
+      "贾克斯",
+      "内瑟斯",
+      "DA_SeraphineIndie19"
+    ],
+    "middle_units": [
+      "凯隐",
+      "瑟提",
+      "伊泽瑞尔",
+      "卢锡安",
+      "加里奥",
+      "奎桑提",
+      "拉露恩"
+    ],
+    "final_units": [
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "拉露恩",
+        "en_key": "DA_Alune19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "孙悟空",
+        "en_key": "DA_Wukong19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "霞",
+        "en_key": "DA_Xayah19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "无尽之刃",
+          "最后的轻语",
+          "朔极之矛"
+        ],
+        "row": 1,
+        "col": 7
+      },
+      {
+        "name": "蒙多医生",
+        "en_key": "DA_DrMundo19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "迦娜",
+        "en_key": "DA_Janna19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "李青",
+        "en_key": "DA_LeeSin19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "夜之锋刃",
+          "异兽绘卷",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "厄运小姐",
+        "en_key": "DA_MissFortune19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      }
+    ]
+  }
+]

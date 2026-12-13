@@ -2,8 +2,11 @@
 config.json
 data/bin/
 data/roi_custom.json
+data/static/self_learning_state.json
+data/static/auto_patch_diff.json
 harness/backups/
 harness/evolution_history.json
+harness/skills/auto_self_learned.md
 legacy_python/
 .DS_Store
 *.zip

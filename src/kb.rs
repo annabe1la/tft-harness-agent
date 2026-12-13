@@ -90,6 +90,52 @@ pub struct ItemData {
     pub effect: String,
     #[serde(default)]
     pub keywords: String,
+    #[serde(default)]
+    pub image_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpggUnitBuild {
+    pub name: String,
+    #[serde(default)]
+    pub en_key: String,
+    #[serde(default = "default_tier_two")]
+    pub tier: u8,
+    #[serde(default)]
+    pub is_core: bool,
+    #[serde(default)]
+    pub items: Vec<String>,
+    #[serde(default)]
+    pub row: u8,
+    #[serde(default)]
+    pub col: u8,
+}
+
+fn default_tier_two() -> u8 {
+    2
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpggMetaDeck {
+    pub id: String,
+    pub name_cn: String,
+    pub op_tier: String,
+    pub avg_placement: f32,
+    #[serde(default)]
+    pub full_cap_avg_placement: f32,
+    pub win_rate_pct: f32,
+    pub top4_rate_pct: f32,
+    pub pick_rate_pct: f32,
+    #[serde(default)]
+    pub total_matches: u64,
+    #[serde(default)]
+    pub team_code: String,
+    #[serde(default)]
+    pub early_units: Vec<String>,
+    #[serde(default)]
+    pub middle_units: Vec<String>,
+    #[serde(default)]
+    pub final_units: Vec<OpggUnitBuild>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,9 +215,12 @@ pub struct KnowledgeBase {
     pub traits: Vec<TraitData>,
     pub items: Vec<ItemData>,
     pub augments: Vec<AugmentData>,
+    pub opgg_decks: Vec<OpggMetaDeck>,
     pub icon_sigs: Vec<(IconSignature, u64)>,
     champ_by_name: BTreeMap<String, ChampionData>,
     trait_by_name: BTreeMap<String, TraitData>,
+    en_to_cn_champ: BTreeMap<String, String>,
+    en_to_cn_item: BTreeMap<String, String>,
 }
 
 impl KnowledgeBase {
@@ -214,6 +263,30 @@ impl KnowledgeBase {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
+        let opgg_decks: Vec<OpggMetaDeck> = fs::read_to_string(static_dir.join("opgg_meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+
+        let mut en_to_cn_champ = BTreeMap::new();
+        for c in &champions {
+            if !c.en_name.is_empty() {
+                en_to_cn_champ.insert(c.en_name.to_lowercase(), c.name.clone());
+            }
+        }
+        en_to_cn_champ.insert("da_akali_truedamage19".into(), "阿卡丽".into());
+        en_to_cn_champ.insert("da_akalikda19".into(), "阿卡丽".into());
+
+        let mut en_to_cn_item = BTreeMap::new();
+        for it in &items {
+            if let Some(fname) = it.image_url.rsplit('/').next()
+                && let Some(stem) = fname.split('.').next()
+                && !stem.is_empty()
+            {
+                en_to_cn_item.insert(stem.to_lowercase(), it.name.clone());
+            }
+        }
+
         let raw_sigs: Vec<IconSignature> = fs::read_to_string(static_dir.join("icon_signatures.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -234,10 +307,27 @@ impl KnowledgeBase {
             traits,
             items,
             augments,
+            opgg_decks,
             icon_sigs,
             champ_by_name,
             trait_by_name,
+            en_to_cn_champ,
+            en_to_cn_item,
         }
+    }
+
+    pub fn translate_en_champion(&self, en_key: &str) -> String {
+        self.en_to_cn_champ
+            .get(&en_key.to_lowercase())
+            .cloned()
+            .unwrap_or_else(|| en_key.to_string())
+    }
+
+    pub fn translate_en_item(&self, en_key: &str) -> String {
+        self.en_to_cn_item
+            .get(&en_key.to_lowercase())
+            .cloned()
+            .unwrap_or_else(|| en_key.to_string())
     }
 
     pub fn get_champion(&self, name: &str) -> Option<&ChampionData> {

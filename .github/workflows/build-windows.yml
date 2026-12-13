@@ -55,12 +55,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v0.2.0-win64"
+          $tag = "v0.3.0-win64"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
           } else {
             gh release create $tag "tft-harness-agent-windows-x64.zip" `
-              --title "TFT Harness² v0.2.0 (Windows 64位纯Rust+CPUI免安装绿色版)" `
-              --notes "解压即用：双击 tft-harness-agent.exe 启动主控推演仪表盘与右上角鼠标穿透悬浮窗。已内置国服 2026.S19 全量 93 名弈子三维数值与 92 张头像预存库。"
+              --title "TFT Harness² v0.3.0 (全自动 OP.GG 大数据 + 第一性原理自进化 Windows 64位绿色版)" `
+              --notes "解压即用：启动后台自动同步国服热补丁数值 Diff 与 OP.GG 700万场强势阵容(支持一键复制阵容码进游戏)，局内根据跨回合真实掉血偏差自主学习进化。"
           }

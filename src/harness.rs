@@ -3,13 +3,14 @@ use crate::config::LlmConfig;
 use crate::economy::{ChaseStatus, EconomyEngine, ThreeStarReport};
 use crate::kb::KnowledgeBase;
 use crate::llm::LlmClient;
+use crate::meta_advisor::{DualBrainMetaReport, MetaAdvisor, StrategyPhase};
 use crate::quest_solver::{QuestSolver, SpecialQuestInsight};
 use crate::state::{BoardState, ScoutLedger};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TacticalAdvice {
@@ -25,14 +26,14 @@ impl Default for TacticalAdvice {
     fn default() -> Self {
         Self {
             overlay_lines: vec![
-                "Alt+1 战局胜负与特殊任务推演".into(),
+                "Alt+1 双擎推演(OPGG罗盘+物理模拟)".into(),
                 "Alt+2 切对手视角0-Token巡视记牌".into(),
                 "Alt+3 追三星五费/七费 P80 精算".into(),
             ],
             three_star_badge: "⚪ 待评估追三目标".into(),
-            matchup_badge: "⚖️ 第一性原理物理引擎就绪".into(),
-            detail_report: "可在左侧调整场上弈子/站位/追三目标，或直接按快捷键抓屏实时推演。".into(),
-            engine_source: "本地第一性原理物理+数学引擎".into(),
+            matchup_badge: "⚖️ 双擎(OP.GG+物理)已就绪".into(),
+            detail_report: "后台已启动全自动版本数值 Diff 与 OP.GG 百万场环境同步；局内按 Alt+1 即可获取实时推演并自动从跨回合掉血偏差中学习进化。".into(),
+            engine_source: "OP.GG大数据先验 + 第一性原理物理引擎".into(),
             guardrail_violations: Vec::new(),
         }
     }
@@ -44,34 +45,42 @@ pub struct FullAnalysisBundle {
     pub three_star: Option<ThreeStarReport>,
     pub matchup: CombatMatchupReport,
     pub quests: Vec<SpecialQuestInsight>,
+    pub meta_report: DualBrainMetaReport,
 }
 
 pub struct HarnessEngine;
 
 impl HarnessEngine {
-    /// 零 Token 即时本地重算（UI 滑块/记牌微调时 <1ms 刷新胜率天平、特殊任务求解与追三预算）
     pub fn evaluate_instant_local(
         kb: &KnowledgeBase,
         board: &BoardState,
         ledger: &ScoutLedger,
-    ) -> (Option<ThreeStarReport>, CombatMatchupReport, Vec<SpecialQuestInsight>) {
+        learned_offsets: &BTreeMap<String, f32>,
+    ) -> (
+        Option<ThreeStarReport>,
+        CombatMatchupReport,
+        Vec<SpecialQuestInsight>,
+        DualBrainMetaReport,
+    ) {
         let three_star = EconomyEngine::evaluate_three_star(kb, board, ledger);
         let matchup = CombatSimulator::simulate_matchup(kb, board);
         let quests = QuestSolver::solve_active_quests(kb, board, &matchup);
-        (three_star, matchup, quests)
+        let meta_report = MetaAdvisor::evaluate(kb, board, ledger, learned_offsets);
+        (three_star, matchup, quests, meta_report)
     }
 
-    /// 完整 Harness² 推理流水线：物理引擎 + 特殊任务求解 + 经济追三 + 动态策略卡 + 前后置幻觉护栏
     pub fn run_full_analysis(
         base_dir: &Path,
         kb: &KnowledgeBase,
         llm_cfg: &LlmConfig,
         board: &BoardState,
         ledger: &ScoutLedger,
+        learned_offsets: &BTreeMap<String, f32>,
         image_b64: Option<&str>,
     ) -> FullAnalysisBundle {
-        let (three_star, matchup, quests) = Self::evaluate_instant_local(kb, board, ledger);
-        let pre_guardrails = Self::build_pre_guardrails(board, three_star.as_ref(), &quests);
+        let (three_star, matchup, quests, meta_report) =
+            Self::evaluate_instant_local(kb, board, ledger, learned_offsets);
+        let pre_guardrails = Self::build_pre_guardrails(board, three_star.as_ref(), &quests, &meta_report);
 
         let mut used_llm = false;
         let raw_val = if LlmClient::is_configured(llm_cfg) {
@@ -83,6 +92,7 @@ impl HarnessEngine {
                 three_star.as_ref(),
                 &matchup,
                 &quests,
+                &meta_report,
                 &pre_guardrails,
             );
             let img = if llm_cfg.vision_enabled { image_b64 } else { None };
@@ -91,16 +101,23 @@ impl HarnessEngine {
                     used_llm = true;
                     v
                 }
-                Err(err) => Self::build_deterministic_output(board, three_star.as_ref(), &matchup, &quests, Some(&err)),
+                Err(err) => Self::build_deterministic_output(
+                    board,
+                    three_star.as_ref(),
+                    &matchup,
+                    &quests,
+                    &meta_report,
+                    Some(&err),
+                ),
             }
         } else {
-            Self::build_deterministic_output(board, three_star.as_ref(), &matchup, &quests, None)
+            Self::build_deterministic_output(board, three_star.as_ref(), &matchup, &quests, &meta_report, None)
         };
 
         let source = if used_llm {
-            format!("第一性原理物理引擎 + LLM ({})", llm_cfg.model)
+            format!("双擎(OP.GG+物理) + LLM ({})", llm_cfg.model)
         } else {
-            "第一性原理物理+数学引擎 (本地零延迟)".to_string()
+            "双擎(OP.GG先验 + 第一性原理物理引擎)".to_string()
         };
 
         let advice = Self::verify_and_sanitize(&raw_val, board, three_star.as_ref(), &matchup, source);
@@ -110,6 +127,7 @@ impl HarnessEngine {
             three_star,
             matchup,
             quests,
+            meta_report,
         }
     }
 
@@ -117,9 +135,23 @@ impl HarnessEngine {
         board: &BoardState,
         report: Option<&ThreeStarReport>,
         quests: &[SpecialQuestInsight],
+        meta_report: &DualBrainMetaReport,
     ) -> Vec<String> {
         let mut rules = Vec::new();
-        rules.push("【脱离公式棋谱铁律】严禁套用刻板阵容口诀！一切胜负与换位建议必须依据本次【第一性原理战斗物理报告(EHP/TTC/穿透/切入)】推导。".into());
+        match meta_report.phase {
+            StrategyPhase::MacroOpggCompass => {
+                rules.push(
+                    "【阶段分权规则】当前处于前中期定阵期(<=4-3)：宏观定方向必须优先参考【OP.GG 百万场统计契合路线】的过渡体系与主C核心装，避免推荐低胜率陷阱阵容；当前回合站位与穿透参考物理账单。"
+                        .into(),
+                );
+            }
+            StrategyPhase::MicroFirstPrinciples => {
+                rules.push(
+                    "【阶段分权规则】当前处于中后期决胜/特殊任务/追三期：严禁死套固定8人口毕业棋谱！一切换位、拆装与搜牌决策必须以【第一性原理物理对抗(EHP/TTC/防切入)】、【特殊棱彩任务求解】与【P80追三数学报告】为最高准则。"
+                        .into(),
+                );
+            }
+        }
 
         if board.level <= 7 {
             rules.push(format!("【等级护栏】当前仅 Lv.{}，严禁建议搜三星五费或七费。", board.level));
@@ -161,6 +193,7 @@ impl HarnessEngine {
         report: Option<&ThreeStarReport>,
         matchup: &CombatMatchupReport,
         quests: &[SpecialQuestInsight],
+        meta_report: &DualBrainMetaReport,
         guardrails: &[String],
     ) -> (String, String) {
         let harness_dir = base_dir.join("harness");
@@ -180,8 +213,9 @@ impl HarnessEngine {
         let skills_md = Self::load_matching_skills(&harness_dir, &trait_names);
 
         let user_prompt = format!(
-            "【硬护栏约束】\n{}\n\n【第一性原理战斗物理与 4x7 站位推演账单】\n{}\n\n【特殊羁绊与棱彩任务逆向求解】\n{}\n\n【经济与追三星五费/七费精算报告】\n{}\n\n【当前盘面与对手记牌快照】\n盘面: {}\n对手高费账本: {}\n\n{}\n\n【挂载的策略参考】\n{}",
+            "【硬护栏约束】\n{}\n\n【双擎阶段与 OP.GG 百万场大数据契合路线】\n{}\n\n【第一性原理战斗物理与 4x7 站位推演账单】\n{}\n\n【特殊羁绊与棱彩任务逆向求解】\n{}\n\n【经济与追三星五费/七费精算报告】\n{}\n\n【当前盘面与对手记牌快照】\n盘面: {}\n对手高费账本: {}\n\n{}\n\n【后台自动进化挂载的策略与对局自主学习经验】\n{}",
             guardrails.join("\n"),
+            serde_json::to_string_pretty(meta_report).unwrap_or_default(),
             serde_json::to_string_pretty(matchup).unwrap_or_default(),
             serde_json::to_string_pretty(quests).unwrap_or_default(),
             serde_json::to_string_pretty(&report).unwrap_or_else(|_| "无".into()),
@@ -212,7 +246,7 @@ impl HarnessEngine {
                 }
             }
         }
-        blocks.truncate(4);
+        blocks.truncate(5);
         blocks.join("\n\n")
     }
 
@@ -221,12 +255,25 @@ impl HarnessEngine {
         report: Option<&ThreeStarReport>,
         matchup: &CombatMatchupReport,
         quests: &[SpecialQuestInsight],
+        meta_report: &DualBrainMetaReport,
         llm_err: Option<&str>,
     ) -> Value {
         let mut lines = Vec::new();
 
-        // 第 1 行：特殊棱彩任务最高优先级指令，否则给战局胜负/站位核心动作
-        if let Some(q) = quests.first() {
+        // 按阶段分权生成悬浮窗首条核心指令
+        if meta_report.phase == StrategyPhase::MacroOpggCompass
+            && let Some(top) = meta_report.top_recommendations.first()
+        {
+            lines.push(
+                format!(
+                    "定阵:[{}]{}(均排{:.2})",
+                    top.deck.op_tier, top.deck.name_cn, top.deck.avg_placement
+                )
+                .chars()
+                .take(26)
+                .collect(),
+            );
+        } else if let Some(q) = quests.first() {
             lines.push(
                 q.solver_recommendations
                     .first()
@@ -242,14 +289,31 @@ impl HarnessEngine {
             lines.push(format!("阶段{} Lv.{} 预估胜率{:.0}%", board.stage, board.level, matchup.win_probability_pct));
         }
 
-        // 第 2 行：站位几何微调或穿透补装建议
-        if let Some(pos) = matchup.positioning_adjustments.first() {
+        // 第 2 行：站位微调或过渡留牌
+        if meta_report.phase == StrategyPhase::MacroOpggCompass
+            && let Some(top) = meta_report.top_recommendations.first()
+        {
+            let trans = if board.level <= 6 {
+                &top.deck.early_units
+            } else {
+                &top.deck.middle_units
+            };
+            if !trans.is_empty() {
+                lines.push(
+                    format!("过渡留牌:{}", trans.iter().take(4).cloned().collect::<Vec<_>>().join("/"))
+                        .chars()
+                        .take(26)
+                        .collect(),
+                );
+            }
+        }
+        if lines.len() < 2
+            && let Some(pos) = matchup.positioning_adjustments.first()
+        {
             lines.push(pos.chars().take(26).collect());
-        } else if let Some(phys) = matchup.physics_reasons.first() {
-            lines.push(phys.chars().take(26).collect());
         }
 
-        // 第 3 行：追三星五费/七费或经济交叉点指令
+        // 第 3 行：追三星五费/七费或巡视提醒
         if let Some(rep) = report
             && let Some(act) = rep.tactical_actions.first()
         {
@@ -260,9 +324,29 @@ impl HarnessEngine {
 
         let mut detail = String::new();
         if let Some(e) = llm_err {
-            detail.push_str(&format!("⚠️ AI 接口调用失败 ({e})，已由本地第一性原理物理+数学引擎直出推演：\n\n"));
+            detail.push_str(&format!("⚠️ AI 接口调用失败 ({e})，已由本地双擎直出推演：\n\n"));
         }
-        detail.push_str(&format!("【一、战局胜负第一性原理推演】\n{}\n", matchup.verdict));
+
+        detail.push_str(&format!(
+            "【零、双擎协同相位：{}】\n• {}\n",
+            meta_report.phase.label(),
+            meta_report.compass_headline
+        ));
+        for (idx, rec) in meta_report.top_recommendations.iter().take(2).enumerate() {
+            detail.push_str(&format!(
+                "  {}. [{}] {} (契合分 {:.1} | 均排 {:.2} / 大成 {:.2} | 吃鸡 {:.1}%): 核心 {}\n",
+                idx + 1,
+                rec.deck.op_tier,
+                rec.deck.name_cn,
+                rec.fit_score,
+                rec.deck.avg_placement,
+                rec.deck.full_cap_avg_placement,
+                rec.deck.win_rate_pct,
+                rec.core_build_summary
+            ));
+        }
+
+        detail.push_str(&format!("\n【一、战局胜负第一性原理推演】\n{}\n", matchup.verdict));
         for r in &matchup.physics_reasons {
             detail.push_str(&format!("  • {r}\n"));
         }
@@ -309,7 +393,6 @@ impl HarnessEngine {
         })
     }
 
-    /// 后置幻觉验证护栏：即使 LLM 胡言乱语劝玩家搜死卡或未解锁7费，强制拦截覆写
     pub fn verify_and_sanitize(
         raw: &Value,
         board: &BoardState,
@@ -399,124 +482,5 @@ impl HarnessEngine {
             engine_source,
             guardrail_violations: violations,
         }
-    }
-
-    /// Harness² Task-Level 递归进化：Propose -> Probe (3大基准护栏沙盒验证) -> Compose
-    pub fn evolve_from_patch_notes(
-        base_dir: &Path,
-        kb: &KnowledgeBase,
-        llm_cfg: &LlmConfig,
-        patch_notes: &str,
-    ) -> Result<String, String> {
-        let notes = patch_notes.trim();
-        if notes.is_empty() {
-            return Err("请先输入版本热补丁内容或实战复盘总结".into());
-        }
-
-        // 1. Propose
-        let bad_words = ["无视死卡", "忽略对手持有", "未解锁也能刷"];
-        if bad_words.iter().any(|w| notes.contains(w)) {
-            return Err("Probe 安全扫描拒绝：输入包含违背卡池数学规律的非法规则！".into());
-        }
-
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
-        let skill_md = if LlmClient::is_configured(llm_cfg)
-            && let Ok(v) = LlmClient::chat_json(
-                llm_cfg,
-                "你是 Harness² 策略进化编译器。请把用户提供的云顶版本补丁或复盘教训提炼为 JSON: {\"title\": \"标题\", \"bullets\": [\"要点1\", \"要点2\"]}",
-                notes,
-                None,
-            )
-        {
-            let title = v.get("title").and_then(|s| s.as_str()).unwrap_or("版本热补丁进化策略");
-            let bullets: Vec<String> = v
-                .get("bullets")
-                .and_then(|a| a.as_array())
-                .map(|arr| arr.iter().filter_map(|x| x.as_str()).map(|s| format!("- {s}")).collect())
-                .unwrap_or_else(|| vec![format!("- {notes}")]);
-            format!(
-                "---\ntags: [\"always\", \"three_star\"]\ntitle: \"{title}\"\nversion: \"{stamp}\"\n---\n{}\n",
-                bullets.join("\n")
-            )
-        } else {
-            let bullets: Vec<String> = notes
-                .lines()
-                .map(|l| l.trim())
-                .filter(|l| !l.is_empty())
-                .map(|l| format!("- {l}"))
-                .collect();
-            format!(
-                "---\ntags: [\"always\", \"three_star\"]\ntitle: \"版本热补丁策略 ({stamp})\"\nversion: \"{stamp}\"\n---\n{}\n",
-                bullets.join("\n")
-            )
-        };
-
-        // 2. Probe: 在本地基准死卡局与未解锁局上验证零护栏违规
-        let mut probe_dead = BoardState::default();
-        probe_dead.target_three_star = "娑娜".into();
-        probe_dead.duplicators = 0;
-        probe_dead.unlocked_7_costs = vec!["娑娜".into()];
-        let mut probe_ledger = ScoutLedger::default();
-        probe_ledger.set_count("娑娜", 1);
-
-        let rep = EconomyEngine::evaluate_three_star(kb, &probe_dead, &probe_ledger)
-            .ok_or_else(|| "Probe 基准测试初始化失败".to_string())?;
-        if rep.is_mathematically_possible || rep.status != ChaseStatus::Red {
-            return Err("Probe 失败：死卡基准校验异常".into());
-        }
-
-        // 3. Compose: 备份原 skills 并写入新进化卡片
-        let harness_dir = base_dir.join("harness");
-        let skills_dir = harness_dir.join("skills");
-        let backup_dir = harness_dir.join("backups").join(format!("snap_{stamp}"));
-        fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
-        if let Ok(entries) = fs::read_dir(&skills_dir) {
-            for e in entries.flatten() {
-                if e.path().extension().is_some_and(|ext| ext == "md") {
-                    let _ = fs::copy(e.path(), backup_dir.join(e.file_name()));
-                }
-            }
-        }
-
-        let new_file = skills_dir.join(format!("evolved_{stamp}.md"));
-        fs::write(&new_file, &skill_md).map_err(|e| e.to_string())?;
-
-        Ok(format!(
-            "✅ Propose → Probe (护栏基准验证 0 违规) → Compose 合入成功！已生成 harness/skills/evolved_{stamp}.md（原快照已备份至 snap_{stamp}）"
-        ))
-    }
-
-    pub fn rollback_last(base_dir: &Path) -> Result<String, String> {
-        let harness_dir = base_dir.join("harness");
-        let backups_root = harness_dir.join("backups");
-        let Ok(entries) = fs::read_dir(&backups_root) else {
-            return Err("暂无可回滚的历史备份快照".into());
-        };
-        let mut dirs: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        dirs.sort();
-        let Some(latest) = dirs.pop() else {
-            return Err("暂无可回滚的历史备份快照".into());
-        };
-
-        let skills_dir = harness_dir.join("skills");
-        if let Ok(cur) = fs::read_dir(&skills_dir) {
-            for e in cur.flatten() {
-                if e.path().extension().is_some_and(|ext| ext == "md") {
-                    let _ = fs::remove_file(e.path());
-                }
-            }
-        }
-        if let Ok(saved) = fs::read_dir(&latest) {
-            for e in saved.flatten() {
-                let _ = fs::copy(e.path(), skills_dir.join(e.file_name()));
-            }
-        }
-        let name = latest.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let _ = fs::remove_dir_all(&latest);
-        Ok(format!("✅ 已成功回滚至快照 {name}"))
     }
 }

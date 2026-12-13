@@ -55,12 +55,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v0.4.0-win64"
+          $tag = "v0.4.1-win64"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
           } else {
             gh release create $tag "tft-harness-agent-windows-x64.zip" `
-              --title "TFT Harness² v0.4.0 (全棋子高清图文UI + 右上角自适应完整悬浮窗 Windows 64位绿色版)" `
-              --notes "1. 全界面接入93名弈子高清头像与品级费用边框；2. 悬浮窗自动停靠屏幕右上角并根据多行文字真实高度动态撑开完整显示，零截断。"
+              --title "TFT Harness² v0.4.1 (可自由拖动/关闭/Alt+L锁定穿透悬浮窗 + 全棋子高清图文 Windows 64位绿色版)" `
+              --notes "1. 悬浮窗默认支持鼠标按住自由拖动移动与右上角 ✕ 关闭；2. 点击【🔒锁定穿透】或按 Alt+L 随时切换 100% 鼠标穿透模式。"
           }

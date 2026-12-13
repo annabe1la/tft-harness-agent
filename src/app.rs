@@ -38,6 +38,7 @@ pub enum HotkeyAction {
     ThreeStarFocus,
     ResetMatch,
     ToggleOverlay,
+    ToggleOverlayLock,
 }
 
 const QUEST_MODES: [(usize, &str); 6] = [
@@ -172,7 +173,8 @@ pub struct TftHarnessApp {
     pub startup_synced: bool,
     pub overlay_opened_once: bool,
     pub overlay_visible: bool,
-    pub last_overlay_pos: Option<(f32, f32)>,
+    pub overlay_locked: bool,
+    pub overlay_initial_placed: bool,
 
     tx: Sender<BgMessage>,
     rx: Receiver<BgMessage>,
@@ -226,7 +228,8 @@ impl TftHarnessApp {
             startup_synced: false,
             overlay_opened_once: false,
             overlay_visible: true,
-            last_overlay_pos: None,
+            overlay_locked: false,
+            overlay_initial_placed: false,
             tx,
             rx,
             waker: None,
@@ -238,17 +241,17 @@ impl TftHarnessApp {
         Window::named("overlay")
     }
 
-    pub fn overlay_options() -> Options {
+    pub fn overlay_options(locked: bool) -> Options {
         let accent = Color::hex(0x38bdf8);
         Options::new("TFT Harness HUD")
-            .size(OVERLAY_WIDTH, 280)
+            .size(OVERLAY_WIDTH, 290)
             .min_size(OVERLAY_WIDTH, 160)
             .max_size(OVERLAY_WIDTH, 760)
             .resizable(false)
             .always_on_top(true)
             .decorations(false)
             .transparent(true)
-            .click_through(true)
+            .click_through(locked)
             .focused(false)
             .skip_taskbar(true)
             .appearance(Appearance::Dark)
@@ -279,18 +282,21 @@ impl TftHarnessApp {
         let hk_three = HotKey::new(Some(Modifiers::ALT), Code::Digit3);
         let hk_reset = HotKey::new(Some(Modifiers::ALT), Code::Digit0);
         let hk_toggle = HotKey::new(Some(Modifiers::ALT), Code::KeyH);
+        let hk_lock = HotKey::new(Some(Modifiers::ALT), Code::KeyL);
 
         let _ = mgr.register(hk_analyze);
         let _ = mgr.register(hk_scout);
         let _ = mgr.register(hk_three);
         let _ = mgr.register(hk_reset);
         let _ = mgr.register(hk_toggle);
+        let _ = mgr.register(hk_lock);
 
         let id_a = hk_analyze.id();
         let id_s = hk_scout.id();
         let id_t = hk_three.id();
         let id_r = hk_reset.id();
         let id_h = hk_toggle.id();
+        let id_l = hk_lock.id();
 
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -309,6 +315,8 @@ impl TftHarnessApp {
                         Some(HotkeyAction::ResetMatch)
                     } else if ev.id == id_h {
                         Some(HotkeyAction::ToggleOverlay)
+                    } else if ev.id == id_l {
+                        Some(HotkeyAction::ToggleOverlayLock)
                     } else {
                         None
                     };
@@ -430,30 +438,36 @@ impl TftHarnessApp {
         };
     }
 
-    // ======================= Window 2: 屏幕右上角透明置顶 + 自适应完整展示 + 100% 鼠标穿透 HUD =======================
+    // ======================= Window 2: 可自由拖拽移动 / 一键关闭 / 一键锁定鼠标穿透 HUD =======================
     fn render_overlay(&mut self, ui: &mut Ui<'_>) {
-        // 自动定位在当前显示器工作区的右上角（自适应 1080p / 2K / 4K / 带鱼屏）
-        if let Some(mon) = ui.window_monitor() {
+        // 仅在首次打开时默认放置于右上角，之后完全保留用户自由拖拽的位置！
+        if !self.overlay_initial_placed
+            && let Some(mon) = ui.window_monitor()
+        {
             let area = mon.work_area;
             let tx = (area.right() - OVERLAY_WIDTH - 18.0).max(12.0);
             let ty = (area.y + 16.0).max(12.0);
-            let need_move = self
-                .last_overlay_pos
-                .is_none_or(|(lx, ly)| (lx - tx).abs() > 2.0 || (ly - ty).abs() > 2.0);
-            if need_move {
-                self.last_overlay_pos = Some((tx, ty));
-                ui.set_window_position(tx, ty);
-            }
+            self.overlay_initial_placed = true;
+            ui.set_window_position(tx, ty);
         }
 
+        // 实时同步当前锁定/鼠标穿透状态
+        ui.set_click_through(self.overlay_locked);
+
         let card_bg = Color::hex(0x0b101c).alpha(0.92);
-        let border_col = Color::hex(0x38bdf8).alpha(0.65);
+        let border_col = if self.overlay_locked {
+            Color::hex(0x38bdf8).alpha(0.55)
+        } else {
+            Color::hex(0xf59e0b).alpha(0.85)
+        };
         let green_col = Color::hex(0x4ade80);
         let yellow_col = Color::hex(0xfacc15);
         let red_col = Color::hex(0xf87171);
         let cyan_col = Color::hex(0x7dd3fc);
 
-        // 测量排版完成后的卡片真实像素高度，动态撑开悬浮窗确保 100% 文字完整换行展示，绝不裁切！
+        let mut clicked_lock = false;
+        let mut clicked_close = false;
+
         let (_, card_resp) = ui
             .container(
                 Style::column()
@@ -465,23 +479,32 @@ impl TftHarnessApp {
                     .rounded(12),
             )
             .children_with_response(|ui| {
-                let phase_short = match self.meta_report.phase {
-                    StrategyPhase::MacroOpggCompass => "OP.GG大数据罗盘",
-                    StrategyPhase::MicroFirstPrinciples => "第一性原理物理接管",
-                };
-                ui.text(format_args!(
-                    "【{}】阶段 {} | Lv.{} | {}G | {}HP | 已巡视{}次",
-                    phase_short,
-                    self.board.stage,
-                    self.board.level,
-                    self.board.gold,
-                    self.board.hp,
-                    self.ledger.scout_snapshots
-                ))
-                .w_fill()
-                .text_sm()
-                .font_medium()
-                .text_color(cyan_col);
+                // 顶部标题拖拽与控制栏（解锁模式下可直接按住拖动、点锁定穿透、点 ✕ 关闭）
+                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                    let phase_short = match self.meta_report.phase {
+                        StrategyPhase::MacroOpggCompass => "OP.GG罗盘",
+                        StrategyPhase::MicroFirstPrinciples => "物理引擎",
+                    };
+                    let drag_hint = if self.overlay_locked { "🔒穿透中" } else { "✥按住可拖动" };
+                    ui.text(format_args!(
+                        "[{drag_hint}] {phase_short} | {} Lv.{} {}G {}HP",
+                        self.board.stage, self.board.level, self.board.gold, self.board.hp
+                    ))
+                    .text_sm()
+                    .font_medium()
+                    .text_color(cyan_col);
+
+                    ui.spacer();
+
+                    if !self.overlay_locked {
+                        if ui.button("🔒锁定穿透").outline().small().clicked() {
+                            clicked_lock = true;
+                        }
+                        if ui.button("✕").ghost().small().clicked() {
+                            clicked_close = true;
+                        }
+                    }
+                });
 
                 let win_col = if self.matchup.win_probability_pct >= 62.0 {
                     green_col
@@ -496,7 +519,6 @@ impl TftHarnessApp {
                     .font_medium()
                     .text_color(win_col);
 
-                // 追三状态栏：直接同步展示目标英雄高清头像 + 完整不截断的状态文字
                 let badge_col = if self.advice.three_star_badge.contains('🟢') {
                     green_col
                 } else if self.advice.three_star_badge.contains('🔴') {
@@ -517,14 +539,12 @@ impl TftHarnessApp {
 
                 ui.separator();
 
-                // 3 条完整行动指令：开启 w_fill() 自然多行自动换行，不截断任何一字
                 for (idx, line) in self.advice.overlay_lines.iter().take(3).enumerate() {
                     ui.text(format_args!("{}. {}", idx + 1, line))
                         .w_fill()
                         .text_sm();
                 }
 
-                // 若当前识别出商店牌或推荐首推阵容核心牌，也在悬浮窗底部展示一排小头像速览
                 if !self.board.shop_cards.is_empty() {
                     ui.row().w_fill().items_center().gap(6).children(|ui| {
                         ui.text("当前商店:").text_sm().muted();
@@ -534,11 +554,24 @@ impl TftHarnessApp {
                     });
                 }
 
-                ui.text("Alt+1推演 | Alt+2巡视记牌 | Alt+3追三精算 | Alt+0新局 | Alt+H显隐")
+                ui.text("Alt+1推演 | Alt+2记牌 | Alt+L锁定/解锁移动 | Alt+H关闭/显示")
                     .w_fill()
                     .text_sm()
                     .muted();
             });
+
+        // 在解锁状态下：按住卡片任意非按钮空白区域即可直接拖动整个悬浮窗！
+        if !self.overlay_locked && card_resp.pressed() && !clicked_lock && !clicked_close {
+            ui.drag_window();
+        }
+        if clicked_lock {
+            self.overlay_locked = true;
+            ui.set_click_through(true);
+        }
+        if clicked_close {
+            self.overlay_visible = false;
+            ui.hide_window();
+        }
 
         let desired_h = (card_resp.rect().h + 6.0).ceil().clamp(180.0, 740.0);
         let (_, cur_h) = ui.window_size();
@@ -572,11 +605,23 @@ impl TftHarnessApp {
                 if ui.button("巡视记牌 (Alt+2)").outline().small().clicked() {
                     self.spawn_scout();
                 }
-                if ui.button("显隐右上角HUD (Alt+H)").outline().small().clicked() {
+                let lock_label = if self.overlay_locked {
+                    "🔓解锁HUD移动 (Alt+L)"
+                } else {
+                    "🔒锁定HUD穿透 (Alt+L)"
+                };
+                if ui.button(lock_label).outline().small().clicked() {
+                    self.overlay_locked = !self.overlay_locked;
+                }
+                if ui
+                    .button(if self.overlay_visible { "关闭HUD (Alt+H)" } else { "打开HUD (Alt+H)" })
+                    .outline()
+                    .small()
+                    .clicked()
+                {
                     self.overlay_visible = !self.overlay_visible;
                     if self.overlay_visible {
-                        self.last_overlay_pos = None;
-                        ui.open_window(Self::overlay_window(), Self::overlay_options());
+                        ui.open_window(Self::overlay_window(), Self::overlay_options(self.overlay_locked));
                     }
                 }
                 if ui.button("新局结算重置 (Alt+0)").small().clicked() {
@@ -1317,13 +1362,12 @@ impl App for TftHarnessApp {
 
         if !self.overlay_opened_once && app.windows().contains(&Window::MAIN) {
             self.overlay_opened_once = true;
-            app.open_window(Self::overlay_window(), Self::overlay_options());
+            app.open_window(Self::overlay_window(), Self::overlay_options(self.overlay_locked));
         }
 
         let is_ov_vis = app.is_window_visible(Self::overlay_window());
         if self.overlay_visible && !is_ov_vis && self.overlay_opened_once {
-            self.last_overlay_pos = None;
-            app.open_window(Self::overlay_window(), Self::overlay_options());
+            app.open_window(Self::overlay_window(), Self::overlay_options(self.overlay_locked));
         } else if !self.overlay_visible && is_ov_vis {
             app.hide_window(Self::overlay_window());
         }
@@ -1343,11 +1387,18 @@ impl App for TftHarnessApp {
                     HotkeyAction::ToggleOverlay => {
                         self.overlay_visible = !self.overlay_visible;
                         if self.overlay_visible {
-                            self.last_overlay_pos = None;
-                            app.open_window(Self::overlay_window(), Self::overlay_options());
+                            app.open_window(Self::overlay_window(), Self::overlay_options(self.overlay_locked));
                         } else {
                             app.hide_window(Self::overlay_window());
                         }
+                    }
+                    HotkeyAction::ToggleOverlayLock => {
+                        self.overlay_locked = !self.overlay_locked;
+                        self.status_banner = if self.overlay_locked {
+                            "🔒 悬浮窗已锁定为 100% 鼠标穿透模式（按 Alt+L 可随时解锁拖动/关闭）".into()
+                        } else {
+                            "🔓 悬浮窗已解锁：现在可直接用鼠标按住悬浮窗自由拖动或点击右上角 ✕ 关闭！".into()
+                        };
                     }
                 },
                 BgMessage::AnalysisCompleted(bundle, updated_board, note) => {

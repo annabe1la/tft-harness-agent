@@ -264,29 +264,24 @@ impl HarnessEngine {
         if meta_report.phase == StrategyPhase::MacroOpggCompass
             && let Some(top) = meta_report.top_recommendations.first()
         {
-            lines.push(
-                format!(
-                    "定阵:[{}]{}(均排{:.2})",
-                    top.deck.op_tier, top.deck.name_cn, top.deck.avg_placement
-                )
-                .chars()
-                .take(26)
-                .collect(),
-            );
+            lines.push(format!(
+                "定阵方向：[{}] {}（均排 {:.2} / 大成 {:.2}）",
+                top.deck.op_tier, top.deck.name_cn, top.deck.avg_placement, top.deck.full_cap_avg_placement
+            ));
         } else if let Some(q) = quests.first() {
             lines.push(
                 q.solver_recommendations
                     .first()
                     .cloned()
-                    .unwrap_or_else(|| q.readiness_badge.clone())
-                    .chars()
-                    .take(26)
-                    .collect::<String>(),
+                    .unwrap_or_else(|| q.readiness_badge.clone()),
             );
         } else if let Some(pos) = matchup.positioning_adjustments.first() {
-            lines.push(pos.chars().take(26).collect());
+            lines.push(pos.clone());
         } else {
-            lines.push(format!("阶段{} Lv.{} 预估胜率{:.0}%", board.stage, board.level, matchup.win_probability_pct));
+            lines.push(format!(
+                "阶段 {} | Lv.{} | 第一性原理推演胜率 {:.0}%",
+                board.stage, board.level, matchup.win_probability_pct
+            ));
         }
 
         // 第 2 行：站位微调或过渡留牌
@@ -299,27 +294,22 @@ impl HarnessEngine {
                 &top.deck.middle_units
             };
             if !trans.is_empty() {
-                lines.push(
-                    format!("过渡留牌:{}", trans.iter().take(4).cloned().collect::<Vec<_>>().join("/"))
-                        .chars()
-                        .take(26)
-                        .collect(),
-                );
+                lines.push(format!("当前过渡留牌：{}", trans.join(" / ")));
             }
         }
         if lines.len() < 2
             && let Some(pos) = matchup.positioning_adjustments.first()
         {
-            lines.push(pos.chars().take(26).collect());
+            lines.push(pos.clone());
         }
 
         // 第 3 行：追三星五费/七费或巡视提醒
         if let Some(rep) = report
             && let Some(act) = rep.tactical_actions.first()
         {
-            lines.push(act.chars().take(26).collect());
+            lines.push(act.clone());
         } else {
-            lines.push("按Alt+2扫对手更新对抗与高费记牌".into());
+            lines.push("按 Alt+2 巡视对手视角：0-Token 更新对抗胜率与高费卡池生死线".into());
         }
 
         let mut detail = String::new();
@@ -407,7 +397,7 @@ impl HarnessEngine {
             .map(|arr| {
                 arr.iter()
                     .filter_map(|x| x.as_str())
-                    .map(|s| s.trim().chars().take(28).collect::<String>())
+                    .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .collect()
             })
@@ -453,15 +443,17 @@ impl HarnessEngine {
                 if !violations.is_empty()
                     && let Some(first_safe) = rep.tactical_actions.first()
                 {
-                    lines[0] = first_safe.chars().take(28).collect();
+                    lines[0] = first_safe.clone();
                 }
             } else if badge.is_empty() {
                 badge = format!(
-                    "{} {}(余{}/稳{}G)",
+                    "{} 追三星【{}】：池余 {}/{} 张 | 80%稳妥线 {}G（纯购卡本金 {}G）",
                     rep.status.icon(),
                     rep.target_name,
                     rep.pool_remaining_target,
-                    rep.p80_total_gold
+                    rep.pool_size,
+                    rep.p80_total_gold,
+                    rep.unit_purchase_gold
                 );
             }
         }

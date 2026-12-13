@@ -55,12 +55,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v0.3.0-win64"
+          $tag = "v0.4.0-win64"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
           } else {
             gh release create $tag "tft-harness-agent-windows-x64.zip" `
-              --title "TFT Harness² v0.3.0 (全自动 OP.GG 大数据 + 第一性原理自进化 Windows 64位绿色版)" `
-              --notes "解压即用：启动后台自动同步国服热补丁数值 Diff 与 OP.GG 700万场强势阵容(支持一键复制阵容码进游戏)，局内根据跨回合真实掉血偏差自主学习进化。"
+              --title "TFT Harness² v0.4.0 (全棋子高清图文UI + 右上角自适应完整悬浮窗 Windows 64位绿色版)" `
+              --notes "1. 全界面接入93名弈子高清头像与品级费用边框；2. 悬浮窗自动停靠屏幕右上角并根据多行文字真实高度动态撑开完整显示，零截断。"
           }

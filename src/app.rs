@@ -10,19 +10,23 @@ use crate::quest_solver::SpecialQuestInsight;
 use crate::self_learner::SelfLearner;
 use crate::state::{BoardCellZone, BoardState, ScoutLedger, UnitInstance};
 use crate::vision::VisionPipeline;
-use cpui::{App, AppControl, Appearance, Color, Locale, Options, Style, Theme, Ui, Waker, Window};
+use cpui::{App, AppControl, Appearance, Bitmap, Color, Locale, Options, Style, Theme, Ui, Waker, Window};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
+
+const OVERLAY_WIDTH: f32 = 460.0;
 
 #[derive(Debug)]
 pub enum BgMessage {
     HotkeyTriggered(HotkeyAction),
     AnalysisCompleted(Box<FullAnalysisBundle>, Option<BoardState>, String),
-    ScoutCompleted(BoardState, std::collections::BTreeMap<String, i32>),
+    ScoutCompleted(BoardState, BTreeMap<String, i32>),
     StatusNotice(String),
     SilentAutoSynced(KnowledgeBase, AutoSyncReport),
 }
@@ -85,10 +89,67 @@ fn zone_to_idx(z: BoardCellZone) -> usize {
     }
 }
 
+/// 还原《云顶之弈》游戏内纯正卡牌费用边框颜色
+fn cost_border_color(cost: u8) -> Color {
+    match cost {
+        1 => Color::hex(0x94a3b8), // 1费 银灰
+        2 => Color::hex(0x22c55e), // 2费 翠绿
+        3 => Color::hex(0x38bdf8), // 3费 湛蓝
+        4 => Color::hex(0xc084fc), // 4费 史诗紫
+        5 => Color::hex(0xf59e0b), // 5费 传说金
+        7 => Color::hex(0xf472b6), // 7费 棱彩粉金
+        _ => Color::hex(0x64748b),
+    }
+}
+
+/// 一次性将本地预存的 93 名弈子 PNG 头像解码至内存 Bitmap 缓存（渲染时 0 磁盘 I/O）
+fn load_champion_bitmaps(base_dir: &Path, kb: &KnowledgeBase) -> BTreeMap<String, Bitmap> {
+    let icon_dir = base_dir.join("data").join("icons").join("champions");
+    let mut map = BTreeMap::new();
+    for ch in &kb.champions {
+        if !ch.icon_file.is_empty() {
+            let p = icon_dir.join(&ch.icon_file);
+            if let Ok(bytes) = fs::read(&p)
+                && let Ok(bmp) = Bitmap::from_png(&bytes)
+            {
+                map.insert(ch.name.clone(), bmp);
+            }
+        }
+    }
+    map
+}
+
+/// 统一绘制带品级费用边框的棋子高清头像（若无图则自动优雅回退为首字圆形徽章）
+fn draw_champ_icon(
+    ui: &mut Ui<'_>,
+    bitmaps: &BTreeMap<String, Bitmap>,
+    kb: &KnowledgeBase,
+    name: &str,
+    px_size: u32,
+) {
+    let cost = kb.get_champion(name).map(|c| c.cost).unwrap_or(1);
+    let border_col = cost_border_color(cost);
+    ui.container(
+        Style::default()
+            .p(2)
+            .bg(Color::hex(0x0f172a))
+            .border(2, border_col)
+            .rounded(6),
+    )
+    .children(|ui| {
+        if let Some(bmp) = bitmaps.get(name) {
+            ui.image(bmp).size(px_size, px_size).alt(name);
+        } else {
+            ui.avatar(name).size(px_size);
+        }
+    });
+}
+
 pub struct TftHarnessApp {
     pub base_dir: PathBuf,
     pub cfg: AppConfig,
     pub kb: KnowledgeBase,
+    pub champ_bitmaps: BTreeMap<String, Bitmap>,
     pub learner: SelfLearner,
     pub auto_sync_report: AutoSyncReport,
     pub board: BoardState,
@@ -111,6 +172,7 @@ pub struct TftHarnessApp {
     pub startup_synced: bool,
     pub overlay_opened_once: bool,
     pub overlay_visible: bool,
+    pub last_overlay_pos: Option<(f32, f32)>,
 
     tx: Sender<BgMessage>,
     rx: Receiver<BgMessage>,
@@ -122,6 +184,7 @@ impl TftHarnessApp {
     pub fn new(base_dir: PathBuf) -> Self {
         let cfg = AppConfig::load(&base_dir);
         let kb = KnowledgeBase::load(&base_dir);
+        let champ_bitmaps = load_champion_bitmaps(&base_dir, &kb);
         let learner = SelfLearner::load(&base_dir);
         let board = BoardState::default();
         let ledger = ScoutLedger::default();
@@ -141,6 +204,7 @@ impl TftHarnessApp {
             base_dir,
             cfg,
             kb,
+            champ_bitmaps,
             learner,
             auto_sync_report: AutoSyncReport::default(),
             board,
@@ -162,6 +226,7 @@ impl TftHarnessApp {
             startup_synced: false,
             overlay_opened_once: false,
             overlay_visible: true,
+            last_overlay_pos: None,
             tx,
             rx,
             waker: None,
@@ -176,8 +241,9 @@ impl TftHarnessApp {
     pub fn overlay_options() -> Options {
         let accent = Color::hex(0x38bdf8);
         Options::new("TFT Harness HUD")
-            .size(395, 195)
-            .position(26, 52)
+            .size(OVERLAY_WIDTH, 280)
+            .min_size(OVERLAY_WIDTH, 160)
+            .max_size(OVERLAY_WIDTH, 760)
             .resizable(false)
             .always_on_top(true)
             .decorations(false)
@@ -344,7 +410,7 @@ impl TftHarnessApp {
         thread::spawn(move || {
             let detected = match VisionPipeline::capture_frame(&cap_cfg) {
                 Ok(img) => VisionPipeline::extract_opponent_scout(&base_dir, &kb, &img, &mut board),
-                Err(_) => std::collections::BTreeMap::new(),
+                Err(_) => BTreeMap::new(),
             };
             let _ = tx.send(BgMessage::ScoutCompleted(board, detected));
             if let Some(w) = waker {
@@ -354,7 +420,6 @@ impl TftHarnessApp {
     }
 
     fn handle_new_match_reset(&mut self) {
-        // 对上一局的掉血偏差样本静默结算自学习，然后再清空账本开启新局！
         let evo_note = self.learner.finalize_match_and_evolve(&self.base_dir);
         self.board = BoardState::default();
         self.ledger.reset();
@@ -365,86 +430,133 @@ impl TftHarnessApp {
         };
     }
 
-    // ======================= Window 2: 屏幕左上角透明置顶 + 100% 鼠标穿透 HUD =======================
+    // ======================= Window 2: 屏幕右上角透明置顶 + 自适应完整展示 + 100% 鼠标穿透 HUD =======================
     fn render_overlay(&mut self, ui: &mut Ui<'_>) {
-        let card_bg = Color::hex(0x0b101c).alpha(0.90);
-        let border_col = Color::hex(0x38bdf8).alpha(0.60);
+        // 自动定位在当前显示器工作区的右上角（自适应 1080p / 2K / 4K / 带鱼屏）
+        if let Some(mon) = ui.window_monitor() {
+            let area = mon.work_area;
+            let tx = (area.right() - OVERLAY_WIDTH - 18.0).max(12.0);
+            let ty = (area.y + 16.0).max(12.0);
+            let need_move = self
+                .last_overlay_pos
+                .is_none_or(|(lx, ly)| (lx - tx).abs() > 2.0 || (ly - ty).abs() > 2.0);
+            if need_move {
+                self.last_overlay_pos = Some((tx, ty));
+                ui.set_window_position(tx, ty);
+            }
+        }
+
+        let card_bg = Color::hex(0x0b101c).alpha(0.92);
+        let border_col = Color::hex(0x38bdf8).alpha(0.65);
         let green_col = Color::hex(0x4ade80);
         let yellow_col = Color::hex(0xfacc15);
         let red_col = Color::hex(0xf87171);
         let cyan_col = Color::hex(0x7dd3fc);
 
-        ui.container(
-            Style::column()
+        // 测量排版完成后的卡片真实像素高度，动态撑开悬浮窗确保 100% 文字完整换行展示，绝不裁切！
+        let (_, card_resp) = ui
+            .container(
+                Style::column()
+                    .w_fill()
+                    .p(14)
+                    .gap(8)
+                    .bg(card_bg)
+                    .border(1, border_col)
+                    .rounded(12),
+            )
+            .children_with_response(|ui| {
+                let phase_short = match self.meta_report.phase {
+                    StrategyPhase::MacroOpggCompass => "OP.GG大数据罗盘",
+                    StrategyPhase::MicroFirstPrinciples => "第一性原理物理接管",
+                };
+                ui.text(format_args!(
+                    "【{}】阶段 {} | Lv.{} | {}G | {}HP | 已巡视{}次",
+                    phase_short,
+                    self.board.stage,
+                    self.board.level,
+                    self.board.gold,
+                    self.board.hp,
+                    self.ledger.scout_snapshots
+                ))
                 .w_fill()
-                .p(12)
-                .gap(6)
-                .bg(card_bg)
-                .border(1, border_col)
-                .rounded(10),
-        )
-        .children(|ui| {
-            let phase_short = match self.meta_report.phase {
-                StrategyPhase::MacroOpggCompass => "OPGG罗盘",
-                StrategyPhase::MicroFirstPrinciples => "物理引擎",
-            };
-            ui.text(format_args!(
-                "{} | {} Lv.{} {}G {}HP | 巡视{}",
-                phase_short,
-                self.board.stage,
-                self.board.level,
-                self.board.gold,
-                self.board.hp,
-                self.ledger.scout_snapshots
-            ))
-            .text_sm()
-            .font_medium()
-            .text_color(cyan_col);
-
-            let win_col = if self.matchup.win_probability_pct >= 62.0 {
-                green_col
-            } else if self.matchup.win_probability_pct >= 42.0 {
-                yellow_col
-            } else {
-                red_col
-            };
-            ui.text(&self.advice.matchup_badge)
                 .text_sm()
                 .font_medium()
-                .text_color(win_col);
+                .text_color(cyan_col);
 
-            let badge_col = if self.advice.three_star_badge.contains('🟢') {
-                green_col
-            } else if self.advice.three_star_badge.contains('🔴') {
-                red_col
-            } else {
-                yellow_col
-            };
-            ui.text(&self.advice.three_star_badge)
-                .text_sm()
-                .font_medium()
-                .text_color(badge_col);
+                let win_col = if self.matchup.win_probability_pct >= 62.0 {
+                    green_col
+                } else if self.matchup.win_probability_pct >= 42.0 {
+                    yellow_col
+                } else {
+                    red_col
+                };
+                ui.text(&self.advice.matchup_badge)
+                    .w_fill()
+                    .text_sm()
+                    .font_medium()
+                    .text_color(win_col);
 
-            for (idx, line) in self.advice.overlay_lines.iter().take(3).enumerate() {
-                ui.text(format_args!("{}. {}", idx + 1, line)).text_sm();
-            }
+                // 追三状态栏：直接同步展示目标英雄高清头像 + 完整不截断的状态文字
+                let badge_col = if self.advice.three_star_badge.contains('🟢') {
+                    green_col
+                } else if self.advice.three_star_badge.contains('🔴') {
+                    red_col
+                } else {
+                    yellow_col
+                };
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    if let Some(rep) = &self.three_star {
+                        draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, &rep.target_name, 30);
+                    }
+                    ui.text(&self.advice.three_star_badge)
+                        .w_fill()
+                        .text_sm()
+                        .font_medium()
+                        .text_color(badge_col);
+                });
 
-            ui.text("Alt+1推演 | Alt+2记牌 | Alt+3追三 | Alt+H显隐")
-                .text_sm()
-                .muted();
-        });
+                ui.separator();
+
+                // 3 条完整行动指令：开启 w_fill() 自然多行自动换行，不截断任何一字
+                for (idx, line) in self.advice.overlay_lines.iter().take(3).enumerate() {
+                    ui.text(format_args!("{}. {}", idx + 1, line))
+                        .w_fill()
+                        .text_sm();
+                }
+
+                // 若当前识别出商店牌或推荐首推阵容核心牌，也在悬浮窗底部展示一排小头像速览
+                if !self.board.shop_cards.is_empty() {
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("当前商店:").text_sm().muted();
+                        for sname in self.board.shop_cards.iter().take(5) {
+                            draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, sname, 22);
+                        }
+                    });
+                }
+
+                ui.text("Alt+1推演 | Alt+2巡视记牌 | Alt+3追三精算 | Alt+0新局 | Alt+H显隐")
+                    .w_fill()
+                    .text_sm()
+                    .muted();
+            });
+
+        let desired_h = (card_resp.rect().h + 6.0).ceil().clamp(180.0, 740.0);
+        let (_, cur_h) = ui.window_size();
+        if (cur_h - desired_h).abs() > 2.5 {
+            ui.set_window_size(OVERLAY_WIDTH, desired_h);
+        }
     }
 
-    // ======================= Window 1: 纯 CPU 暗黑原生主控推演仪表盘 =======================
+    // ======================= Window 1: 纯 CPU 暗黑原生图文主控推演仪表盘 =======================
     fn render_main(&mut self, ui: &mut Ui<'_>) {
         ui.column().fill().p(18).gap(12).children(|ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
                 ui.heading("TFT Harness² — OP.GG大数据 + 第一性原理自进化参谋");
                 ui.text(format_args!(
-                    "[{} | 补丁 {} | OPGG {}套 | 自进化v{}]",
+                    "[{} | 补丁 {} | 头像已加载 {} 张 | 自进化v{}]",
                     self.kb.season_rules.season_name,
                     self.kb.version,
-                    self.kb.opgg_decks.len(),
+                    self.champ_bitmaps.len(),
                     self.learner.store.autonomous_evolutions_count
                 ))
                 .text_sm()
@@ -460,9 +572,10 @@ impl TftHarnessApp {
                 if ui.button("巡视记牌 (Alt+2)").outline().small().clicked() {
                     self.spawn_scout();
                 }
-                if ui.button("显隐穿透HUD (Alt+H)").outline().small().clicked() {
+                if ui.button("显隐右上角HUD (Alt+H)").outline().small().clicked() {
                     self.overlay_visible = !self.overlay_visible;
                     if self.overlay_visible {
+                        self.last_overlay_pos = None;
                         ui.open_window(Self::overlay_window(), Self::overlay_options());
                     }
                 }
@@ -474,9 +587,9 @@ impl TftHarnessApp {
             ui.text(format_args!("状态: {}", self.status_banner)).text_sm().muted();
 
             ui.segmented(&mut self.active_tab).children(|g| {
-                g.item(0, "1. 双擎战局推演 (OP.GG罗盘 + 物理/任务)");
-                g.item(1, "2. 三星五费/七费精算 & 记牌矩阵");
-                g.item(2, "3. OP.GG 实时梯度榜 & 后台自进化看板");
+                g.item(0, "1. 双擎战局推演 (OP.GG图文罗盘 + 物理沙盘)");
+                g.item(1, "2. 三星五费/七费精算 & 图文记牌矩阵");
+                g.item(2, "3. OP.GG 实时图文全榜 & 自进化看板");
                 g.item(3, "4. API Key 与抓屏设置");
             });
 
@@ -492,9 +605,9 @@ impl TftHarnessApp {
     fn render_tab_dual_brain(&mut self, ui: &mut Ui<'_>) {
         let mut changed = false;
         ui.column().w_fill().gap(14).pb(20).children(|ui| {
-            // 零、双擎相位切换与 OP.GG 宏观契合导航罗盘
+            // 零、当前商店 5 张卡牌图文直观预览 + 双擎相位与 OP.GG 宏观图文导航
             ui.card().children(|ui| {
-                ui.column().w_fill().gap(8).children(|ui| {
+                ui.column().w_fill().gap(10).children(|ui| {
                     ui.row().w_fill().items_center().gap(10).children(|ui| {
                         ui.heading(self.meta_report.phase.label());
                         ui.spacer();
@@ -512,39 +625,95 @@ impl TftHarnessApp {
                         }
                     });
 
-                    for rec in self.meta_report.top_recommendations.iter().take(2) {
-                        ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.text(format_args!(
-                                "★ [{}] {} | 均排 {:.2} (大成 {:.2}) | 吃鸡 {:.1}% | 核心: {}",
-                                rec.deck.op_tier,
-                                rec.deck.name_cn,
-                                rec.deck.avg_placement,
-                                rec.deck.full_cap_avg_placement,
-                                rec.deck.win_rate_pct,
-                                rec.core_build_summary
-                            ))
-                            .text_sm()
-                            .font_medium();
-                            ui.spacer();
-                            if !rec.deck.team_code.is_empty()
-                                && ui.button("复制阵容码进游戏").outline().small().clicked()
-                            {
-                                ui.copy_text(&rec.deck.team_code);
-                                self.status_banner = format!(
-                                    "✅ 已复制【{}】官方阵容规划码，可在云顶客户端阵容规划器直接粘贴高亮商店拿牌！",
-                                    rec.deck.name_cn
-                                );
+                    // 当前商店 5 卡槽高清图片条
+                    if !self.board.shop_cards.is_empty() {
+                        ui.row().w_fill().items_center().gap(10).children(|ui| {
+                            ui.text("当前商店卡槽:").text_sm().muted();
+                            for sc in &self.board.shop_cards {
+                                ui.row().items_center().gap(6).children(|ui| {
+                                    draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, sc, 30);
+                                    let cost = self.kb.get_champion(sc).map(|c| c.cost).unwrap_or(1);
+                                    ui.text(format_args!("{sc}({cost}费)")).text_sm();
+                                });
                             }
                         });
-                        if !rec.deck.early_units.is_empty() || !rec.deck.middle_units.is_empty() {
-                            ui.text(format_args!(
-                                "   5级过渡: {}   |   7级锁血: {}",
-                                rec.deck.early_units.join("/"),
-                                rec.deck.middle_units.join("/")
-                            ))
-                            .text_sm()
-                            .muted();
-                        }
+                        ui.separator();
+                    }
+
+                    // OP.GG 契合度 Top-2 强势路线（全员棋子头像 + 过渡头像 + 一键复制规划码）
+                    for rec in self.meta_report.top_recommendations.iter().take(2) {
+                        ui.container(
+                            Style::column()
+                                .w_fill()
+                                .p(10)
+                                .gap(8)
+                                .border(1, ui.theme().border)
+                                .rounded(8),
+                        )
+                        .children(|ui| {
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.text(format_args!(
+                                    "★ [{}] {} | 均排 {:.2} (满配大成 {:.2}) | 吃鸡 {:.1}% | 前四 {:.1}%",
+                                    rec.deck.op_tier,
+                                    rec.deck.name_cn,
+                                    rec.deck.avg_placement,
+                                    rec.deck.full_cap_avg_placement,
+                                    rec.deck.win_rate_pct,
+                                    rec.deck.top4_rate_pct
+                                ))
+                                .font_medium();
+                                ui.spacer();
+                                if !rec.deck.team_code.is_empty()
+                                    && ui.button("复制阵容码进游戏").primary().small().clicked()
+                                {
+                                    ui.copy_text(&rec.deck.team_code);
+                                    self.status_banner = format!(
+                                        "✅ 已复制【{}】官方阵容规划码，可在云顶客户端阵容规划器直接粘贴高亮拿牌！",
+                                        rec.deck.name_cn
+                                    );
+                                }
+                            });
+
+                            // 成型全员棋子图片流
+                            ui.flow().w_fill().gap(10).children(|ui| {
+                                for fu in &rec.deck.final_units {
+                                    ui.row().items_center().gap(5).children(|ui| {
+                                        draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, &fu.name, 32);
+                                        ui.column().gap(1).children(|ui| {
+                                            ui.text(format_args!(
+                                                "{}{}({}★)",
+                                                if fu.is_core { "★" } else { "" },
+                                                fu.name,
+                                                fu.tier
+                                            ))
+                                            .text_sm()
+                                            .font_medium();
+                                            if !fu.items.is_empty() {
+                                                ui.text(fu.items.join("/")).text_sm().muted();
+                                            }
+                                        });
+                                    });
+                                }
+                            });
+
+                            // 5级/7级过渡打工图片小图标条
+                            if !rec.deck.early_units.is_empty() || !rec.deck.middle_units.is_empty() {
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    if !rec.deck.early_units.is_empty() {
+                                        ui.text("Lv.5过渡:").text_sm().muted();
+                                        for eu in &rec.deck.early_units {
+                                            draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, eu, 22);
+                                        }
+                                    }
+                                    if !rec.deck.middle_units.is_empty() {
+                                        ui.text("  Lv.7锁血:").text_sm().muted();
+                                        for mu in &rec.deck.middle_units {
+                                            draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, mu, 22);
+                                        }
+                                    }
+                                });
+                            }
+                        });
                     }
                 });
             });
@@ -616,7 +785,7 @@ impl TftHarnessApp {
                 });
             });
 
-            // 三、敌我阵容实时沙盘
+            // 三、敌我参战阵容图文实时沙盘（每个弈子带高清头像 + 品级边框）
             ui.row().w_fill().gap(14).items_start().children(|ui| {
                 ui.column().w_fill().gap(8).children(|ui| {
                     ui.heading("我方参战棋盘沙盘 (改星级/站位/主C即刻重算胜率)");
@@ -624,10 +793,19 @@ impl TftHarnessApp {
                     for (idx, u) in self.board.ally_units.iter_mut().enumerate() {
                         ui.key(("ally", idx), |ui| {
                             ui.card().children(|ui| {
-                                ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                    ui.text(format_args!("{} ({}★)", u.name, u.star)).font_medium();
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, &u.name, 38);
+                                    ui.column().gap(2).children(|ui| {
+                                        ui.text(format_args!("{} ({}★)", u.name, u.star)).font_medium();
+                                        if !u.items.is_empty() {
+                                            ui.text(format_args!("装备: {}", u.items.join(" / ")))
+                                                .text_sm()
+                                                .muted();
+                                        }
+                                    });
+                                    ui.spacer();
                                     if ui
-                                        .button(if u.is_designated_carry { "★主C/光明使者" } else { "设为主C" })
+                                        .button(if u.is_designated_carry { "★主C" } else { "设主C" })
                                         .small()
                                         .outline()
                                         .clicked()
@@ -644,14 +822,10 @@ impl TftHarnessApp {
                                         u.zone = idx_to_zone(z_idx);
                                         changed = true;
                                     }
-                                    ui.spacer();
                                     if ui.button("删").small().ghost().clicked() {
                                         remove_idx = Some(idx);
                                     }
                                 });
-                                if !u.items.is_empty() {
-                                    ui.text(format_args!("装备: {}", u.items.join(" / "))).text_sm().muted();
-                                }
                             });
                         });
                     }
@@ -679,8 +853,17 @@ impl TftHarnessApp {
                     for (idx, u) in self.board.enemy_units.iter_mut().enumerate() {
                         ui.key(("enemy", idx), |ui| {
                             ui.card().children(|ui| {
-                                ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                    ui.text(format_args!("{} ({}★)", u.name, u.star)).font_medium();
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, &u.name, 38);
+                                    ui.column().gap(2).children(|ui| {
+                                        ui.text(format_args!("{} ({}★)", u.name, u.star)).font_medium();
+                                        if !u.items.is_empty() {
+                                            ui.text(format_args!("装备: {}", u.items.join(" / ")))
+                                                .text_sm()
+                                                .muted();
+                                        }
+                                    });
+                                    ui.spacer();
                                     if ui.button("+星").small().clicked() {
                                         u.star = if u.star >= 3 { 1 } else { u.star + 1 };
                                         changed = true;
@@ -690,14 +873,10 @@ impl TftHarnessApp {
                                         u.zone = idx_to_zone(z_idx);
                                         changed = true;
                                     }
-                                    ui.spacer();
                                     if ui.button("删").small().ghost().clicked() {
                                         remove_e = Some(idx);
                                     }
                                 });
-                                if !u.items.is_empty() {
-                                    ui.text(format_args!("装备: {}", u.items.join(" / "))).text_sm().muted();
-                                }
                             });
                         });
                     }
@@ -781,46 +960,57 @@ impl TftHarnessApp {
                         }
                     });
 
-                    ui.row().w_fill().gap(10).items_center().children(|ui| {
+                    // 四大 7 费解锁状态开关（带高清头像）
+                    ui.row().w_fill().gap(12).items_center().children(|ui| {
                         ui.text("本局已解锁7费(仅已解锁进入个人7费池):").text_sm().muted();
                         for seven_name in ["纳什男爵", "洛", "史密奇", "娑娜"] {
-                            let is_un = self.board.unlocked_7_costs.iter().any(|x| x == seven_name);
-                            let label = if is_un {
-                                format!("🔓 {seven_name} (已解锁)")
-                            } else {
-                                format!("🔒 {seven_name} (0%)")
-                            };
-                            let btn = if is_un {
-                                ui.button(label).primary().small()
-                            } else {
-                                ui.button(label).outline().small()
-                            };
-                            if btn.clicked() {
-                                if is_un {
-                                    self.board.unlocked_7_costs.retain(|x| x != seven_name);
+                            ui.row().items_center().gap(6).children(|ui| {
+                                draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, seven_name, 28);
+                                let is_un = self.board.unlocked_7_costs.iter().any(|x| x == seven_name);
+                                let label = if is_un {
+                                    format!("🔓 {seven_name} (已解锁)")
                                 } else {
-                                    self.board.unlocked_7_costs.push(seven_name.to_string());
+                                    format!("🔒 {seven_name} (0%)")
+                                };
+                                let btn = if is_un {
+                                    ui.button(label).primary().small()
+                                } else {
+                                    ui.button(label).outline().small()
+                                };
+                                if btn.clicked() {
+                                    if is_un {
+                                        self.board.unlocked_7_costs.retain(|x| x != seven_name);
+                                    } else {
+                                        self.board.unlocked_7_costs.push(seven_name.to_string());
+                                    }
+                                    changed = true;
                                 }
-                                changed = true;
-                            }
+                            });
                         }
                     });
 
                     if let Some(rep) = &self.three_star {
-                        ui.text(format_args!(
-                            "{} 当前追三目标: 【{}】({}费) | 公共池剩余 {}/{} | 纯购卡本金 {}G | 50%中位 {}G | 80%稳妥梭哈线 {}G (总可用 {}G)",
-                            rep.status.icon(),
-                            rep.target_name,
-                            rep.cost,
-                            rep.pool_remaining_target,
-                            rep.pool_size,
-                            rep.unit_purchase_gold,
-                            rep.p50_total_gold,
-                            rep.p80_total_gold,
-                            rep.total_available_gold
-                        ))
-                        .font_medium();
-                        ui.text(format_args!("升级 vs 搜牌期望交叉点: {}", rep.level_vs_roll_advice)).text_sm();
+                        ui.separator();
+                        ui.row().w_fill().items_center().gap(12).children(|ui| {
+                            draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, &rep.target_name, 48);
+                            ui.column().gap(4).children(|ui| {
+                                ui.text(format_args!(
+                                    "{} 当前追三目标: 【{}】({}费) | 公共池剩余 {}/{} | 纯购卡本金 {}G | 50%中位 {}G | 80%稳妥梭哈线 {}G (总可用 {}G)",
+                                    rep.status.icon(),
+                                    rep.target_name,
+                                    rep.cost,
+                                    rep.pool_remaining_target,
+                                    rep.pool_size,
+                                    rep.unit_purchase_gold,
+                                    rep.p50_total_gold,
+                                    rep.p80_total_gold,
+                                    rep.total_available_gold
+                                ))
+                                .font_medium();
+                                ui.text(format_args!("升级 vs 搜牌期望交叉点: {}", rep.level_vs_roll_advice))
+                                    .text_sm();
+                            });
+                        });
                         for act in &rep.tactical_actions {
                             ui.text(format_args!("  • {act}")).text_sm();
                         }
@@ -828,6 +1018,7 @@ impl TftHarnessApp {
                 });
             });
 
+            // 全厅 7费 / 5费高清头像记牌生死线矩阵
             for (cost, title) in [
                 (7u8, "★ 7 费特殊解锁池（每张公共池 9 张，购齐本金 63G — 点击名字设为追三目标）"),
                 (5u8, "★ 5 费传说核心池（每张公共池 9 张，购齐本金 45G — 点击名字设为追三目标）"),
@@ -851,53 +1042,57 @@ impl TftHarnessApp {
                                 ui.theme().border
                             };
                             ui.container(
-                                Style::column()
-                                    .w(245)
+                                Style::row()
+                                    .w(285)
                                     .p(10)
-                                    .gap(6)
-                                    .border(1, border)
-                                    .rounded(8),
+                                    .gap(10)
+                                    .border(if is_target || is_dead { 2 } else { 1 }, border)
+                                    .rounded(10),
                             )
                             .children(|ui| {
-                                ui.row().w_fill().items_center().children(|ui| {
-                                    let title_txt = if is_dead {
-                                        format!("🔴 {} (死卡)", ch.name)
-                                    } else if is_target {
-                                        format!("🎯 {}", ch.name)
-                                    } else {
-                                        ch.name.clone()
-                                    };
-                                    if ui.button(title_txt).small().ghost().clicked() {
-                                        self.board.target_three_star = ch.name.clone();
-                                        changed = true;
-                                    }
-                                    ui.spacer();
-                                    ui.text(format_args!("余 {rem}/9")).text_sm().muted();
-                                });
+                                draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, &ch.name, 44);
 
-                                ui.row().w_fill().items_center().gap(4).children(|ui| {
-                                    ui.text(format_args!("我方:{s_cnt}")).text_sm();
-                                    if ui.button("-").small().clicked() && s_cnt > 0 {
-                                        self.board.self_high_cost_counts.insert(ch.name.clone(), s_cnt - 1);
-                                        changed = true;
-                                    }
-                                    if ui.button("+").small().clicked() && s_cnt < 9 {
-                                        self.board.self_high_cost_counts.insert(ch.name.clone(), s_cnt + 1);
-                                        if cost == 7 && !self.board.unlocked_7_costs.contains(&ch.name) {
-                                            self.board.unlocked_7_costs.push(ch.name.clone());
+                                ui.column().w_fill().gap(6).children(|ui| {
+                                    ui.row().w_fill().items_center().children(|ui| {
+                                        let title_txt = if is_dead {
+                                            format!("🔴 {} (死卡)", ch.name)
+                                        } else if is_target {
+                                            format!("🎯 {}", ch.name)
+                                        } else {
+                                            ch.name.clone()
+                                        };
+                                        if ui.button(title_txt).small().ghost().clicked() {
+                                            self.board.target_three_star = ch.name.clone();
+                                            changed = true;
                                         }
-                                        changed = true;
-                                    }
-                                    ui.spacer();
-                                    ui.text(format_args!("同行:{e_cnt}")).text_sm();
-                                    if ui.button("-").small().clicked() && e_cnt > 0 {
-                                        self.ledger.set_count(&ch.name, e_cnt - 1);
-                                        changed = true;
-                                    }
-                                    if ui.button("+").small().clicked() && e_cnt < 9 {
-                                        self.ledger.set_count(&ch.name, e_cnt + 1);
-                                        changed = true;
-                                    }
+                                        ui.spacer();
+                                        ui.text(format_args!("余 {rem}/9")).text_sm().muted();
+                                    });
+
+                                    ui.row().w_fill().items_center().gap(4).children(|ui| {
+                                        ui.text(format_args!("我:{s_cnt}")).text_sm();
+                                        if ui.button("-").small().clicked() && s_cnt > 0 {
+                                            self.board.self_high_cost_counts.insert(ch.name.clone(), s_cnt - 1);
+                                            changed = true;
+                                        }
+                                        if ui.button("+").small().clicked() && s_cnt < 9 {
+                                            self.board.self_high_cost_counts.insert(ch.name.clone(), s_cnt + 1);
+                                            if cost == 7 && !self.board.unlocked_7_costs.contains(&ch.name) {
+                                                self.board.unlocked_7_costs.push(ch.name.clone());
+                                            }
+                                            changed = true;
+                                        }
+                                        ui.spacer();
+                                        ui.text(format_args!("敌:{e_cnt}")).text_sm();
+                                        if ui.button("-").small().clicked() && e_cnt > 0 {
+                                            self.ledger.set_count(&ch.name, e_cnt - 1);
+                                            changed = true;
+                                        }
+                                        if ui.button("+").small().clicked() && e_cnt < 9 {
+                                            self.ledger.set_count(&ch.name, e_cnt + 1);
+                                            changed = true;
+                                        }
+                                    });
                                 });
                             });
                         });
@@ -913,7 +1108,6 @@ impl TftHarnessApp {
 
     fn render_tab_opgg_and_autonomous_harness(&mut self, ui: &mut Ui<'_>) {
         ui.column().w_fill().gap(14).pb(20).children(|ui| {
-            // 1. 后台全自动进化与数值 Diff 状态看板（零手动输入！）
             ui.card().children(|ui| {
                 ui.column().w_fill().gap(8).children(|ui| {
                     ui.heading("Harness² 零干预自主进化监控看板 (自动版本 Diff + 对局掉血 ΔHP 自主学习)");
@@ -954,14 +1148,15 @@ impl TftHarnessApp {
                 });
             });
 
-            // 2. OP.GG 官方百万场统计实时强势阵容全榜 + 一键复制游戏规划码
-            ui.heading("OP.GG 实时高分段强势阵容全榜 (启动时后台自动从 mcp-api.op.gg 刷新)");
+            // OP.GG 实时高分段强势阵容全榜（全员高清棋子图片卡片展示！）
+            ui.heading("OP.GG 实时高分段强势阵容图文全榜 (启动时后台自动从 mcp-api.op.gg 刷新)");
             for (idx, dk) in self.kb.opgg_decks.iter().enumerate() {
                 ui.key(("opgg", idx), |ui| {
                     ui.card().children(|ui| {
-                        ui.column().w_fill().gap(6).children(|ui| {
+                        ui.column().w_fill().gap(10).children(|ui| {
                             ui.row().w_fill().items_center().gap(10).children(|ui| {
-                                let learned_adj = self.learner.store.deck_weight_offsets.get(&dk.id).copied().unwrap_or(0.0);
+                                let learned_adj =
+                                    self.learner.store.deck_weight_offsets.get(&dk.id).copied().unwrap_or(0.0);
                                 let adj_txt = if learned_adj.abs() >= 0.1 {
                                     format!(" | 本机实战自适应修正 {:+.1}", learned_adj)
                                 } else {
@@ -989,25 +1184,41 @@ impl TftHarnessApp {
                                 }
                             });
 
-                            let final_line: Vec<String> = dk
-                                .final_units
-                                .iter()
-                                .map(|u| {
-                                    if u.items.is_empty() {
-                                        format!("{}({}★)", u.name, u.tier)
-                                    } else {
-                                        format!("{}({}★[{}])", u.name, u.tier, u.items.join("/"))
-                                    }
-                                })
-                                .collect();
-                            ui.text(format_args!("成型构筑: {}", final_line.join(" + "))).text_sm();
-                            ui.text(format_args!(
-                                "Lv.5前期: {}   |   Lv.7中期: {}",
-                                dk.early_units.join("/"),
-                                dk.middle_units.join("/")
-                            ))
-                            .text_sm()
-                            .muted();
+                            // 成型构筑全员图文卡片流
+                            ui.flow().w_fill().gap(12).children(|ui| {
+                                for u in &dk.final_units {
+                                    ui.row().items_center().gap(6).children(|ui| {
+                                        draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, &u.name, 36);
+                                        ui.column().gap(2).children(|ui| {
+                                            ui.text(format_args!(
+                                                "{}{}({}★)",
+                                                if u.is_core { "★" } else { "" },
+                                                u.name,
+                                                u.tier
+                                            ))
+                                            .text_sm()
+                                            .font_medium();
+                                            if !u.items.is_empty() {
+                                                ui.text(u.items.join("/")).text_sm().muted();
+                                            }
+                                        });
+                                    });
+                                }
+                            });
+
+                            // Lv.5 与 Lv.7 过渡棋子头像列
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.text("Lv.5前期过渡:").text_sm().muted();
+                                for eu in &dk.early_units {
+                                    draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, eu, 24);
+                                    ui.text(eu).text_sm().muted();
+                                }
+                                ui.text("   |   Lv.7中期锁血:").text_sm().muted();
+                                for mu in &dk.middle_units {
+                                    draw_champ_icon(ui, &self.champ_bitmaps, &self.kb, mu, 24);
+                                    ui.text(mu).text_sm().muted();
+                                }
+                            });
                         });
                     });
                 });
@@ -1111,6 +1322,7 @@ impl App for TftHarnessApp {
 
         let is_ov_vis = app.is_window_visible(Self::overlay_window());
         if self.overlay_visible && !is_ov_vis && self.overlay_opened_once {
+            self.last_overlay_pos = None;
             app.open_window(Self::overlay_window(), Self::overlay_options());
         } else if !self.overlay_visible && is_ov_vis {
             app.hide_window(Self::overlay_window());
@@ -1131,6 +1343,7 @@ impl App for TftHarnessApp {
                     HotkeyAction::ToggleOverlay => {
                         self.overlay_visible = !self.overlay_visible;
                         if self.overlay_visible {
+                            self.last_overlay_pos = None;
                             app.open_window(Self::overlay_window(), Self::overlay_options());
                         } else {
                             app.hide_window(Self::overlay_window());
@@ -1189,6 +1402,8 @@ impl App for TftHarnessApp {
                     self.status_banner = s;
                 }
                 BgMessage::SilentAutoSynced(new_kb, rep) => {
+                    // 同步完成后热重载内存头像贴图缓存
+                    self.champ_bitmaps = load_champion_bitmaps(&self.base_dir, &new_kb);
                     self.kb = new_kb;
                     self.status_banner = format!("✅ {}", rep.status_summary);
                     self.auto_sync_report = rep;

@@ -22,12 +22,25 @@ pub struct OpponentProfile {
     pub last_carry_side: Option<i32>,
     #[serde(default)]
     pub side_switch_count: u32,
-    /// 自动归纳的对手行为特征标签（如 "习惯死蹲右角" / "高频换位抓人" / "激进提前抢池" / "高危!冲3★洛"）
+    /// 自动归纳的对手行为特征标签（如 "习惯死蹲右角" / "高频换位抓人" / "激进提前抢池" / "高危!冲3★烬"）
     #[serde(default)]
     pub behavior_tags: Vec<String>,
     /// 针对该对手行为习惯生成的克制策略
     #[serde(default)]
     pub counter_strategy: String,
+    /// (弈子名, 费用, 该对手已持有张数, 公共池总张数) —— 覆盖三星四费(10张池)与三星五费/七费(9张池)
+    #[serde(default)]
+    pub chasing_three_star: Option<(String, u8, i32, i32)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DenialTarget {
+    pub unit_name: String,
+    pub cost: u8,
+    pub opponent_name: String,
+    pub enemy_copies: i32,
+    pub pool_size: i32,
+    pub copies_you_must_hold: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,10 +63,13 @@ pub struct NextOpponentPrediction {
     pub has_diver_in_pool: bool,
     pub hud_headline: String,
     pub hud_candidates_line: String,
-    /// 针对下轮候选池对手行为习惯的综合克制指令（含对角抓懒人站位 / 卡死对手三星高费预警）
+    /// 针对下轮候选池对手行为习惯的综合克制指令（含对角抓懒人站位 / 卡死对手三星四费或高费预警）
     pub behavior_counter_headline: String,
-    /// 全厅高危偷追三星高费预警（若有对手 5/7 费持有 >= 5 张，提示顺手留牌卡死他）
+    /// 全厅高危偷追三星四费(>=6张) / 五费七费(>=5张)预警文案列表
     pub denial_hold_alerts: Vec<String>,
+    /// 结构化卡牌拦截清单（供悬浮窗必留头像、商店现牌高亮与野怪回合防卖牌资敌保护直接消费）
+    #[serde(default)]
+    pub denial_targets: Vec<DenialTarget>,
 }
 
 /// 基于官方匹配排除定律 E = max(0, N_alive - 4)、PVP 交战被动建档与对手行为策略学习的追踪器
@@ -237,14 +253,20 @@ impl MatchmakingTracker {
             "已记录阵容".to_string()
         };
 
-        // 检查是否正在高危囤牌追三星 5费/7费 (>= 5 张)
-        let mut hoarding_alert: Option<(String, i32)> = None;
+        // 检查是否正在高危囤牌追三星四费 (>= 6 张, 10张池) 或 三星五费/七费 (>= 5 张, 9张池)
+        let mut hoarding_alert: Option<(String, u8, i32, i32)> = None;
         for (uname, &cnt) in unit_counts {
-            if cnt >= 5
-                && let Some(ch) = kb.get_champion(uname)
-                && ch.cost >= 5
-            {
-                hoarding_alert = Some((uname.clone(), cnt));
+            if let Some(ch) = kb.get_champion(uname) {
+                let is_high_danger = (ch.cost >= 5 && cnt >= 5) || (ch.cost == 4 && cnt >= 6);
+                if is_high_danger {
+                    let pool_sz = kb.get_pool_size(ch.cost);
+                    if hoarding_alert
+                        .as_ref()
+                        .is_none_or(|(_, prev_cost, prev_cnt, _)| (ch.cost, cnt) > (*prev_cost, *prev_cnt))
+                    {
+                        hoarding_alert = Some((uname.clone(), ch.cost, cnt, pool_sz));
+                    }
+                }
             }
         }
 
@@ -301,14 +323,22 @@ impl MatchmakingTracker {
             b_tags.push("激进提前抢池".into());
         }
 
-        if let Some((h_name, h_cnt)) = hoarding_alert {
+        if let Some((h_name, h_cost, h_cnt, pool_sz)) = hoarding_alert {
+            let need_hold = (pool_sz - 8).max(1);
+            opp.chasing_three_star = Some((h_name.clone(), h_cost, h_cnt, pool_sz));
             b_tags.push(format!("高危!冲3★{h_name}({h_cnt}张)"));
             counter_parts.insert(
                 0,
-                format!("正囤牌冲三星【{h_name}】(已{h_cnt}/9) → 商店见到必扣1~2张卡死他！"),
+                format!(
+                    "正冲三星{h_cost}费【{h_name}】(已{h_cnt}/9·池总{pool_sz}张) → 商店见到必扣 {need_hold} 张物理卡死(防妮蔻扣{}张)！",
+                    need_hold + 1
+                ),
             );
-        } else if has_diver && counter_parts.is_empty() {
-            counter_parts.push("含刺客突后排 → 主C切勿裸放底角，需留诱饵挂件吃仇恨".into());
+        } else {
+            opp.chasing_three_star = None;
+            if has_diver && counter_parts.is_empty() {
+                counter_parts.push("含刺客突后排 → 主C切勿裸放底角，需留诱饵挂件吃仇恨".into());
+            }
         }
 
         opp.behavior_tags = b_tags;
@@ -340,6 +370,7 @@ impl MatchmakingTracker {
             side_switch_count: 0,
             behavior_tags: Vec::new(),
             counter_strategy: String::new(),
+            chasing_three_star: None,
         }
     }
 
@@ -364,17 +395,48 @@ impl MatchmakingTracker {
     }
 
     pub fn predict_next_opponents(&self) -> NextOpponentPrediction {
-        // 扫描全厅所有存活对手是否有偷追三星 5费/7费的高危卡牌需求
+        // 扫描全厅所有存活对手是否有冲三星四费 (10张池) 或 三星五费/七费 (9张池) 的高危卡牌需求
         let mut denial_hold_alerts = Vec::new();
-        for o in self.opponents.iter().filter(|o| o.hp > 0) {
-            for tag in &o.behavior_tags {
-                if tag.starts_with("高危!冲3★") {
-                    denial_hold_alerts.push(format!("{} {}: {}", o.name, tag, o.counter_strategy));
+        let mut denial_targets = Vec::new();
+        let alive_opps: Vec<&OpponentProfile> = self.opponents.iter().filter(|o| o.hp > 0).collect();
+
+        for o in &alive_opps {
+            if let Some((uname, cost, enemy_cnt, pool_sz)) = &o.chasing_three_star {
+                let other_held: i32 = alive_opps
+                    .iter()
+                    .filter(|other| other.name != o.name)
+                    .map(|other| other.held_unit_counts.get(uname).copied().unwrap_or(0))
+                    .sum();
+                let lock_threshold = (pool_sz - 8).max(1);
+                let you_must_hold = (lock_threshold - other_held).max(1);
+                denial_targets.push(DenialTarget {
+                    unit_name: uname.clone(),
+                    cost: *cost,
+                    opponent_name: o.name.clone(),
+                    enemy_copies: *enemy_cnt,
+                    pool_size: *pool_sz,
+                    copies_you_must_hold: you_must_hold,
+                });
+                denial_hold_alerts.push(format!(
+                    "{} 高危!冲三星{}费【{}】(已{}/9·池总{}张，他家已占{}张) → 你只需在商店顺手扣 {} 张即可物理锁死(防复制器扣{}张)！",
+                    o.name,
+                    cost,
+                    uname,
+                    enemy_cnt,
+                    pool_sz,
+                    other_held,
+                    you_must_hold,
+                    you_must_hold + 1
+                ));
+            } else {
+                for tag in &o.behavior_tags {
+                    if tag.starts_with("高危!冲3★") {
+                        denial_hold_alerts.push(format!("{} {}: {}", o.name, tag, o.counter_strategy));
+                    }
                 }
             }
         }
 
-        let alive_opps: Vec<&OpponentProfile> = self.opponents.iter().filter(|o| o.hp > 0).collect();
         if alive_opps.is_empty() {
             return NextOpponentPrediction {
                 alive_total: 8,
@@ -386,6 +448,7 @@ impl MatchmakingTracker {
                 hud_candidates_line: "无需强制巡视：每回合战斗将自动记录对手阵容、站位习惯与卡池余量".into(),
                 behavior_counter_headline: String::new(),
                 denial_hold_alerts,
+                denial_targets,
             };
         }
 
@@ -470,6 +533,7 @@ impl MatchmakingTracker {
             hud_candidates_line,
             behavior_counter_headline,
             denial_hold_alerts,
+            denial_targets,
         }
     }
 }

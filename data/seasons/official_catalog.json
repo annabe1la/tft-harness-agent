@@ -1,0 +1,90 @@
+[
+  {
+    "season_id": "2026.S19",
+    "raw_id": "s19",
+    "season_name": "棱彩音乐盛典",
+    "patch_hint": "16.24",
+    "url_chess": "https://game.gtimg.cn/images/lol/act/img/tft/js/chess.js",
+    "url_race": "https://game.gtimg.cn/images/lol/act/img/tft/js/race.js",
+    "url_job": "https://game.gtimg.cn/images/lol/act/img/tft/js/job.js",
+    "url_equip": "https://game.gtimg.cn/images/lol/act/img/tft/js/equip.js",
+    "url_hex": "https://game.gtimg.cn/images/lol/act/img/tft/js/hex.js"
+  },
+  {
+    "season_id": "s18m18",
+    "raw_id": "s18m18",
+    "season_name": "自然之力恭喜发财",
+    "patch_hint": "16.21",
+    "url_chess": "https://game.gtimg.cn/images/lol/act/img/tft/js/chess-1230.js",
+    "url_race": "https://game.gtimg.cn/images/lol/act/img/tft/js/race-1230.js",
+    "url_job": "https://game.gtimg.cn/images/lol/act/img/tft/js/job-1230.js",
+    "url_equip": "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-1230.js",
+    "url_hex": "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-1230.js"
+  },
+  {
+    "season_id": "s18",
+    "raw_id": "s18",
+    "season_name": "自然之力",
+    "patch_hint": "16.17",
+    "url_chess": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/chess.js",
+    "url_race": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/race.js",
+    "url_job": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/job.js",
+    "url_equip": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/equip.js",
+    "url_hex": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/hex.js"
+  },
+  {
+    "season_id": "s16m17",
+    "raw_id": "s16m17",
+    "season_name": "Set16恭喜发财",
+    "patch_hint": "16.14",
+    "url_chess": "https://game.gtimg.cn/images/lol/act/img/tft/js/chess-1210.js",
+    "url_race": "https://game.gtimg.cn/images/lol/act/img/tft/js/race-1210.js",
+    "url_job": "https://game.gtimg.cn/images/lol/act/img/tft/js/job-1210.js",
+    "url_equip": "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-1210.js",
+    "url_hex": "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-1210.js"
+  },
+  {
+    "season_id": "s17m17",
+    "raw_id": "s17m17",
+    "season_name": "七周年时光机",
+    "patch_hint": "16.12",
+    "url_chess": "https://game.gtimg.cn/images/lol/act/img/tft/js/chess-6120.js",
+    "url_race": "https://game.gtimg.cn/images/lol/act/img/tft/js/race-6120.js",
+    "url_job": "https://game.gtimg.cn/images/lol/act/img/tft/js/job-6120.js",
+    "url_equip": "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-6120.js",
+    "url_hex": "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-6120.js"
+  },
+  {
+    "season_id": "s15m17",
+    "raw_id": "s15m17",
+    "season_name": "恭喜发财 天下无双格斗大赛",
+    "patch_hint": "16.10",
+    "url_chess": "https://game.gtimg.cn/images/lol/act/img/tft/js/chess-6100.js",
+    "url_race": "https://game.gtimg.cn/images/lol/act/img/tft/js/race-6100.js",
+    "url_job": "https://game.gtimg.cn/images/lol/act/img/tft/js/job-6100.js",
+    "url_equip": "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-6100.js",
+    "url_hex": "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-6100.js"
+  },
+  {
+    "season_id": "s17",
+    "raw_id": "s17",
+    "season_name": "星神",
+    "patch_hint": "16.8",
+    "url_chess": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.17-2026.S18-6110/chess-6110.js",
+    "url_race": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.17-2026.S18-6110/race-6110.js",
+    "url_job": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.17-2026.S18-6110/job-6110.js",
+    "url_equip": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.17-2026.S18-6110/equip-6110.js",
+    "url_hex": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.17-2026.S18-6110/hex-6110.js"
+  },
+  {
+    "season_id": "s4.5m16",
+    "raw_id": "s4.5m16",
+    "season_name": "回归赛季：瑞兽闹新春",
+    "patch_hint": "16.2",
+    "url_chess": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/chess-6110.js",
+    "url_race": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/race-6110.js",
+    "url_job": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/job-6110.js",
+    "url_equip": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/equip-6110.js",
+    "url_hex": "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/hex-6110.js"
+  }
+]

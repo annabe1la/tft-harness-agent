@@ -33,8 +33,9 @@ jobs:
         shell: pwsh
         run: |
           $pkg = "dist/tft-harness-agent"
-          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          New-Item -ItemType Directory -Force -Path "$pkg/assets" | Out-Null
           Copy-Item "target/release/tft-harness-agent.exe" "$pkg/"
+          Copy-Item "assets/app_icon.ico" "$pkg/assets/app_icon.ico"
           Copy-Item "README.md" "$pkg/"
           Copy-Item "config.example.json" "$pkg/config.example.json"
           Copy-Item "config.example.json" "$pkg/config.json"
@@ -59,12 +60,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v0.6.0-win64"
+          $tag = "v0.7.0-win64"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
           } else {
             gh release create $tag "tft-harness-agent-windows-x64.zip" `
-              --title "TFT Harness² v0.6.0 (纯净无Mock实机版 · 多版本切换 · 独立代理 · 多回合剧本与止损参谋 Windows x64)" `
-              --notes "1. 已彻底清理全部预设 Mock 数据，启动即为纯净实机待命态；2. 海克斯暗黑 3-Tab 主面板（含独立 HTTP/SOCKS5 代理分流、大版本/多赛季热切换与小版本羁绊主动同步、真彩装备贴图）；3. 按需问策（Alt+1 快问 / Alt+Q 悬浮胶囊提问）生成未来 3~5 回合时间轴剧本与非酋 D 不到牌平替止损预案；4. Alt+2 双模零风险巡视 + PVP 交战对手行为自动学习。"
+              --title "TFT Harness² v0.7.0 (Icon Composer定制标志 · 5-Tab同步与棋子强度对比 · 0-Token野怪理财与三星四费卡牌 Windows x64)" `
+              --notes "1. Apple Icon Composer Liquid Glass 定制海克斯鎏金三星标志（已直接编译嵌入 .exe 及双窗口顶栏/任务栏）；2. 5-Tab 职责分离架构：新增独立的【3. 棋子数值与强度对比】专舱（含全棋子真彩推荐神装、单卡 OP.GG 在线查榜、多羁绊层数点选与五维强度/1v1 击穿对比）与【4. 版本与数据同步】专舱（接入国服官方多版本总表，切换大版本独立同步棋子库 & OP.GG 实时独立同步）；3. 0-OCR 备战席银星与同皮肤自相似追三检测 + 三星四费(10张池)/五费精确扣牌警告与商店拦截；4. 野怪回合 0-Token 留牌/卖牌吃息 0-1 背包精算与防卖牌资敌保护。"
           }

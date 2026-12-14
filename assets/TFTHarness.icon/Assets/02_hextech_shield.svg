@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="shieldBody" x1="20%" y1="8%" x2="80%" y2="92%">
+      <stop offset="0%" stop-color="#1E3A6E" stop-opacity="0.62"/>
+      <stop offset="48%" stop-color="#0F2347" stop-opacity="0.56"/>
+      <stop offset="100%" stop-color="#081226" stop-opacity="0.72"/>
+    </linearGradient>
+    <linearGradient id="shieldRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="45%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="innerFacet" x1="50%" y1="10%" x2="50%" y2="90%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 海克斯重装六角战术晶盾主体 -->
+  <polygon
+    points="512,136 814,308 814,676 512,884 210,676 210,308"
+    fill="url(#shieldBody)"
+    stroke="url(#shieldRim)"
+    stroke-width="18"
+    stroke-linejoin="round"
+  />
+
+  <!-- 内层切角折光晶面 -->
+  <polygon
+    points="512,178 776,330 776,654 512,836 248,654 248,330"
+    fill="url(#innerFacet)"
+    stroke="#BAE6FD"
+    stroke-opacity="0.32"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+
+  <!-- 顶部与底部海克斯铆钉锚点 -->
+  <polygon points="512,116 534,138 512,160 490,138" fill="#FBBF24"/>
+  <polygon points="512,862 534,884 512,906 490,884" fill="#38BDF8"/>
+</svg>

@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="goldMain" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#FEF3C7"/>
+      <stop offset="32%" stop-color="#FBBF24"/>
+      <stop offset="72%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+    <linearGradient id="goldLeftFacet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FEF9C3"/>
+      <stop offset="55%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+    <linearGradient id="prismCore" x1="25%" y1="10%" x2="75%" y2="90%">
+      <stop offset="0%" stop-color="#F0F9FF"/>
+      <stop offset="38%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0369A1"/>
+    </linearGradient>
+    <linearGradient id="prismStar" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="50%" stop-color="#FCD34D"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 顶部三星五费 / 三星七费 3★ 传奇星芒 -->
+  <!-- 中央主星 -->
+  <path
+    d="M512 198 L531 250 L583 269 L531 288 L512 340 L493 288 L441 269 L493 250 Z"
+    fill="url(#prismStar)"
+    stroke="#FEF3C7"
+    stroke-width="4"
+    stroke-linejoin="round"
+  />
+  <!-- 左护卫星 -->
+  <path
+    d="M366 246 L379 282 L415 295 L379 308 L366 344 L353 308 L317 295 L353 282 Z"
+    fill="url(#prismStar)"
+    stroke="#FDE68A"
+    stroke-width="3"
+    stroke-linejoin="round"
+  />
+  <!-- 右护卫星 -->
+  <path
+    d="M658 246 L671 282 L707 295 L671 308 L658 344 L645 308 L609 295 L645 282 Z"
+    fill="url(#prismStar)"
+    stroke="#FDE68A"
+    stroke-width="3"
+    stroke-linejoin="round"
+  />
+
+  <!-- 海克斯黄金战术王冠 & Harness² 双翼徽记 -->
+  <!-- 左翼王冠锋刃 -->
+  <path
+    d="M272 372 L408 456 L444 374 L512 452 L512 678 L334 592 Z"
+    fill="url(#goldLeftFacet)"
+    stroke="#FEF3C7"
+    stroke-opacity="0.7"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+  <!-- 右翼王冠锋刃 -->
+  <path
+    d="M752 372 L616 456 L580 374 L512 452 L512 678 L690 592 Z"
+    fill="url(#goldMain)"
+    stroke="#FDE68A"
+    stroke-opacity="0.6"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+
+  <!-- 底部黄金金铲战术矛尖底座 -->
+  <path
+    d="M376 632 L512 700 L648 632 L612 710 L512 794 L412 710 Z"
+    fill="url(#goldMain)"
+    stroke="#FEF3C7"
+    stroke-opacity="0.65"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+
+  <!-- 王冠中心镶嵌：海克斯冰蓝棱彩能量晶核 -->
+  <polygon
+    points="512,424 584,548 512,672 440,548"
+    fill="#081428"
+    stroke="#FDE68A"
+    stroke-width="10"
+    stroke-linejoin="round"
+  />
+  <polygon
+    points="512,446 566,548 512,650 458,548"
+    fill="url(#prismCore)"
+  />
+  <!-- 晶核内部高光折面 -->
+  <polygon
+    points="512,446 566,548 512,548"
+    fill="#FFFFFF"
+    fill-opacity="0.32"
+  />
+  <polygon
+    points="512,446 458,548 512,548"
+    fill="#BAE6FD"
+    fill-opacity="0.18"
+  />
+</svg>

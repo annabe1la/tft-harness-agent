@@ -206,6 +206,20 @@ fn default_five() -> usize {
     5
 }
 
+/// 腾讯国服官方多版本数据源端点（解析自 versionconfig.json）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfficialVersionEndpoint {
+    pub season_id: String,
+    pub raw_id: String,
+    pub season_name: String,
+    pub patch_hint: String,
+    pub url_chess: String,
+    pub url_race: String,
+    pub url_job: String,
+    pub url_equip: String,
+    pub url_hex: String,
+}
+
 /// 大版本 / 多赛季独立档案元信息（供顶栏与设置页下拉热切换）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SeasonProfileInfo {
@@ -218,10 +232,17 @@ pub struct SeasonProfileInfo {
 
 impl SeasonProfileInfo {
     pub fn display_label(&self) -> String {
-        format!(
-            "{} · {} (补丁 {} · {}弈子/{}羁绊)",
-            self.season_id, self.season_name, self.patch_version, self.champ_count, self.trait_count
-        )
+        if self.champ_count == 0 {
+            format!(
+                "{} · {} (补丁 {} · 待同步棋子)",
+                self.season_id, self.season_name, self.patch_version
+            )
+        } else {
+            format!(
+                "{} · {} (补丁 {} · {}弈子/{}羁绊)",
+                self.season_id, self.season_name, self.patch_version, self.champ_count, self.trait_count
+            )
+        }
     }
 }
 
@@ -238,6 +259,7 @@ pub struct KnowledgeBase {
     pub icon_sigs: Vec<(IconSignature, u64)>,
     champ_by_name: BTreeMap<String, ChampionData>,
     trait_by_name: BTreeMap<String, TraitData>,
+    item_by_name: BTreeMap<String, ItemData>,
     en_to_cn_champ: BTreeMap<String, String>,
     en_to_cn_item: BTreeMap<String, String>,
 }
@@ -340,11 +362,214 @@ impl KnowledgeBase {
         }
     }
 
-    /// 枚举本地已归档的全部大版本 / 赛季列表
+    /// 内置国服常见大版本端点兜底表（离线未拉取 versionconfig.json 时亦能自由切换多版本）
+    pub fn builtin_official_endpoints() -> Vec<OfficialVersionEndpoint> {
+        vec![
+            OfficialVersionEndpoint {
+                season_id: "2026.S19".into(),
+                raw_id: "s19".into(),
+                season_name: "棱彩音乐盛典".into(),
+                patch_hint: "16.24".into(),
+                url_chess: "https://game.gtimg.cn/images/lol/act/img/tft/js/chess.js".into(),
+                url_race: "https://game.gtimg.cn/images/lol/act/img/tft/js/race.js".into(),
+                url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/job.js".into(),
+                url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/equip.js".into(),
+                url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/hex.js".into(),
+            },
+            OfficialVersionEndpoint {
+                season_id: "s18m18".into(),
+                raw_id: "s18m18".into(),
+                season_name: "自然之力恭喜发财".into(),
+                patch_hint: "16.21".into(),
+                url_chess: "https://game.gtimg.cn/images/lol/act/img/tft/js/chess-1230.js".into(),
+                url_race: "https://game.gtimg.cn/images/lol/act/img/tft/js/race-1230.js".into(),
+                url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/job-1230.js".into(),
+                url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-1230.js".into(),
+                url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-1230.js".into(),
+            },
+            OfficialVersionEndpoint {
+                season_id: "s18".into(),
+                raw_id: "s18".into(),
+                season_name: "自然之力".into(),
+                patch_hint: "16.17".into(),
+                url_chess: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/chess.js".into(),
+                url_race: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/race.js".into(),
+                url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/job.js".into(),
+                url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/equip.js".into(),
+                url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/hex.js".into(),
+            },
+            OfficialVersionEndpoint {
+                season_id: "s16m17".into(),
+                raw_id: "s16m17".into(),
+                season_name: "Set16恭喜发财".into(),
+                patch_hint: "16.14".into(),
+                url_chess: "https://game.gtimg.cn/images/lol/act/img/tft/js/chess-1210.js".into(),
+                url_race: "https://game.gtimg.cn/images/lol/act/img/tft/js/race-1210.js".into(),
+                url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/job-1210.js".into(),
+                url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-1210.js".into(),
+                url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-1210.js".into(),
+            },
+            OfficialVersionEndpoint {
+                season_id: "s17m17".into(),
+                raw_id: "s17m17".into(),
+                season_name: "七周年时光机".into(),
+                patch_hint: "16.12".into(),
+                url_chess: "https://game.gtimg.cn/images/lol/act/img/tft/js/chess-6120.js".into(),
+                url_race: "https://game.gtimg.cn/images/lol/act/img/tft/js/race-6120.js".into(),
+                url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/job-6120.js".into(),
+                url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-6120.js".into(),
+                url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-6120.js".into(),
+            },
+            OfficialVersionEndpoint {
+                season_id: "s4.5m16".into(),
+                raw_id: "s4.5m16".into(),
+                season_name: "回归赛季：瑞兽闹新春".into(),
+                patch_hint: "16.2".into(),
+                url_chess: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/chess-6110.js".into(),
+                url_race: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/race-6110.js".into(),
+                url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/job-6110.js".into(),
+                url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/equip-6110.js".into(),
+                url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/hex-6110.js".into(),
+            },
+        ]
+    }
+
+    pub fn load_official_catalog(base_dir: &Path) -> Vec<OfficialVersionEndpoint> {
+        let p = Self::seasons_root(base_dir).join("official_catalog.json");
+        if let Ok(txt) = fs::read_to_string(p)
+            && let Ok(list) = serde_json::from_str::<Vec<OfficialVersionEndpoint>>(&txt)
+            && !list.is_empty()
+        {
+            return list;
+        }
+        Self::builtin_official_endpoints()
+    }
+
+    /// 在线拉取腾讯国服官方多版本目录总表 versionconfig.json（取最近 8 个在架/返场/恭喜发财大版本）
+    pub fn refresh_official_catalog(base_dir: &Path) -> Result<Vec<OfficialVersionEndpoint>, String> {
+        Self::ensure_season_vault(base_dir);
+        let client = crate::config::build_direct_client(12)?;
+        let arr: Vec<Value> = client
+            .get("https://game.gtimg.cn/images/lol/tfth5lib/v1/versionconfig.json")
+            .send()
+            .map_err(|e| format!("请求国服多版本总表失败: {e}"))?
+            .json()
+            .map_err(|e| format!("解析国服多版本总表失败: {e}"))?;
+
+        let mut list = Vec::new();
+        for item in arr.into_iter().take(8) {
+            let raw_id = item
+                .get("idSeason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let url_chess = item
+                .get("urlChessData")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if raw_id.is_empty() || url_chess.is_empty() {
+                continue;
+            }
+            let season_id = if raw_id.eq_ignore_ascii_case("s19") {
+                "2026.S19".to_string()
+            } else {
+                raw_id.clone()
+            };
+            let season_name = item
+                .get("stringName")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&season_id)
+                .trim()
+                .to_string();
+            let patch_hint = item
+                .get("arrVersionLimit")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .and_then(|x| x.as_str())
+                .unwrap_or("latest")
+                .trim()
+                .to_string();
+
+            list.push(OfficialVersionEndpoint {
+                season_id,
+                raw_id,
+                season_name,
+                patch_hint,
+                url_chess,
+                url_race: item
+                    .get("urlRaceData")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                url_job: item
+                    .get("urlJobData")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                url_equip: item
+                    .get("urlEquipData")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                url_hex: item
+                    .get("urlBuffData")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+            });
+        }
+
+        if list.is_empty() {
+            return Err("versionconfig.json 未返回有效赛季条目".into());
+        }
+        let _ = fs::create_dir_all(Self::seasons_root(base_dir));
+        let _ = fs::write(
+            Self::seasons_root(base_dir).join("official_catalog.json"),
+            serde_json::to_string_pretty(&list).unwrap_or_default(),
+        );
+        Ok(list)
+    }
+
+    pub fn resolve_endpoint_for_season(base_dir: &Path, target_season_id: &str) -> OfficialVersionEndpoint {
+        let catalog = Self::load_official_catalog(base_dir);
+        if let Some(ep) = catalog.iter().find(|e| {
+            e.season_id.eq_ignore_ascii_case(target_season_id)
+                || e.raw_id.eq_ignore_ascii_case(target_season_id)
+        }) {
+            return ep.clone();
+        }
+        // 对于归档快照（如 s18m18_P16_21 或 2026.S19_P16_24），按前缀匹配原赛季端点
+        if let Some((prefix, _)) = target_season_id.split_once("_P")
+            && let Some(ep) = catalog.iter().find(|e| {
+                e.season_id.eq_ignore_ascii_case(prefix) || e.raw_id.eq_ignore_ascii_case(prefix)
+            })
+        {
+            let mut cloned = ep.clone();
+            cloned.season_id = target_season_id.to_string();
+            return cloned;
+        }
+        let mut fallback = Self::builtin_official_endpoints().remove(0);
+        fallback.season_id = target_season_id.to_string();
+        if target_season_id == "Revival.Standard" {
+            fallback.season_name = "返场怀旧 / 标准1-5费赛季模式".into();
+        }
+        fallback
+    }
+
+    /// 枚举本地已归档 + 国服官方可切换的全部大版本列表
     pub fn list_seasons(base_dir: &Path) -> Vec<SeasonProfileInfo> {
         Self::ensure_season_vault(base_dir);
+        let catalog = Self::load_official_catalog(base_dir);
         let root = Self::seasons_root(base_dir);
-        let mut list = Vec::new();
+        let mut map: BTreeMap<String, SeasonProfileInfo> = BTreeMap::new();
+
         if let Ok(entries) = fs::read_dir(root) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -374,27 +599,49 @@ impl KnowledgeBase {
                     .and_then(|s| serde_json::from_str(&s).ok())
                     .unwrap_or_default();
 
-                let sname = if rules.season_name.is_empty() {
-                    sid.clone()
-                } else {
+                let sname = if !rules.season_name.is_empty() {
                     rules.season_name
+                } else if let Some(ep) = catalog.iter().find(|e| e.season_id == sid) {
+                    ep.season_name.clone()
+                } else {
+                    sid.clone()
                 };
-                list.push(SeasonProfileInfo {
-                    season_id: sid,
-                    season_name: sname,
-                    patch_version: patch,
-                    champ_count: champs.len(),
-                    trait_count: trs.len(),
+                map.insert(
+                    sid.clone(),
+                    SeasonProfileInfo {
+                        season_id: sid,
+                        season_name: sname,
+                        patch_version: patch,
+                        champ_count: champs.len(),
+                        trait_count: trs.len(),
+                    },
+                );
+            }
+        }
+
+        // 合并官方在架/返场大版本（尚未下载棋子库的显示为“待同步棋子”）
+        let mut ordered = Vec::new();
+        for ep in &catalog {
+            if let Some(mut existing) = map.remove(&ep.season_id) {
+                if existing.season_name == existing.season_id {
+                    existing.season_name = ep.season_name.clone();
+                }
+                ordered.push(existing);
+            } else {
+                ordered.push(SeasonProfileInfo {
+                    season_id: ep.season_id.clone(),
+                    season_name: ep.season_name.clone(),
+                    patch_version: ep.patch_hint.clone(),
+                    champ_count: 0,
+                    trait_count: 0,
                 });
             }
         }
-        // 将主赛季 2026.S19 排在首位，其余按字母倒序
-        list.sort_by(|a, b| {
-            let a_main = a.season_id.starts_with("202");
-            let b_main = b.season_id.starts_with("202");
-            b_main.cmp(&a_main).then_with(|| b.season_id.cmp(&a.season_id))
-        });
-        list
+        // 追加本地其余归档快照与 Revival.Standard
+        let mut rest: Vec<SeasonProfileInfo> = map.into_values().collect();
+        rest.sort_by(|a, b| b.season_id.cmp(&a.season_id));
+        ordered.extend(rest);
+        ordered
     }
 
     /// 将当前赛季与羁绊状态一键归档为独立版本快照（应对季中大改版回溯或双版本并存）
@@ -434,11 +681,25 @@ impl KnowledgeBase {
     pub fn load_season(base_dir: &Path, season_id: &str) -> Self {
         Self::ensure_season_vault(base_dir);
         let candidate_dir = Self::season_dir(base_dir, season_id);
+        let catalog = Self::load_official_catalog(base_dir);
+        let matched_ep = catalog
+            .iter()
+            .find(|e| e.season_id == season_id || e.raw_id == season_id);
+
         let (rules_path, static_dir, resolved_id) = if candidate_dir.join("static").exists() {
             (
                 candidate_dir.join("season_rules.json"),
                 candidate_dir.join("static"),
                 season_id.to_string(),
+            )
+        } else if let Some(ep) = matched_ep {
+            // 用户切换到了一个尚未同步本地棋子的官方大版本：创建独立空仓并保留该大版本选中态，等待点击【同步版本棋子】！
+            let s_dir = candidate_dir.join("static");
+            let _ = fs::create_dir_all(&s_dir);
+            (
+                candidate_dir.join("season_rules.json"),
+                s_dir,
+                ep.season_id.clone(),
             )
         } else {
             let data_dir = base_dir.join("data");
@@ -455,6 +716,13 @@ impl KnowledgeBase {
             .unwrap_or_default();
         if season_rules.season_id.is_empty() {
             season_rules.season_id = resolved_id.clone();
+        }
+        if season_rules.season_name.is_empty() {
+            if let Some(ep) = matched_ep {
+                season_rules.season_name = ep.season_name.clone();
+            } else {
+                season_rules.season_name = resolved_id.clone();
+            }
         }
 
         let meta_val: Value = fs::read_to_string(static_dir.join("meta.json"))
@@ -523,6 +791,7 @@ impl KnowledgeBase {
 
         let champ_by_name = champions.iter().map(|c| (c.name.clone(), c.clone())).collect();
         let trait_by_name = traits.iter().map(|t| (t.name.clone(), t.clone())).collect();
+        let item_by_name = items.iter().map(|it| (it.name.clone(), it.clone())).collect();
 
         Self {
             season_id: resolved_id,
@@ -536,6 +805,7 @@ impl KnowledgeBase {
             icon_sigs,
             champ_by_name,
             trait_by_name,
+            item_by_name,
             en_to_cn_champ,
             en_to_cn_item,
         }
@@ -557,6 +827,14 @@ impl KnowledgeBase {
 
     pub fn get_champion(&self, name: &str) -> Option<&ChampionData> {
         self.champ_by_name.get(name)
+    }
+
+    pub fn get_trait(&self, name: &str) -> Option<&TraitData> {
+        self.trait_by_name.get(name)
+    }
+
+    pub fn get_item(&self, name: &str) -> Option<&ItemData> {
+        self.item_by_name.get(name)
     }
 
     pub fn get_champions_by_cost(&self, cost: u8) -> Vec<ChampionData> {
@@ -718,29 +996,29 @@ impl KnowledgeBase {
         out
     }
 
-    /// 全量同步腾讯国服官方 5 大接口（chess.js + race.js + job.js + equip.js + hex.js）
-    /// 若官方进入全新大赛季则自动创建新赛季独立目录，绝不覆盖旧赛季/返场档案！
-    pub fn sync_online_gtimg_full(base_dir: &Path) -> Result<(String, String), String> {
+    /// 针对用户当前选中的指定大版本（target_season_id），精准同步该大版本专属的 5 大官方接口
+    /// （弈子三维 + 特质/职业羁绊 + 装备 + 海克斯 + 缺失头像下载 + 视觉哈希签名重建），严格锁定写入当前大版本档案仓！
+    pub fn sync_season_champions_for(
+        base_dir: &Path,
+        target_season_id: &str,
+    ) -> Result<(String, String), String> {
         Self::ensure_season_vault(base_dir);
-        let client = crate::config::build_direct_client(20)?;
+        let _ = Self::refresh_official_catalog(base_dir);
+        let ep = Self::resolve_endpoint_for_season(base_dir, target_season_id);
+        let client = crate::config::build_direct_client(22)?;
 
         let chess_json: Value = client
-            .get("https://game.gtimg.cn/images/lol/act/img/tft/js/chess.js")
+            .get(&ep.url_chess)
             .send()
-            .map_err(|e| format!("请求国服官方 chess.js 失败: {e}"))?
+            .map_err(|e| format!("请求大版本 [{}] 弈子库失败: {e}", ep.season_name))?
             .json()
-            .map_err(|e| format!("解析 chess.js JSON 失败: {e}"))?;
+            .map_err(|e| format!("解析大版本 [{}] chess JSON 失败: {e}", ep.season_name))?;
 
         let version = chess_json
             .get("version")
             .and_then(|v| v.as_str())
-            .unwrap_or("latest")
-            .to_string();
-        let online_season = chess_json
-            .get("season")
-            .and_then(|v| v.as_str())
-            .unwrap_or("2026.S19")
-            .trim()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&ep.patch_hint)
             .to_string();
 
         let raw_list = chess_json
@@ -851,14 +1129,17 @@ impl KnowledgeBase {
         }
 
         let mut champions: Vec<ChampionData> = merged.into_values().collect();
+        if target_season_id == "Revival.Standard" {
+            champions.retain(|c| c.cost <= 5);
+        }
         champions.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.name.cmp(&b.name)));
 
-        // 2. 同步赛季特质 (race.js) 与职业 (job.js) 羁绊库（应对季中羁绊增删改！）
+        // 2. 同步该大版本专属的特质 (url_race) 与职业 (url_job) 羁绊库
         let mut synced_traits: Vec<TraitData> = Vec::new();
-        for (kind, endpoint) in [
-            ("race", "https://game.gtimg.cn/images/lol/act/img/tft/js/race.js"),
-            ("job", "https://game.gtimg.cn/images/lol/act/img/tft/js/job.js"),
-        ] {
+        for (kind, endpoint) in [("race", ep.url_race.as_str()), ("job", ep.url_job.as_str())] {
+            if endpoint.is_empty() {
+                continue;
+            }
             if let Ok(resp) = client.get(endpoint).send()
                 && let Ok(val) = resp.json::<Value>()
                 && let Some(arr) = val.get("data").and_then(|d| d.as_array())
@@ -900,9 +1181,10 @@ impl KnowledgeBase {
             }
         }
 
-        // 3. 同步装备与赛季转职纹章 (equip.js)
+        // 3. 同步该大版本专属的装备与转职纹章 (url_equip)
         let mut synced_items: Vec<ItemData> = Vec::new();
-        if let Ok(resp) = client.get("https://game.gtimg.cn/images/lol/act/img/tft/js/equip.js").send()
+        if !ep.url_equip.is_empty()
+            && let Ok(resp) = client.get(&ep.url_equip).send()
             && let Ok(val) = resp.json::<Value>()
             && let Some(arr) = val.get("data").and_then(|d| d.as_array())
         {
@@ -921,9 +1203,10 @@ impl KnowledgeBase {
             }
         }
 
-        // 4. 同步海克斯强化符文 (hex.js，兼容 data 为 dict 或 list)
+        // 4. 同步该大版本专属的海克斯强化符文 (url_hex，兼容 data 为 dict 或 list)
         let mut synced_augments: Vec<AugmentData> = Vec::new();
-        if let Ok(resp) = client.get("https://game.gtimg.cn/images/lol/act/img/tft/js/hex.js").send()
+        if !ep.url_hex.is_empty()
+            && let Ok(resp) = client.get(&ep.url_hex).send()
             && let Ok(val) = resp.json::<Value>()
             && let Some(d) = val.get("data")
         {
@@ -946,12 +1229,13 @@ impl KnowledgeBase {
             }
         }
 
-        // 确定写入的目标赛季档案仓（若线上升级到了全新大赛季，自动开辟新目录保护旧赛季档案！）
-        let target_season_dir = Self::season_dir(base_dir, &online_season);
+        // 严格锁定写入用户指定的当前大版本档案仓，绝不跳回其他版本！
+        let locked_season = target_season_id.to_string();
+        let target_season_dir = Self::season_dir(base_dir, &locked_season);
         let target_static = target_season_dir.join("static");
         fs::create_dir_all(&target_static).map_err(|e| e.to_string())?;
         if !target_season_dir.join("season_rules.json").exists() {
-            let has_seven_cost = champions.iter().any(|c| c.cost == 7);
+            let has_seven_cost = champions.iter().any(|c| c.cost >= 7);
             let base_rules_src = if has_seven_cost {
                 base_dir.join("data").join("season_rules.json")
             } else {
@@ -960,8 +1244,12 @@ impl KnowledgeBase {
             if let Ok(raw_r) = fs::read_to_string(base_rules_src)
                 && let Ok(mut sr) = serde_json::from_str::<SeasonRules>(&raw_r)
             {
-                sr.season_id = online_season.clone();
-                sr.season_name = format!("自动建档赛季 {online_season}");
+                sr.season_id = locked_season.clone();
+                sr.season_name = ep.season_name.clone();
+                if !has_seven_cost {
+                    sr.seven_cost_unlocks.clear();
+                    sr.prismatic_quests.clear();
+                }
                 let _ = fs::write(
                     target_season_dir.join("season_rules.json"),
                     serde_json::to_string_pretty(&sr).unwrap_or_default(),
@@ -1015,8 +1303,12 @@ impl KnowledgeBase {
             }
         }
 
-        // 写入该赛季档案仓（并同步镜像到默认 data/static 保持单测兼容）
-        for dir in [&target_static, &base_dir.join("data").join("static")] {
+        // 仅写入当前目标赛季档案仓（仅当目标为主赛季 2026.S19 时才镜像到根 data/static）
+        let mut write_dirs = vec![target_static];
+        if locked_season == "2026.S19" {
+            write_dirs.push(base_dir.join("data").join("static"));
+        }
+        for dir in &write_dirs {
             let _ = fs::create_dir_all(dir);
             let _ = fs::write(
                 dir.join("champions.json"),
@@ -1047,7 +1339,8 @@ impl KnowledgeBase {
             let meta = serde_json::json!({
                 "source": "gtimg_cn_official_rust",
                 "version": version,
-                "season": online_season,
+                "season": locked_season,
+                "season_name": ep.season_name,
                 "counts": {
                     "champions": champions.len(),
                     "traits": synced_traits.len(),
@@ -1063,10 +1356,13 @@ impl KnowledgeBase {
         }
 
         Ok((
-            online_season.clone(),
+            locked_season.clone(),
             format!(
-                "国服全量同步成功: 赛季 {online_season} (补丁 {version}) · 弈子 {} · 羁绊 {} · 装备 {} · 符文 {}",
+                "已同步【{} · {}】(补丁 {version}) · 弈子 {} (新下载头像 {}) · 羁绊 {} · 装备 {} · 符文 {}",
+                locked_season,
+                ep.season_name,
                 champions.len(),
+                new_icons,
                 synced_traits.len(),
                 synced_items.len(),
                 synced_augments.len()

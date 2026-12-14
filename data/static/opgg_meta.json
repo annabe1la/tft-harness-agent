@@ -3,12 +3,12 @@
     "id": "88cfcc62547738bdb48a58bc45c60bc7",
     "name_cn": "古典乐 烬",
     "op_tier": "OP",
-    "avg_placement": 3.68,
+    "avg_placement": 3.69,
     "full_cap_avg_placement": 2.7,
-    "win_rate_pct": 21.0,
-    "top4_rate_pct": 64.8,
-    "pick_rate_pct": 7.29,
-    "total_matches": 7846315,
+    "win_rate_pct": 20.9,
+    "top4_rate_pct": 64.7,
+    "pick_rate_pct": 7.32,
+    "total_matches": 8724564,
     "team_code": "0241544a40041140841943243a42a000TFTSet19",
     "early_units": [
       "卡特琳娜",
@@ -127,119 +127,6 @@
     ]
   },
   {
-    "id": "a7bbb81dc0861fb3133bfed3950b6749",
-    "name_cn": "主宰 薇恩",
-    "op_tier": "OP",
-    "avg_placement": 3.92,
-    "full_cap_avg_placement": 3.25,
-    "win_rate_pct": 13.4,
-    "top4_rate_pct": 62.3,
-    "pick_rate_pct": 4.53,
-    "total_matches": 7846315,
-    "team_code": "0240244743044943743f442420435000TFTSet19",
-    "early_units": [],
-    "middle_units": [],
-    "final_units": [
-      {
-        "name": "纳尔",
-        "en_key": "DA_Gnar19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "奥拉夫",
-        "en_key": "DA_Olaf19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "塔里克",
-        "en_key": "DA_Taric19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "格雷福斯",
-        "en_key": "DA_Graves19",
-        "tier": 2,
-        "is_core": true,
-        "items": [
-          "正义之手",
-          "斯特拉克的挑战护手",
-          "强袭者的链枷"
-        ],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "薇恩",
-        "en_key": "DA_Vayne19",
-        "tier": 2,
-        "is_core": true,
-        "items": [
-          "鬼索的狂暴之刃",
-          "海妖之怒",
-          "最后的轻语"
-        ],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "约里克",
-        "en_key": "DA_Yorick19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "扎克",
-        "en_key": "DA_Zac19",
-        "tier": 2,
-        "is_core": true,
-        "items": [
-          "石像鬼石板甲",
-          "振奋盔甲",
-          "狂徒铠甲"
-        ],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "派克",
-        "en_key": "DA_Pyke19",
-        "tier": 2,
-        "is_core": false,
-        "items": [
-          "夜之锋刃",
-          "正义之手",
-          "斯特拉克的挑战护手"
-        ],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "崔斯特",
-        "en_key": "DA_TwistedFate19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 1
-      }
-    ]
-  },
-  {
     "id": "087f00f41bd869249b2d86386abadedb",
     "name_cn": "护卫 贾克斯",
     "op_tier": "OP",
@@ -247,8 +134,8 @@
     "full_cap_avg_placement": 2.42,
     "win_rate_pct": 39.5,
     "top4_rate_pct": 87.9,
-    "pick_rate_pct": 3.03,
-    "total_matches": 7846315,
+    "pick_rate_pct": 3.08,
+    "total_matches": 8724564,
     "team_code": "0240f41340744a427411412438000000TFTSet19",
     "early_units": [
       "凯南",
@@ -358,6 +245,119 @@
     ]
   },
   {
+    "id": "a7bbb81dc0861fb3133bfed3950b6749",
+    "name_cn": "主宰 薇恩",
+    "op_tier": "OP",
+    "avg_placement": 3.92,
+    "full_cap_avg_placement": 3.25,
+    "win_rate_pct": 13.4,
+    "top4_rate_pct": 62.2,
+    "pick_rate_pct": 4.54,
+    "total_matches": 8724564,
+    "team_code": "0240244743044943743f442420435000TFTSet19",
+    "early_units": [],
+    "middle_units": [],
+    "final_units": [
+      {
+        "name": "纳尔",
+        "en_key": "DA_Gnar19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "斯特拉克的挑战护手",
+          "强袭者的链枷"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "薇恩",
+        "en_key": "DA_Vayne19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "海妖之怒",
+          "最后的轻语"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "派克",
+        "en_key": "DA_Pyke19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "崔斯特",
+        "en_key": "DA_TwistedFate19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      }
+    ]
+  },
+  {
     "id": "2c320cb44776580e054f3971e55568a3",
     "name_cn": "主宰 艾希",
     "op_tier": "S",
@@ -365,8 +365,8 @@
     "full_cap_avg_placement": 2.95,
     "win_rate_pct": 21.4,
     "top4_rate_pct": 86.2,
-    "pick_rate_pct": 1.55,
-    "total_matches": 7846315,
+    "pick_rate_pct": 1.57,
+    "total_matches": 8724564,
     "team_code": "024304443f03f241642e43f442000000TFTSet19",
     "early_units": [],
     "middle_units": [],
@@ -466,11 +466,11 @@
     "name_cn": "高能流行 吉格斯",
     "op_tier": "S",
     "avg_placement": 2.79,
-    "full_cap_avg_placement": 3.44,
+    "full_cap_avg_placement": 3.45,
     "win_rate_pct": 32.0,
-    "top4_rate_pct": 82.0,
-    "pick_rate_pct": 3.01,
-    "total_matches": 7846315,
+    "top4_rate_pct": 81.9,
+    "pick_rate_pct": 3.02,
+    "total_matches": 8724564,
     "team_code": "0241044441642743442d401431000000TFTSet19",
     "early_units": [
       "可酷伯",
@@ -583,12 +583,12 @@
     "id": "e95522aecaad50c2cf8ea119c1c38302",
     "name_cn": "K/DA 妮蔻",
     "op_tier": "S",
-    "avg_placement": 3.36,
+    "avg_placement": 3.37,
     "full_cap_avg_placement": 2.79,
     "win_rate_pct": 22.6,
-    "top4_rate_pct": 71.6,
-    "pick_rate_pct": 1.94,
-    "total_matches": 7846315,
+    "top4_rate_pct": 71.5,
+    "pick_rate_pct": 1.93,
+    "total_matches": 8724564,
     "team_code": "0241341c4034273fc3fe4123ec000000TFTSet19",
     "early_units": [
       "莉莉娅",
@@ -601,10 +601,10 @@
       "莉莉娅",
       "妮蔻",
       "古拉加斯",
+      "艾克",
       "伊芙琳",
-      "卡莎",
       "蕾欧娜",
-      "阿卡丽"
+      "DA_SeraphineRisingStar19"
     ],
     "final_units": [
       {
@@ -701,12 +701,12 @@
     "id": "f5760254a6ef7cf04b463acdc092715c",
     "name_cn": "舞者 佛耶戈",
     "op_tier": "S",
-    "avg_placement": 2.83,
-    "full_cap_avg_placement": 2.94,
-    "win_rate_pct": 25.1,
+    "avg_placement": 2.84,
+    "full_cap_avg_placement": 2.95,
+    "win_rate_pct": 24.9,
     "top4_rate_pct": 83.4,
     "pick_rate_pct": 0.91,
-    "total_matches": 7846315,
+    "total_matches": 8724564,
     "team_code": "0240e3f83ef3f743940143d43e000000TFTSet19",
     "early_units": [
       "凯隐",
@@ -821,10 +821,10 @@
     "op_tier": "S",
     "avg_placement": 3.05,
     "full_cap_avg_placement": 3.41,
-    "win_rate_pct": 22.4,
-    "top4_rate_pct": 79.3,
-    "pick_rate_pct": 1.22,
-    "total_matches": 7846315,
+    "win_rate_pct": 22.5,
+    "top4_rate_pct": 79.4,
+    "pick_rate_pct": 1.23,
+    "total_matches": 8724564,
     "team_code": "0240f4034213fc3fe4113f3449000000TFTSet19",
     "early_units": [
       "凯南",
@@ -937,12 +937,12 @@
     "id": "71d731e8487a45a19b87d785caf6a66a",
     "name_cn": "离子火花 金克丝",
     "op_tier": "S",
-    "avg_placement": 3.9,
-    "full_cap_avg_placement": 3.29,
+    "avg_placement": 3.91,
+    "full_cap_avg_placement": 3.3,
     "win_rate_pct": 13.6,
     "top4_rate_pct": 62.2,
     "pick_rate_pct": 1.26,
-    "total_matches": 7846315,
+    "total_matches": 8724564,
     "team_code": "023f04153f640040941942944142a000TFTSet19",
     "early_units": [
       "伊莉丝",
@@ -1066,10 +1066,10 @@
     "op_tier": "A",
     "avg_placement": 3.12,
     "full_cap_avg_placement": 3.1,
-    "win_rate_pct": 30.7,
+    "win_rate_pct": 30.5,
     "top4_rate_pct": 74.0,
-    "pick_rate_pct": 0.72,
-    "total_matches": 7846315,
+    "pick_rate_pct": 0.73,
+    "total_matches": 8724564,
     "team_code": "024113ee41243b43c3fb40644f41a000TFTSet19",
     "early_units": [
       "凯南",

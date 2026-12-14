@@ -34,6 +34,18 @@ pub const ROI_SHOP_SLOTS: [NormRect; 5] = [
     NormRect(0.566, 0.926, 0.670, 0.992),
     NormRect(0.672, 0.926, 0.776, 0.992),
 ];
+/// 备战席 9 个固定台位区域（上半 28% 为固定不变的头顶星级/血条 2D UI，下半 72% 为英雄模型色块区，专供 0-OCR 囤牌追三检测）
+pub const ROI_BENCH_SLOTS: [NormRect; 9] = [
+    NormRect(0.175, 0.715, 0.242, 0.835),
+    NormRect(0.244, 0.715, 0.311, 0.835),
+    NormRect(0.313, 0.715, 0.380, 0.835),
+    NormRect(0.382, 0.715, 0.449, 0.835),
+    NormRect(0.451, 0.715, 0.518, 0.835),
+    NormRect(0.520, 0.715, 0.587, 0.835),
+    NormRect(0.589, 0.715, 0.656, 0.835),
+    NormRect(0.658, 0.715, 0.725, 0.835),
+    NormRect(0.727, 0.715, 0.794, 0.835),
+];
 /// 右侧参战伤害统计面板中的我方与敌方 2D 官方头像列区域
 pub const ROI_COMBAT_RECAP_AVATARS: NormRect = NormRect(0.895, 0.210, 0.948, 0.780);
 pub const ROI_ENEMY_RECAP_AVATARS: NormRect = NormRect(0.942, 0.210, 0.992, 0.780);
@@ -190,39 +202,45 @@ impl VisionPipeline {
             }
         }
 
-        // 右侧伤害统计栏 2D 头像免训练本地哈希扫描
-        let recap_units = Self::scan_avatar_column(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
+        // 右侧伤害统计栏 2D 头像免训练本地哈希扫描（支持同名多只上场 NMS 计数与星标色块判别）
+        let recap_units = Self::scan_avatar_column_with_stars(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
         if !recap_units.is_empty() {
-            notes.push(format!("参战阵容: {}", recap_units.join("/")));
+            let names_only: Vec<String> = recap_units.iter().map(|(n, _)| n.clone()).collect();
+            notes.push(format!("参战阵容: {}", names_only.join("/")));
             board.ally_units = recap_units
                 .into_iter()
-                .map(|name| {
+                .map(|(name, star)| {
                     let range = kb.get_champion(&name).map(|c| c.range).unwrap_or(1);
                     let zone = if range <= 2 {
                         BoardCellZone::FrontLeft
                     } else {
                         BoardCellZone::BackLeft
                     };
-                    UnitInstance::new(name, 2, zone)
+                    UnitInstance::new(name, star, zone)
                 })
                 .collect();
         }
 
-        // 右侧敌方交战伤害栏 2D 头像被动扫描（无需按 Alt+2，PVP 打架时自动建档对手阵容！）
+        // 右侧敌方交战伤害栏 2D 头像被动扫描（0 OCR：支持双二星同名重复计数与星标亮斑判别！）
         let mut pvp_enemy_units = Vec::new();
         let mut pvp_enemy_counts = BTreeMap::new();
         if current_fought_opponent.is_some() {
-            let enemy_recap = Self::scan_avatar_column(kb, &ROI_ENEMY_RECAP_AVATARS.crop(img));
-            for ename in enemy_recap {
+            let enemy_recap =
+                Self::scan_avatar_column_with_stars(kb, &ROI_ENEMY_RECAP_AVATARS.crop(img));
+            for (ename, star) in enemy_recap {
                 if let Some(ch) = kb.get_champion(&ename) {
-                    let est = if ch.cost <= 3 { 3 } else { 1 };
-                    *pvp_enemy_counts.entry(ename.clone()).or_insert(0) += est;
+                    let copies = match star {
+                        3 => 9,
+                        2 => 3,
+                        _ => 1,
+                    };
+                    *pvp_enemy_counts.entry(ename.clone()).or_insert(0) += copies;
                     let zone = if ch.range <= 2 {
                         BoardCellZone::FrontLeft
                     } else {
                         BoardCellZone::BackRight
                     };
-                    pvp_enemy_units.push(UnitInstance::new(ename, 2, zone));
+                    pvp_enemy_units.push(UnitInstance::new(ename, star, zone));
                 }
             }
         }
@@ -280,25 +298,48 @@ impl VisionPipeline {
             };
         }
 
-        // 1. 方案一连拍单家模式：扫描右侧对手伤害统计栏 2D 头像（覆盖 1~7 全费级棋子）
-        let recap_units = Self::scan_avatar_column(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
+        // 1. 方案一连拍单家模式（0 OCR 主通道）：扫描右侧对手伤害统计栏 2D 头像（支持双二星同名重复计数 + 星标像素判别）
+        let recap_units =
+            Self::scan_avatar_column_with_stars(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
+        let mut highest_cost_anchor: Option<(u8, String)> = None;
         if !recap_units.is_empty() {
             let mut enemy_instances = Vec::new();
-            for name in recap_units {
+            for (name, star) in recap_units {
                 if let Some(ch) = kb.get_champion(&name) {
-                    let est_copies = if ch.cost <= 3 { 3 } else { 1 };
+                    let est_copies = match star {
+                        3 => 9,
+                        2 => 3,
+                        _ => 1,
+                    };
                     *counts.entry(name.clone()).or_insert(0) += est_copies;
+                    if ch.cost >= 4
+                        && highest_cost_anchor
+                            .as_ref()
+                            .is_none_or(|(c, _)| ch.cost > *c || (ch.cost == *c && star >= 2))
+                    {
+                        highest_cost_anchor = Some((ch.cost, name.clone()));
+                    }
                     let zone = if ch.range <= 2 {
                         BoardCellZone::FrontLeft
                     } else {
                         BoardCellZone::BackRight
                     };
-                    enemy_instances.push(UnitInstance::new(name, 2, zone));
+                    enemy_instances.push(UnitInstance::new(name, star, zone));
                 }
             }
             if !enemy_instances.is_empty() {
                 board.enemy_units = enemy_instances;
             }
+        }
+
+        // 1.5 0-OCR 备战席 9 槽位头顶 ★★ 银星贴图 & 同皮肤颜色直方图自相似囤牌聚类！
+        // 当对手备战席囤积了 >= 3 张同模组棋子（如 1只银星2★ 或 3只同色1★），自动锚定累加到其场上 4/5/7 费核心上！
+        let bench_hoard_copies = Self::detect_bench_hoarding_zero_ocr(img);
+        if bench_hoard_copies >= 3
+            && let Some((_, anchor_name)) = highest_cost_anchor
+        {
+            let entry = counts.entry(anchor_name).or_insert(3);
+            *entry = (*entry + bench_hoard_copies).min(9);
         }
 
         // 2. 扫描画面中央是否有右键点开的英雄详情卡名字（覆盖全费级星级识别）
@@ -370,31 +411,42 @@ impl VisionPipeline {
             let mut rows_found = Vec::new();
             for r in 0..7 {
                 let y0 = (r * row_h).min(ph.saturating_sub(box_sz));
-                let mut row_units = Vec::new();
+                // 允许同一对手行内出现距离 >= box_sz 的第二个独立同名头像（如场上同时上 2 只二星四费！）
+                let mut row_units: Vec<(String, u8, u32)> = Vec::new();
                 let mut x = 0;
                 while x + box_sz <= pw {
                     let sub = panel.crop_imm(x, y0, box_sz, box_sz);
                     if let Some((uname, conf)) = kb.match_avatar_crop(&sub)
                         && conf >= 0.56
-                        && !row_units.contains(&uname)
                     {
-                        row_units.push(uname);
+                        let cost = kb.get_champion(&uname).map(|c| c.cost).unwrap_or(1);
+                        let star = Self::estimate_avatar_star_zero_ocr(&sub, cost);
+                        let is_overlap = row_units
+                            .iter()
+                            .any(|(prev_n, _, prev_x)| prev_n == &uname && x.saturating_sub(*prev_x) < box_sz);
+                        if !is_overlap {
+                            row_units.push((uname, star, x));
+                        }
                     }
                     x += step_x;
                 }
                 if row_units.len() >= 3 {
                     let mut u_inst = Vec::new();
                     let mut u_cnts = BTreeMap::new();
-                    for uname in row_units {
+                    for (uname, star, _) in row_units {
                         if let Some(ch) = kb.get_champion(&uname) {
-                            let est = if ch.cost <= 3 { 3 } else { 1 };
+                            let est = match star {
+                                3 => 9,
+                                2 => 3,
+                                _ => 1,
+                            };
                             *u_cnts.entry(uname.clone()).or_insert(0) += est;
                             let zone = if ch.range <= 2 {
                                 BoardCellZone::FrontLeft
                             } else {
                                 BoardCellZone::BackRight
                             };
-                            u_inst.push(UnitInstance::new(uname, 2, zone));
+                            u_inst.push(UnitInstance::new(uname, star, zone));
                         }
                     }
                     rows_found.push((format!("面板对手#{}", rows_found.len() + 1), u_inst, u_cnts));
@@ -408,27 +460,182 @@ impl VisionPipeline {
         Vec::new()
     }
 
-    /// 在右侧参战栏纵列上滑动切取正方形小头像，与本地预存的 93 张官方头像 dHash 比对
-    fn scan_avatar_column(kb: &KnowledgeBase, col_img: &DynamicImage) -> Vec<String> {
+    /// 在右侧参战栏纵列上滑动切取正方形小头像（0 OCR）：
+    /// 仅对重叠采样窗口做 NMS 抑制，完整保留对手场上同时上 2 只同名二星的重复头像，并检测头像边缘银/金星标像素！
+    pub fn scan_avatar_column_with_stars(
+        kb: &KnowledgeBase,
+        col_img: &DynamicImage,
+    ) -> Vec<(String, u8)> {
         let (w, h) = col_img.dimensions();
         if w < 18 || h < 40 {
             return Vec::new();
         }
         let box_size = w.min(64);
         let step = (box_size * 3 / 4).max(12);
-        let mut found = Vec::new();
+        let mut found: Vec<(String, u8, u32)> = Vec::new();
         let mut y = 0;
         while y + box_size <= h {
             let sub = col_img.crop_imm(0, y, box_size, box_size);
             if let Some((name, conf)) = kb.match_avatar_crop(&sub)
                 && conf >= 0.48
-                && !found.contains(&name)
             {
-                found.push(name);
+                let is_overlap = found
+                    .iter()
+                    .any(|(prev_n, _, prev_y)| prev_n == &name && y.saturating_sub(*prev_y) < box_size);
+                if !is_overlap {
+                    let cost = kb.get_champion(&name).map(|c| c.cost).unwrap_or(1);
+                    let star = Self::estimate_avatar_star_zero_ocr(&sub, cost);
+                    found.push((name, star, y));
+                }
             }
             y += step;
         }
-        found
+        found.into_iter().map(|(n, s, _)| (n, s)).collect()
+    }
+
+    /// 0-OCR 头像星级亮斑判别：采样 2D 头像上下 22% 星标带中的银白双星 (★★) 与灿金三星 (★★★) 像素簇
+    pub fn estimate_avatar_star_zero_ocr(avatar_crop: &DynamicImage, cost: u8) -> u8 {
+        let (w, h) = avatar_crop.dimensions();
+        if w < 12 || h < 12 {
+            return if cost <= 3 { 2 } else { 1 };
+        }
+        let band_h = (h / 5).max(3);
+        let mut silver_bright = 0u32;
+        let mut gold_bright = 0u32;
+        let mut bronze_px = 0u32;
+
+        for y in (0..band_h).chain(h.saturating_sub(band_h)..h) {
+            for x in (w / 6)..(w * 5 / 6) {
+                let px = avatar_crop.get_pixel(x, y);
+                let (r, g, b) = (px[0] as i32, px[1] as i32, px[2] as i32);
+                let max_c = r.max(g).max(b);
+                let min_c = r.min(g).min(b);
+                if r >= 208 && g >= 210 && b >= 215 && (max_c - min_c) <= 26 {
+                    silver_bright += 1;
+                } else if r >= 232 && g >= 188 && b <= 105 && (r - b) >= 120 {
+                    gold_bright += 1;
+                } else if (155..=210).contains(&r) && (95..=148).contains(&g) && b <= 92 && (r - b) >= 65 {
+                    bronze_px += 1;
+                }
+            }
+        }
+
+        let area = ((w * 2 / 3) * band_h * 2).max(1);
+        if gold_bright * 100 >= area * 8 {
+            3
+        } else if silver_bright * 100 >= area * 4 {
+            2
+        } else if bronze_px * 100 >= area * 4 {
+            1
+        } else if cost <= 3 {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// 0-OCR 备战席囤牌追三检测（无视炫彩皮肤）：
+    /// 扫描备战席 9 个固定槽位头顶固定不变的 ★★ 银星 / ★ 铜星 UI 贴图，并对槽位英雄色块做 24-bin RGB 余弦自相似聚类，
+    /// 返回该玩家备战席上囤积最多的同模组棋子折算张数（如 1只银星2★ + 1只同皮肤1★ = 4张）！
+    pub fn detect_bench_hoarding_zero_ocr(img: &DynamicImage) -> i32 {
+        let (iw, ih) = img.dimensions();
+        if iw < 160 || ih < 120 {
+            return 0;
+        }
+
+        struct OccupiedSlot {
+            copies: i32,
+            hist: [f32; 24],
+        }
+
+        let mut occupied = Vec::new();
+
+        for rect in &ROI_BENCH_SLOTS {
+            let slot_img = rect.crop(img);
+            let (sw, sh) = slot_img.dimensions();
+            if sw < 8 || sh < 12 {
+                continue;
+            }
+            let head_h = (sh * 30 / 100).max(4);
+
+            // 1. 扫描槽位上半部头顶固定 UI 带的 ★★ 银白双星与 ★ 古铜单星像素
+            let mut silver_px = 0u32;
+            let mut bronze_px = 0u32;
+            let mut hp_bar_px = 0u32;
+
+            for y in 0..head_h {
+                for x in 0..sw {
+                    let px = slot_img.get_pixel(x, y);
+                    let (r, g, b) = (px[0] as i32, px[1] as i32, px[2] as i32);
+                    let spread = r.max(g).max(b) - r.min(g).min(b);
+                    if r >= 210 && g >= 212 && b >= 218 && spread <= 24 {
+                        silver_px += 1;
+                    } else if (160..=225).contains(&r) && (100..=165).contains(&g) && b <= 95 && (r - b) >= 65 {
+                        bronze_px += 1;
+                    } else if (g >= 175 && g > r + 40 && g > b + 40)
+                        || (r >= 185 && r > g + 55 && r > b + 55)
+                    {
+                        hp_bar_px += 1;
+                    }
+                }
+            }
+
+            let head_area = (sw * head_h).max(1);
+            let slot_copies = if silver_px * 100 >= head_area * 3 {
+                3 // 检出头顶银白双星徽标 ★★ = 合成好的二星 (3张)
+            } else if bronze_px * 100 >= head_area * 2 || hp_bar_px * 100 >= head_area * 4 {
+                1 // 检出头顶古铜单星或英雄血条 = 一星 (1张)
+            } else {
+                0 // 空备战席台位
+            };
+
+            if slot_copies == 0 {
+                continue;
+            }
+
+            // 2. 提取下半部 70% 模型躯干区的 24-bin 归一化 RGB 颜色直方图（同一玩家同名卡必穿同款皮肤！）
+            let mut hist = [0.0f32; 24];
+            for y in head_h..sh {
+                for x in (sw / 6)..(sw * 5 / 6) {
+                    let px = slot_img.get_pixel(x, y);
+                    hist[(px[0] as usize * 8 / 256).min(7)] += 1.0;
+                    hist[8 + (px[1] as usize * 8 / 256).min(7)] += 1.0;
+                    hist[16 + (px[2] as usize * 8 / 256).min(7)] += 1.0;
+                }
+            }
+            let norm = hist.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-5);
+            for v in &mut hist {
+                *v /= norm;
+            }
+
+            occupied.push(OccupiedSlot {
+                copies: slot_copies,
+                hist,
+            });
+        }
+
+        // 3. 计算同皮肤色彩直方图余弦自相似簇的最大囤牌张数（余弦相似度 >= 0.88 判为同模组英雄囤牌）
+        let mut max_cluster_copies = 0;
+        for i in 0..occupied.len() {
+            let mut cluster_sum = occupied[i].copies;
+            for (j, other) in occupied.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                let cos_sim: f32 = occupied[i]
+                    .hist
+                    .iter()
+                    .zip(other.hist.iter())
+                    .map(|(a, b)| a * b)
+                    .sum();
+                if cos_sim >= 0.88 {
+                    cluster_sum += other.copies;
+                }
+            }
+            max_cluster_copies = max_cluster_copies.max(cluster_sum);
+        }
+
+        max_cluster_copies
     }
 
     pub fn ocr_crop(base_dir: &Path, crop: &DynamicImage) -> Option<String> {

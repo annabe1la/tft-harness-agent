@@ -1,7 +1,7 @@
 use crate::auto_sync::{AutoSyncEngine, AutoSyncReport};
 use crate::combat_sim::CombatMatchupReport;
 use crate::config::{AppConfig, normalize_proxy_url};
-use crate::economy::ThreeStarReport;
+use crate::economy::{EconomyEngine, ThreeStarReport};
 use crate::harness::{FullAnalysisBundle, HarnessEngine, TacticalAdvice};
 use crate::kb::{KnowledgeBase, OpggUnitBuild};
 use crate::llm::LlmClient;
@@ -11,6 +11,7 @@ use crate::quest_solver::SpecialQuestInsight;
 use crate::self_learner::SelfLearner;
 use crate::sentinel::{PivotAlert, PivotTriggerKind, TacticalSentinel};
 use crate::state::{BoardState, ScoutLedger};
+use crate::unit_compare::{RecommendedItemProfile, UnitCompareEngine};
 use crate::vision::{MainVisionExtract, ScoutVisionExtract, VisionPipeline};
 use cpui::{
     App, AppControl, Appearance, Bitmap, BoxShadow, Color, Gradient, IconName, Locale, Options,
@@ -102,6 +103,15 @@ pub enum BgMessage {
         kb: KnowledgeBase,
         report: AutoSyncReport,
         is_manual: bool,
+        clear_chess_sync_flag: bool,
+    },
+    CatalogRefreshed {
+        options: Vec<(String, String)>,
+        notice: String,
+    },
+    SingleChampBuildFetched {
+        champ_name: String,
+        profile: RecommendedItemProfile,
     },
     StatusNotice(String),
 }
@@ -127,6 +137,12 @@ fn cost_border_color(cost: u8) -> Color {
         7 => Color::hex(0xf472b6),
         _ => Color::hex(0x64748b),
     }
+}
+
+const EMBEDDED_APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon_128.png");
+
+pub fn load_embedded_app_icon() -> Option<Bitmap> {
+    decode_bitmap_bytes(EMBEDDED_APP_ICON_PNG)
 }
 
 fn decode_bitmap_bytes(bytes: &[u8]) -> Option<Bitmap> {
@@ -328,6 +344,7 @@ fn draw_unit_build_tile(
 
 pub struct TftHarnessApp {
     pub base_dir: PathBuf,
+    pub app_icon: Option<Bitmap>,
     pub cfg: AppConfig,
     pub season_options: Vec<(String, String)>,
     pub kb: KnowledgeBase,
@@ -348,6 +365,17 @@ pub struct TftHarnessApp {
 
     pub active_tab: usize,
     pub deck_search_query: String,
+    pub unit_search_query: String,
+    pub unit_cost_filter: u8,
+    pub compare_target_slot: usize,
+    pub compare_equip_bis: bool,
+    pub cmp_unit_a: String,
+    pub cmp_star_a: u8,
+    pub cmp_traits_a: BTreeMap<String, u8>,
+    pub cmp_unit_b: String,
+    pub cmp_star_b: u8,
+    pub cmp_traits_b: BTreeMap<String, u8>,
+    pub online_item_cache: BTreeMap<String, RecommendedItemProfile>,
     pub user_question_draft: String,
     pub question_box_open: bool,
     pub lock_state_before_question: bool,
@@ -359,6 +387,7 @@ pub struct TftHarnessApp {
 
     pub status_banner: String,
     pub busy: bool,
+    pub needs_season_chess_sync: bool,
     pub startup_synced: bool,
     pub sentinel_started: bool,
     pub sentinel_enabled_flag: Arc<AtomicBool>,
@@ -386,7 +415,9 @@ impl TftHarnessApp {
             cfg.active_season_id = first_id.clone();
         }
 
+        let app_icon = load_embedded_app_icon();
         let kb = KnowledgeBase::load_season(&base_dir, &cfg.active_season_id);
+        let needs_season_chess_sync = kb.champions.is_empty();
         let champ_bitmaps = load_champion_bitmaps(&base_dir, &kb);
         let item_bitmaps = load_item_bitmaps(&base_dir, &kb);
         let learner = SelfLearner::load_for_season(&base_dir, &kb.season_id);
@@ -411,8 +442,12 @@ impl TftHarnessApp {
         let sentinel_enabled_flag = Arc::new(AtomicBool::new(cfg.pivot_trigger_mode != 2));
         let (tx, rx) = channel();
 
+        let (cmp_unit_a, cmp_traits_a, cmp_unit_b, cmp_traits_b) =
+            Self::pick_default_compare_pair(&kb);
+
         Self {
             base_dir,
+            app_icon,
             cfg,
             season_options,
             kb,
@@ -432,6 +467,17 @@ impl TftHarnessApp {
             next_opponent,
             active_tab: 0,
             deck_search_query: String::new(),
+            unit_search_query: String::new(),
+            unit_cost_filter: 0,
+            compare_target_slot: 0,
+            compare_equip_bis: true,
+            cmp_unit_a,
+            cmp_star_a: 2,
+            cmp_traits_a,
+            cmp_unit_b,
+            cmp_star_b: 2,
+            cmp_traits_b,
+            online_item_cache: BTreeMap::new(),
             user_question_draft: String::new(),
             question_box_open: false,
             lock_state_before_question: false,
@@ -440,6 +486,7 @@ impl TftHarnessApp {
             scout_captured_count: 0,
             status_banner: "实机待命就绪 · 进入云顶对局后按 Alt+1 生成多回合剧本，或按 Alt+Q 提问 / Alt+2 开巡视窗".into(),
             busy: false,
+            needs_season_chess_sync,
             startup_synced: false,
             sentinel_started: false,
             sentinel_enabled_flag,
@@ -460,9 +507,106 @@ impl TftHarnessApp {
         Window::named("overlay")
     }
 
+    fn default_traits_for_unit(kb: &KnowledgeBase, champ_name: &str) -> BTreeMap<String, u8> {
+        let mut map = BTreeMap::new();
+        if let Some(ch) = kb.get_champion(champ_name) {
+            for tr in &ch.traits {
+                let spec = UnitCompareEngine::parse_trait_spec(kb, tr);
+                // 默认预选中等/首档激活层数，打开即可直观看到带羁绊强度对比
+                let def_tier = spec
+                    .tiers
+                    .get(2)
+                    .or_else(|| spec.tiers.get(1))
+                    .copied()
+                    .unwrap_or(0);
+                map.insert(tr.clone(), def_tier);
+            }
+        }
+        map
+    }
+
+    fn pick_default_compare_pair(
+        kb: &KnowledgeBase,
+    ) -> (String, BTreeMap<String, u8>, String, BTreeMap<String, u8>) {
+        let mut four_costs: Vec<String> = kb
+            .champions
+            .iter()
+            .filter(|c| c.cost == 4)
+            .map(|c| c.name.clone())
+            .collect();
+        if four_costs.len() < 2 {
+            four_costs = kb.champions.iter().map(|c| c.name.clone()).collect();
+        }
+        let a = four_costs.first().cloned().unwrap_or_default();
+        let b = four_costs
+            .get(1)
+            .or_else(|| four_costs.first())
+            .cloned()
+            .unwrap_or_default();
+        let ta = Self::default_traits_for_unit(kb, &a);
+        let tb = Self::default_traits_for_unit(kb, &b);
+        (a, ta, b, tb)
+    }
+
+    fn ensure_valid_compare_pair(&mut self) {
+        if self.kb.get_champion(&self.cmp_unit_a).is_none()
+            || self.kb.get_champion(&self.cmp_unit_b).is_none()
+        {
+            let (a, ta, b, tb) = Self::pick_default_compare_pair(&self.kb);
+            if self.kb.get_champion(&self.cmp_unit_a).is_none() {
+                self.cmp_unit_a = a;
+                self.cmp_traits_a = ta;
+            }
+            if self.kb.get_champion(&self.cmp_unit_b).is_none() {
+                self.cmp_unit_b = b;
+                self.cmp_traits_b = tb;
+            }
+        }
+    }
+
+    fn select_compare_unit(&mut self, slot: usize, champ_name: String) {
+        let def_tr = Self::default_traits_for_unit(&self.kb, &champ_name);
+        if slot == 0 {
+            self.cmp_unit_a = champ_name;
+            self.cmp_traits_a = def_tr;
+        } else {
+            self.cmp_unit_b = champ_name;
+            self.cmp_traits_b = def_tr;
+        }
+    }
+
+    fn spawn_fetch_single_champ_opgg_build(&mut self, champ_name: String) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        let kb = self.kb.clone();
+        let proxy = self.cfg.proxy_url.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        self.status_banner = format!("正在向 OP.GG 实时查询【{champ_name}】百万场排位最优神装榜...");
+
+        thread::spawn(move || {
+            match UnitCompareEngine::fetch_opgg_champion_builds_realtime(&kb, &champ_name, &proxy) {
+                Ok(profile) => {
+                    let _ = tx.send(BgMessage::SingleChampBuildFetched {
+                        champ_name,
+                        profile,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgMessage::StatusNotice(e));
+                }
+            }
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
     pub fn overlay_options(locked: bool) -> Options {
         let dark = hextech_dark_theme();
-        Options::new("TFT Harness Playbook HUD")
+        let mut opts = Options::new("TFT Harness Playbook HUD")
             .size(OVERLAY_WIDTH, 420)
             .min_size(OVERLAY_WIDTH, 56)
             .max_size(OVERLAY_WIDTH, 920)
@@ -475,10 +619,14 @@ impl TftHarnessApp {
             .skip_taskbar(true)
             .appearance(Appearance::Dark)
             .locale(Locale::zh_cn())
-            .themes(dark, dark)
+            .themes(dark, dark);
+        if let Some(icon) = load_embedded_app_icon() {
+            opts = opts.icon(icon);
+        }
+        opts
     }
 
-    /// 毫秒级热切换大版本 / 赛季独立档案（弈子、羁绊、概率规则、自学习权重同步切换）
+    /// 毫秒级热切换大版本 / 赛季独立档案，并点亮【同步版本棋子】提醒
     fn switch_active_season(&mut self, new_season_id: String) {
         self.cfg.active_season_id = new_season_id.clone();
         let _ = self.cfg.save(&self.base_dir);
@@ -486,20 +634,140 @@ impl TftHarnessApp {
         self.champ_bitmaps = load_champion_bitmaps(&self.base_dir, &self.kb);
         self.item_bitmaps = load_item_bitmaps(&self.base_dir, &self.kb);
         self.learner = SelfLearner::load_for_season(&self.base_dir, &self.kb.season_id);
+        self.online_item_cache.clear();
+        self.ensure_valid_compare_pair();
+        self.needs_season_chess_sync = true;
         if self.has_active_playbook {
             self.recompute_local(None);
         }
-        self.status_banner = format!(
-            "已切换大版本档案至【{} · {}】(补丁 {} · {}弈子 / {}羁绊)",
-            self.kb.season_id,
-            self.kb.season_rules.season_name,
-            self.kb.version,
-            self.kb.champions.len(),
-            self.kb.traits.len()
-        );
+        if self.kb.champions.is_empty() {
+            self.status_banner = format!(
+                "已切换至大版本【{} · {}】（本地尚未下载该版本棋子），请点击高亮的【同步版本棋子】按钮拉取弈子与头像！",
+                self.kb.season_id, self.kb.season_rules.season_name
+            );
+        } else {
+            self.status_banner = format!(
+                "已切换大版本至【{} · {}】(补丁 {} · {}弈子 / {}羁绊) · 点击【同步版本棋子】可随时重新拉取该版本最新热补丁棋子",
+                self.kb.season_id,
+                self.kb.season_rules.season_name,
+                self.kb.version,
+                self.kb.champions.len(),
+                self.kb.traits.len()
+            );
+        }
     }
 
-    /// 触发国服全量小版本 & 羁绊变动同步（支持启动静默检查与用户点击【主动同步小版本】按钮）
+    /// 独立按钮 1：重新同步【当前选中大版本】的官方棋子、羁绊、装备、符文与缺失头像贴图
+    fn spawn_sync_season_champions(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        let base_dir = self.base_dir.clone();
+        let target_sid = self.cfg.active_season_id.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        self.status_banner = format!(
+            "正在同步大版本【{target_sid}】官方棋子库、特质/职业羁绊及缺失头像贴图..."
+        );
+
+        thread::spawn(move || {
+            match AutoSyncEngine::sync_season_champions_only(&base_dir, &target_sid) {
+                Ok((new_kb, rep)) => {
+                    let _ = tx.send(BgMessage::SeasonSynced {
+                        kb: new_kb,
+                        report: rep,
+                        is_manual: true,
+                        clear_chess_sync_flag: true,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgMessage::StatusNotice(format!(
+                        "同步版本【{target_sid}】棋子失败: {e}"
+                    )));
+                }
+            }
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
+    /// 独立按钮 2：实时从 OP.GG MCP 接口拉取最新排位高分段推荐阵容
+    fn spawn_sync_opgg_realtime(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        let base_dir = self.base_dir.clone();
+        let cur_season = self.cfg.active_season_id.clone();
+        let proxy_url = self.cfg.proxy_url.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        self.status_banner = "正在实时连接 OP.GG 拉取最新高分段推荐阵容、神装与阵容码...".into();
+
+        thread::spawn(move || {
+            match AutoSyncEngine::sync_opgg_decks_realtime(&base_dir, &cur_season, &proxy_url) {
+                Ok((new_kb, rep)) => {
+                    let _ = tx.send(BgMessage::SeasonSynced {
+                        kb: new_kb,
+                        report: rep,
+                        is_manual: true,
+                        clear_chess_sync_flag: false,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgMessage::StatusNotice(e));
+                }
+            }
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
+    /// 独立按钮 3：在线刷新国服官方最新在架/返场/恭喜发财大版本总表
+    fn spawn_refresh_official_catalog(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        let base_dir = self.base_dir.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        self.status_banner = "正在刷新腾讯国服官方在架/返场大版本目录...".into();
+
+        thread::spawn(move || {
+            match KnowledgeBase::refresh_official_catalog(&base_dir) {
+                Ok(list) => {
+                    let opts = build_season_select_options(&base_dir);
+                    let names: Vec<String> = list
+                        .iter()
+                        .take(5)
+                        .map(|e| format!("{}({})", e.season_id, e.season_name))
+                        .collect();
+                    let _ = tx.send(BgMessage::CatalogRefreshed {
+                        options: opts,
+                        notice: format!(
+                            "已刷新国服官方大版本列表（共 {} 个可选版本：{} ...）",
+                            list.len(),
+                            names.join(" / ")
+                        ),
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgMessage::StatusNotice(format!(
+                        "刷新官方大版本目录失败: {e}"
+                    )));
+                }
+            }
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
+    /// 启动后台静默全同步（棋子 + OP.GG）
     fn spawn_season_sync(&mut self, is_manual: bool) {
         if is_manual {
             if self.busy {
@@ -507,7 +775,7 @@ impl TftHarnessApp {
             }
             self.busy = true;
             self.status_banner =
-                "正在主动同步国服最新小版本（弈子三维 + 特质/职业羁绊 + 装备 + 符文 + OP.GG 阵容）...".into();
+                "正在全量同步当前版本国服棋子库、羁绊变动与 OP.GG 实时阵容...".into();
         }
         let base_dir = self.base_dir.clone();
         let cur_season = self.cfg.active_season_id.clone();
@@ -516,17 +784,19 @@ impl TftHarnessApp {
         let waker = self.waker.clone();
 
         thread::spawn(move || {
+            let _ = KnowledgeBase::refresh_official_catalog(&base_dir);
             match AutoSyncEngine::run_season_sync(&base_dir, &cur_season, &proxy_url) {
                 Ok((new_kb, rep)) => {
                     let _ = tx.send(BgMessage::SeasonSynced {
                         kb: new_kb,
                         report: rep,
                         is_manual,
+                        clear_chess_sync_flag: true,
                     });
                 }
                 Err(e) => {
                     if is_manual {
-                        let _ = tx.send(BgMessage::StatusNotice(format!("主动同步小版本失败: {e}")));
+                        let _ = tx.send(BgMessage::StatusNotice(format!("全量同步失败: {e}")));
                     }
                 }
             }
@@ -899,12 +1169,18 @@ impl TftHarnessApp {
                     .rounded(14),
             )
             .children_with_response(|ui| {
-                // ------------------ 顶栏：盘面胶囊 + 折叠/提问/穿透控制 ------------------
+                // ------------------ 顶栏：品牌徽标 + 盘面胶囊 + 折叠/提问/穿透控制 ------------------
                 ui.row().w_fill().items_center().gap(6).children(|ui| {
+                    if let Some(icon) = &self.app_icon {
+                        ui.image(icon)
+                            .size(20, 20)
+                            .alt("TFT Harness²")
+                            .tooltip("TFT Harness² · 海克斯多回合战术参谋");
+                    }
                     if effective_lock {
-                        ui.icon(IconName::Lock).size(14).text_color(cyan_col);
+                        ui.icon(IconName::Lock).size(13).text_color(cyan_col);
                     } else {
-                        ui.icon(IconName::Move).size(14).text_color(amber_light);
+                        ui.icon(IconName::Move).size(13).text_color(amber_light);
                     }
 
                     for (txt, fg, bg) in [
@@ -1059,6 +1335,50 @@ impl TftHarnessApp {
                             }
                         });
                         ui.text(&alert.detail).w_fill().text_size(11.5);
+                    });
+                }
+
+                // ------------------ 动态横幅 B2：野怪回合 (1-3/1-4/2-7/3-7/4-7) 0-Token 留牌/卖牌吃息精算条 ------------------
+                let hold_whitelist: Vec<String> = self
+                    .meta_report
+                    .priority_hold_units
+                    .iter()
+                    .map(|u| u.name.clone())
+                    .collect();
+                let denial_locks: Vec<String> = self
+                    .next_opponent
+                    .denial_targets
+                    .iter()
+                    .map(|d| d.unit_name.clone())
+                    .collect();
+                if let Some(pve_plan) = EconomyEngine::evaluate_pve_interest(
+                    &self.kb,
+                    &self.board,
+                    &hold_whitelist,
+                    &denial_locks,
+                ) {
+                    ui.container(
+                        Style::column()
+                            .w_fill()
+                            .p(9)
+                            .gap(4)
+                            .bg(Color::hex(0x06281e).alpha(0.88))
+                            .border(1, green_light.alpha(0.75))
+                            .rounded(9),
+                    )
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.text(&pve_plan.headline)
+                                .text_size(12.0)
+                                .font_bold()
+                                .text_color(green_light);
+                            ui.spacer();
+                            ui.badge("0 Token 本地精算").success();
+                        });
+                        ui.text(&pve_plan.detail_advice)
+                            .w_fill()
+                            .text_size(11.2)
+                            .text_color(Color::hex(0xd1fae5));
                     });
                 }
 
@@ -1468,12 +1788,10 @@ impl TftHarnessApp {
         }
     }
 
-    // ======================= Window 1: 海克斯深空 3-Tab 主控面板 =======================
+    // ======================= Window 1: 海克斯深空 4-Tab 主控面板 =======================
     fn render_main(&mut self, ui: &mut Ui<'_>) {
-        let mut switched_season: Option<String> = None;
-
         ui.column().fill().p(18).gap(14).children(|ui| {
-            // ------------------ 顶部海克斯渐变控制舱 (含大版本切换 + 主动同步小版本) ------------------
+            // ------------------ 顶部海克斯渐变控制舱 (精简清爽：品牌区 + 对局快捷三键) ------------------
             ui.container(
                 Style::column()
                     .w_fill()
@@ -1491,28 +1809,43 @@ impl TftHarnessApp {
                     .box_shadow(BoxShadow::new(14, Color::hex(0x000000).alpha(0.35)).offset(0, 4)),
             )
             .children(|ui| {
-                ui.row().w_fill().items_center().gap(10).children(|ui| {
-                    ui.container(
-                        Style::row()
-                            .w(38)
-                            .h(38)
-                            .center()
-                            .bg(Color::hex(0x0ea5e9).alpha(0.18))
-                            .border(1, Color::hex(0x38bdf8).alpha(0.6))
-                            .rounded(10),
-                    )
-                    .children(|ui| {
-                        ui.icon(IconName::Zap)
-                            .size(20)
-                            .text_color(Color::hex(0x38bdf8));
-                    });
+                ui.row().w_fill().items_center().gap(12).children(|ui| {
+                    if let Some(icon) = &self.app_icon {
+                        ui.image(icon)
+                            .size(44, 44)
+                            .alt("TFT Harness²")
+                            .tooltip("TFT Harness² · Apple Icon Composer Liquid Glass 定制徽标");
+                    } else {
+                        ui.container(
+                            Style::row()
+                                .w(40)
+                                .h(40)
+                                .center()
+                                .bg(Color::hex(0x0ea5e9).alpha(0.18))
+                                .border(1, Color::hex(0x38bdf8).alpha(0.6))
+                                .rounded(10),
+                        )
+                        .children(|ui| {
+                            ui.icon(IconName::Zap)
+                                .size(20)
+                                .text_color(Color::hex(0x38bdf8));
+                        });
+                    }
 
                     ui.column().gap(2).children(|ui| {
-                        ui.heading("TFT Harness² — 按需多回合战术剧本参谋");
+                        ui.row().items_center().gap(8).children(|ui| {
+                            ui.heading("TFT Harness² — 按需多回合战术剧本参谋");
+                            ui.badge(format_args!(
+                                "{} · {}",
+                                self.kb.season_id, self.kb.season_rules.season_name
+                            ))
+                            .primary();
+                        });
                         ui.text(format_args!(
-                            "大版本: {} · 补丁 {} · 本地头像 {} / 装备贴图 {}",
-                            self.kb.season_rules.season_name,
+                            "补丁 {} · 本地弈子 {} / 羁绊 {} · 头像 {} / 装备贴图 {}",
                             self.kb.version,
+                            self.kb.champions.len(),
+                            self.kb.traits.len(),
                             self.champ_bitmaps.len(),
                             self.item_bitmaps.len()
                         ))
@@ -1522,25 +1855,16 @@ impl TftHarnessApp {
 
                     ui.spacer();
 
-                    // 【新增】顶栏大版本 / 多赛季热切换下拉框
-                    if !self.season_options.is_empty() {
-                        let mut cur_sid = self.cfg.active_season_id.clone();
-                        if ui.select(&mut cur_sid, &self.season_options).w(245).changed() {
-                            switched_season = Some(cur_sid);
-                        }
-                    }
-
-                    // 【新增】主动同步最新小版本 & 季中羁绊变动按钮
-                    if ui
-                        .button("主动同步小版本")
-                        .icon(IconName::Sync)
-                        .outline()
-                        .small()
-                        .disabled(self.busy)
-                        .tooltip("立即拉取国服最新热补丁弈子数值、羁绊增删改与 OP.GG 阵容")
-                        .clicked()
+                    if (self.kb.champions.is_empty() || self.needs_season_chess_sync)
+                        && self.active_tab != 3
+                        && ui
+                            .button("前往同步版本棋子")
+                            .icon(IconName::Sync)
+                            .outline()
+                            .small()
+                            .clicked()
                     {
-                        self.spawn_season_sync(true);
+                        self.active_tab = 3;
                     }
 
                     if ui
@@ -1608,28 +1932,31 @@ impl TftHarnessApp {
                 });
             });
 
-            // 满宽 3-Tab 导航栏
+            // 满宽 5-Tab 导航栏（新增独立的棋子数值、推荐装备与多羁绊强度对比专舱）
             ui.segmented(&mut self.active_tab)
                 .large()
                 .w_fill()
                 .children(|g| {
-                    g.item(0, "1. 快捷键、使用说明与对手行为档案")
+                    g.item(0, "1. 快捷键与对手档案")
                         .icon(IconName::Keyboard);
-                    g.item(1, "2. OP.GG 推荐阵容 (仅作参考)").icon(IconName::Sparkle);
-                    g.item(2, "3. API Key、独立代理与多版本设置")
+                    g.item(1, "2. OP.GG 推荐阵容")
+                        .icon(IconName::Sparkle);
+                    g.item(2, "3. 棋子数值与强度对比")
+                        .icon(IconName::Compass);
+                    g.item(3, "4. 版本与数据同步")
+                        .icon(IconName::Sync);
+                    g.item(4, "5. API Key 与代理设置")
                         .icon(IconName::Settings);
                 });
 
             ui.scroll().fill().children(|ui| match self.active_tab {
                 0 => self.render_tab_guide_and_opponents(ui),
                 1 => self.render_tab_opgg_gallery(ui),
+                2 => self.render_tab_unit_compare(ui),
+                3 => self.render_tab_sync_center(ui),
                 _ => self.render_tab_settings_cockpit(ui),
             });
         });
-
-        if let Some(new_sid) = switched_season {
-            self.switch_active_season(new_sid);
-        }
     }
 
     // ----------------------- Tab 1: 按需问策键帽说明 + 本局对手行为自动侧写档案表 -----------------------
@@ -1836,8 +2163,16 @@ impl TftHarnessApp {
         });
     }
 
-    // ----------------------- Tab 2: OP.GG 推荐阵容馆 (仅作参考) -----------------------
+    // ----------------------- Tab 2: OP.GG 推荐阵容馆 (纯粹浏览与搜索) -----------------------
     fn render_tab_opgg_gallery(&mut self, ui: &mut Ui<'_>) {
+        let mut jump_to_sync_tab = false;
+        let total_sample = self
+            .kb
+            .opgg_decks
+            .first()
+            .map(|d| d.total_matches)
+            .unwrap_or(self.auto_sync_report.opgg_sample_size);
+
         ui.column().w_fill().gap(14).pb(24).children(|ui| {
             ui.container(
                 Style::row()
@@ -1854,9 +2189,19 @@ impl TftHarnessApp {
                     .size(20)
                     .text_color(Color::hex(0xfbbf24));
                 ui.column().w(Sizing::FILL).gap(2).children(|ui| {
-                    ui.text("公式棋谱仅作构筑大方向与主 C 神装参考！")
-                        .font_bold();
-                    ui.text("实战若遇到运气差 D 不到主 C、提前白嫖其他高费 Key 牌或同行撞车，请按 Alt+1 / Alt+Q 让右上角悬浮窗为你生成动态变阵与止损剧本。")
+                    ui.row().items_center().gap(8).children(|ui| {
+                        ui.text("公式棋谱仅作构筑大方向与主 C 神装参考！").font_bold();
+                        ui.badge(format_args!("共 {} 套阵容", self.kb.opgg_decks.len()))
+                            .primary();
+                        if total_sample > 0 {
+                            ui.badge(format_args!(
+                                "样本 {:.1} 万场",
+                                (total_sample as f64) / 10000.0
+                            ))
+                            .success();
+                        }
+                    });
+                    ui.text("实战若遇到运气差 D 不到主 C、提前白嫖高费 Key 牌或同行撞车，请按 Alt+1 / Alt+Q 动态推演；如需更新最新阵容请切至「4. 版本与数据同步」。")
                         .w_fill()
                         .text_sm()
                         .muted();
@@ -2003,71 +2348,1052 @@ impl TftHarnessApp {
             }
 
             if shown_count == 0 {
-                ui.empty("未找到匹配的参考阵容")
+                ui.empty("当前暂无匹配的参考阵容")
                     .icon(IconName::Search)
-                    .description("当前赛季档案暂无匹配阵容（若刚切到新赛季，可点击顶栏【主动同步小版本】在线拉取）。");
+                    .description("若刚切换到新的大版本或需要刷新最新排位阵容，请前往「4. 版本与数据同步」专舱操作。");
+                ui.row().center().children(|ui| {
+                    if ui
+                        .button("前往「4. 版本与数据同步」专舱")
+                        .icon(IconName::Sync)
+                        .primary()
+                        .clicked()
+                    {
+                        jump_to_sync_tab = true;
+                    }
+                });
             }
         });
+
+        if jump_to_sync_tab {
+            self.active_tab = 3;
+        }
     }
 
-    // ----------------------- Tab 3: 多版本管理、触发策略、独立代理与 API Key 配置舱 -----------------------
-    fn render_tab_settings_cockpit(&mut self, ui: &mut Ui<'_>) {
-        let mut season_to_switch: Option<String> = None;
+    // ----------------------- Tab 3: 棋子数值检索、真彩推荐神装 & 多羁绊强度对比实验台 -----------------------
+    fn render_tab_unit_compare(&mut self, ui: &mut Ui<'_>) {
+        if self.kb.champions.is_empty() {
+            let mut go_sync = false;
+            ui.column().w_fill().p(24).gap(12).items_center().children(|ui| {
+                ui.empty("当前选中的大版本尚未同步本地棋子库")
+                    .icon(IconName::Download)
+                    .description("请先前往「4. 版本与数据同步」一键同步当前大版本的弈子三维、羁绊与头像贴图。");
+                if ui
+                    .button("前往「4. 版本与数据同步」同步棋子")
+                    .icon(IconName::Sync)
+                    .primary()
+                    .clicked()
+                {
+                    go_sync = true;
+                }
+            });
+            if go_sync {
+                self.active_tab = 3;
+            }
+            return;
+        }
 
-        ui.column().w_fill().gap(16).pb(24).children(|ui| {
-            // 舱 1：大版本（多赛季 / 季中羁绊改版）档案切换与主动小版本热同步舱
+        self.ensure_valid_compare_pair();
+
+        let mut picked_for_a: Option<String> = None;
+        let mut picked_for_b: Option<String> = None;
+        let mut fetch_opgg_for: Option<String> = None;
+        let mut swap_ab = false;
+
+        ui.column().w_fill().gap(14).pb(28).children(|ui| {
+            // ==================== 上半区：棋子极速搜索、费用过滤 & 一键选入 A/B 图鉴舱 ====================
             ui.container(
                 Style::column()
                     .w_fill()
-                    .p(18)
-                    .gap(12)
+                    .p(14)
+                    .gap(10)
                     .bg(Color::hex(0x0d1524))
                     .border(1, Color::hex(0x1e2f4a))
                     .rounded(14),
             )
             .children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.icon(IconName::Layers)
-                        .size(19)
-                        .text_color(Color::hex(0xc084fc));
-                    ui.heading("大版本（多赛季 / 季中羁绊改版）切换 & 小版本主动同步");
-                    ui.badge(format_args!(
-                        "当前激活: {} (补丁 {} · {}羁绊 / {}符文)",
-                        self.kb.season_id,
-                        self.kb.version,
-                        self.kb.traits.len(),
-                        self.kb.augments.len()
-                    ))
-                    .primary();
+                ui.row().w_fill().items_center().gap(10).children(|ui| {
+                    ui.container(Style::row().w(240)).children(|ui| {
+                        ui.text_input(&mut self.unit_search_query)
+                            .icon(IconName::Search)
+                            .clearable()
+                            .placeholder("搜棋子 / 羁绊 / 定位 (如: 烬 / 法师 / 坦克)");
+                    });
+
+                    // 费用快捷筛选胶囊 (0=全部, 1, 2, 3, 4, 5, 7)
+                    for (cost_val, lbl) in [
+                        (0u8, "全部"),
+                        (1, "1费"),
+                        (2, "2费"),
+                        (3, "3费"),
+                        (4, "4费"),
+                        (5, "5费"),
+                        (7, "7费"),
+                    ] {
+                        if cost_val == 7 && !self.kb.champions.iter().any(|c| c.cost >= 7) {
+                            continue;
+                        }
+                        let active = self.unit_cost_filter == cost_val;
+                        let btn = if active {
+                            ui.button(lbl).primary().small()
+                        } else {
+                            ui.button(lbl).outline().small()
+                        };
+                        if btn.clicked() {
+                            self.unit_cost_filter = cost_val;
+                        }
+                    }
+
+                    ui.spacer();
+
+                    ui.text("点击头像选入:").text_sm().muted();
+                    let slot_a_btn = if self.compare_target_slot == 0 {
+                        ui.button("左侧 · 棋子A").primary().small()
+                    } else {
+                        ui.button("左侧 · 棋子A").outline().small()
+                    };
+                    if slot_a_btn.clicked() {
+                        self.compare_target_slot = 0;
+                    }
+                    let slot_b_btn = if self.compare_target_slot == 1 {
+                        ui.button("右侧 · 棋子B").primary().small()
+                    } else {
+                        ui.button("右侧 · 棋子B").outline().small()
+                    };
+                    if slot_b_btn.clicked() {
+                        self.compare_target_slot = 1;
+                    }
+
+                    if ui
+                        .button("互换 A/B")
+                        .icon(IconName::Refresh)
+                        .ghost()
+                        .small()
+                        .clicked()
+                    {
+                        swap_ab = true;
+                    }
                 });
 
-                ui.text("支持在不同赛季、限时返场赛季及季中羁绊大改版快照间一键切换。遇到季中大型羁绊重做前，可先点击【归档当前版本快照】保留旧版档案，再点击【主动同步最新小版本 & 羁绊变动】拉取新版。")
+                // 匹配棋子横向流式图鉴（默认无搜索无筛选时展示不超过 28 张或全部可滚动流式网格，加搜索/按费用筛选秒定位）
+                let q = self.unit_search_query.trim().to_lowercase();
+                let filtered: Vec<_> = self
+                    .kb
+                    .champions
+                    .iter()
+                    .filter(|c| {
+                        if self.unit_cost_filter > 0 && c.cost != self.unit_cost_filter {
+                            return false;
+                        }
+                        if q.is_empty() {
+                            return true;
+                        }
+                        c.name.to_lowercase().contains(&q)
+                            || c.role.to_lowercase().contains(&q)
+                            || c.traits.iter().any(|t| t.to_lowercase().contains(&q))
+                    })
+                    .collect();
+
+                let max_display = if q.is_empty() && self.unit_cost_filter == 0 {
+                    24usize
+                } else {
+                    filtered.len()
+                };
+
+                ui.flow().w_fill().gap(8).children(|ui| {
+                    for (idx, ch) in filtered.iter().take(max_display).enumerate() {
+                        let is_a = ch.name == self.cmp_unit_a;
+                        let is_b = ch.name == self.cmp_unit_b;
+                        let c_col = cost_border_color(ch.cost);
+                        let card_border = if is_a {
+                            Color::hex(0x38bdf8)
+                        } else if is_b {
+                            Color::hex(0xf59e0b)
+                        } else {
+                            c_col.alpha(0.45)
+                        };
+                        let card_bg = if is_a {
+                            Color::hex(0x102642)
+                        } else if is_b {
+                            Color::hex(0x2b1f0e)
+                        } else {
+                            Color::hex(0x09101d)
+                        };
+
+                        ui.key(("cmp_gallery", idx), |ui| {
+                            let (_, tile_resp) = ui
+                                .container(
+                                    Style::column()
+                                        .w(88)
+                                        .p(6)
+                                        .gap(4)
+                                        .items_center()
+                                        .bg(card_bg)
+                                        .border(if is_a || is_b { 2 } else { 1 }, card_border)
+                                        .rounded(9),
+                                )
+                                .children_with_response(|ui| {
+                                    ui.container(Style::stack()).children(|ui| {
+                                        draw_champ_avatar(
+                                            ui,
+                                            &self.champ_bitmaps,
+                                            &self.kb,
+                                            &ch.name,
+                                            38,
+                                        );
+                                        if is_a || is_b {
+                                            let tag = if is_a && is_b {
+                                                "A/B"
+                                            } else if is_a {
+                                                "A"
+                                            } else {
+                                                "B"
+                                            };
+                                            let tag_bg = if is_a {
+                                                Color::hex(0x0284c7)
+                                            } else {
+                                                Color::hex(0xd97706)
+                                            };
+                                            ui.container(
+                                                Style::row()
+                                                    .absolute()
+                                                    .top(-4)
+                                                    .right(-6)
+                                                    .px(4)
+                                                    .py(1)
+                                                    .bg(tag_bg)
+                                                    .rounded(4),
+                                            )
+                                            .children(|ui| {
+                                                ui.text(tag)
+                                                    .text_size(9.5)
+                                                    .font_bold()
+                                                    .text_color(Color::hex(0xffffff));
+                                            });
+                                        }
+                                    });
+
+                                    ui.text(&ch.name).text_size(11.5).font_bold();
+                                    ui.text(format_args!(
+                                        "{}费·{}",
+                                        ch.cost,
+                                        ch.traits.first().map(|s| s.as_str()).unwrap_or("")
+                                    ))
+                                    .text_size(10.0)
+                                    .text_color(c_col);
+
+                                    ui.row().gap(3).children(|ui| {
+                                        if ui.button("A").ghost().small().clicked() {
+                                            picked_for_a = Some(ch.name.clone());
+                                        }
+                                        if ui.button("B").ghost().small().clicked() {
+                                            picked_for_b = Some(ch.name.clone());
+                                        }
+                                    });
+                                });
+
+                            if tile_resp.clicked() && picked_for_a.is_none() && picked_for_b.is_none()
+                            {
+                                if self.compare_target_slot == 0 {
+                                    picked_for_a = Some(ch.name.clone());
+                                } else {
+                                    picked_for_b = Some(ch.name.clone());
+                                }
+                            }
+                        });
+                    }
+                });
+
+                if filtered.len() > max_display {
+                    ui.text(format_args!(
+                        "当前共 {} 名弈子（已展示前 {} 名，点击上方【1费~7费】或输入名字/羁绊即可筛选查看全部弈子）",
+                        filtered.len(),
+                        max_display
+                    ))
+                    .text_size(11.0)
+                    .muted();
+                }
+            });
+
+            // ==================== 控制条：是否穿戴各自推荐 3 神装参与强度推演 ====================
+            ui.container(
+                Style::row()
+                    .w_fill()
+                    .px(14)
+                    .py(10)
+                    .items_center()
+                    .bg(Color::hex(0x0b1322))
+                    .border(1, Color::hex(0x1c2d48))
+                    .rounded(10),
+            )
+            .children(|ui| {
+                ui.switch(
+                    &mut self.compare_equip_bis,
+                    "穿戴各自【推荐核心 3 神装】参与强度与 1v1 击穿推演（关闭则对比裸装纯面板 + 所选羁绊层数强度）",
+                );
+            });
+
+            // 预计算双方推荐装备与实时强度快照
+            let prof_a = self
+                .online_item_cache
+                .get(&self.cmp_unit_a)
+                .cloned()
+                .unwrap_or_else(|| UnitCompareEngine::recommend_items_local(&self.kb, &self.cmp_unit_a));
+            let prof_b = self
+                .online_item_cache
+                .get(&self.cmp_unit_b)
+                .cloned()
+                .unwrap_or_else(|| UnitCompareEngine::recommend_items_local(&self.kb, &self.cmp_unit_b));
+
+            let items_a: Vec<String> = if self.compare_equip_bis {
+                prof_a.core_items.clone()
+            } else {
+                Vec::new()
+            };
+            let items_b: Vec<String> = if self.compare_equip_bis {
+                prof_b.core_items.clone()
+            } else {
+                Vec::new()
+            };
+
+            let snap_a_opt = UnitCompareEngine::evaluate_unit(
+                &self.kb,
+                &self.cmp_unit_a,
+                self.cmp_star_a,
+                &self.cmp_traits_a,
+                &items_a,
+            );
+            let snap_b_opt = UnitCompareEngine::evaluate_unit(
+                &self.kb,
+                &self.cmp_unit_b,
+                self.cmp_star_b,
+                &self.cmp_traits_b,
+                &items_b,
+            );
+
+            // ==================== 中段：左右双栏棋子详情、推荐神装 & 羁绊层数配置舱 ====================
+            let mut new_star_a = self.cmp_star_a;
+            let mut new_star_b = self.cmp_star_b;
+            let mut trait_updates_a: Vec<(String, u8)> = Vec::new();
+            let mut trait_updates_b: Vec<(String, u8)> = Vec::new();
+
+            ui.row().w_fill().gap(14).items_start().children(|ui| {
+                if let Some(snap_a) = &snap_a_opt {
+                    ui.container(Style::column().w(Sizing::Grow(1.0))).children(|ui| {
+                        Self::render_single_unit_compare_card(
+                            ui,
+                            "棋子 A (左侧蓝方)",
+                            Color::hex(0x38bdf8),
+                            &self.kb,
+                            &self.champ_bitmaps,
+                            &self.item_bitmaps,
+                            snap_a,
+                            &prof_a,
+                            &self.cmp_traits_a,
+                            self.compare_equip_bis,
+                            self.busy,
+                            &mut new_star_a,
+                            &mut trait_updates_a,
+                            &mut fetch_opgg_for,
+                        );
+                    });
+                }
+
+                if let Some(snap_b) = &snap_b_opt {
+                    ui.container(Style::column().w(Sizing::Grow(1.0))).children(|ui| {
+                        Self::render_single_unit_compare_card(
+                            ui,
+                            "棋子 B (右侧金方)",
+                            Color::hex(0xf59e0b),
+                            &self.kb,
+                            &self.champ_bitmaps,
+                            &self.item_bitmaps,
+                            snap_b,
+                            &prof_b,
+                            &self.cmp_traits_b,
+                            self.compare_equip_bis,
+                            self.busy,
+                            &mut new_star_b,
+                            &mut trait_updates_b,
+                            &mut fetch_opgg_for,
+                        );
+                    });
+                }
+            });
+
+            self.cmp_star_a = new_star_a;
+            self.cmp_star_b = new_star_b;
+            for (k, v) in trait_updates_a {
+                self.cmp_traits_a.insert(k, v);
+            }
+            for (k, v) in trait_updates_b {
+                self.cmp_traits_b.insert(k, v);
+            }
+
+            // ==================== 底部：第一性原理五维横向双色对比条 & 1v1 击穿结论舱 ====================
+            if let (Some(sa), Some(sb)) = (&snap_a_opt, &snap_b_opt) {
+                let rep = UnitCompareEngine::compare_units(sa, sb);
+                let col_a = Color::hex(0x38bdf8);
+                let col_b = Color::hex(0xf59e0b);
+
+                ui.container(
+                    Style::column()
+                        .w_fill()
+                        .p(18)
+                        .gap(12)
+                        .bg(Color::hex(0x0d1524))
+                        .border(1, Color::hex(0x28436b))
+                        .rounded(14),
+                )
+                .children(|ui| {
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.icon(IconName::Sparkle).size(20).text_color(Color::hex(0x4ade80));
+                        ui.heading(&rep.duel_winner_headline);
+                        ui.spacer();
+                        ui.badge(format_args!(
+                            "1v1 击穿耗时: {}→{} {:.1}s  |  {}→{} {:.1}s",
+                            sa.name,
+                            sb.name,
+                            rep.ttk_a_kills_b_sec,
+                            sb.name,
+                            sa.name,
+                            rep.ttk_b_kills_a_sec
+                        ))
+                        .primary();
+                    });
+
+                    ui.text(&rep.tactical_takeaway)
+                        .w_fill()
+                        .text_sm()
+                        .text_color(Color::hex(0xe2e8f0));
+
+                    ui.separator();
+
+                    // 五大核心实战指标双色对冲可视化条
+                    let cast_speed_a = 10.0 / sa.first_cast_sec.max(0.5);
+                    let cast_speed_b = 10.0 / sb.first_cast_sec.max(0.5);
+
+                    let metrics: [(&str, f32, f32, String, String, bool); 5] = [
+                        (
+                            "① 最终最大生命值 (HP)",
+                            sa.final_hp,
+                            sb.final_hp,
+                            format!("{:.0}", sa.final_hp),
+                            format!("{:.0}", sb.final_hp),
+                            false,
+                        ),
+                        (
+                            "② 综合有效坦度 (EHP · 含双抗/减伤/护盾)",
+                            sa.avg_ehp,
+                            sb.avg_ehp,
+                            format!("{:.0}", sa.avg_ehp),
+                            format!("{:.0}", sb.avg_ehp),
+                            false,
+                        ),
+                        (
+                            "③ 持续循环秒伤 (DPS · 普攻+技能折算)",
+                            sa.cycle_dps,
+                            sb.cycle_dps,
+                            format!("{:.0}/s", sa.cycle_dps),
+                            format!("{:.0}/s", sb.cycle_dps),
+                            false,
+                        ),
+                        (
+                            "④ 首发技能启动速度 (耗时越短越快)",
+                            cast_speed_a,
+                            cast_speed_b,
+                            format!("{:.1}s 启动", sa.first_cast_sec),
+                            format!("{:.1}s 启动", sb.first_cast_sec),
+                            true,
+                        ),
+                        (
+                            "⑤ 第一性原理综合战力指数 (坦度×输出)",
+                            sa.combat_power,
+                            sb.combat_power,
+                            format!("{:.0}", sa.combat_power),
+                            format!("{:.0}", sb.combat_power),
+                            false,
+                        ),
+                    ];
+
+                    for (title, va, vb, txt_a, txt_b, is_speed) in metrics {
+                        let sum = (va + vb).max(1.0);
+                        let ratio_a = (va / sum).clamp(0.06, 0.94);
+                        let lead_txt = if (va - vb).abs() < 0.01 * vb.max(1.0) {
+                            "基本持平".to_string()
+                        } else if va > vb {
+                            let pct = if is_speed {
+                                ((sb.first_cast_sec - sa.first_cast_sec)
+                                    / sb.first_cast_sec.max(0.1))
+                                    * 100.0
+                            } else {
+                                ((va - vb) / vb.max(1.0)) * 100.0
+                            };
+                            format!("{} 领先 +{pct:.1}%", sa.name)
+                        } else {
+                            let pct = if is_speed {
+                                ((sa.first_cast_sec - sb.first_cast_sec)
+                                    / sa.first_cast_sec.max(0.1))
+                                    * 100.0
+                            } else {
+                                ((vb - va) / va.max(1.0)) * 100.0
+                            };
+                            format!("{} 领先 +{pct:.1}%", sb.name)
+                        };
+
+                        ui.column().w_fill().gap(4).children(|ui| {
+                            ui.row().w_fill().items_center().children(|ui| {
+                                ui.text(format_args!("{}★{} · {}", sa.star, sa.name, txt_a))
+                                    .text_size(12.0)
+                                    .font_bold()
+                                    .text_color(col_a);
+                                ui.spacer();
+                                ui.text(format_args!("{title}  ({lead_txt})"))
+                                    .text_size(12.0)
+                                    .font_medium();
+                                ui.spacer();
+                                ui.text(format_args!("{} · {}★{}", txt_b, sb.star, sb.name))
+                                    .text_size(12.0)
+                                    .font_bold()
+                                    .text_color(col_b);
+                            });
+
+                            ui.row().w_fill().h(10).gap(4).children(|ui| {
+                                ui.container(
+                                    Style::default()
+                                        .w(Sizing::Grow(ratio_a))
+                                        .h(10)
+                                        .bg(col_a)
+                                        .rounded(5),
+                                );
+                                ui.container(
+                                    Style::default()
+                                        .w(Sizing::Grow((1.0 - ratio_a).max(0.06)))
+                                        .h(10)
+                                        .bg(col_b)
+                                        .rounded(5),
+                                );
+                            });
+                        });
+                    }
+                });
+            }
+        });
+
+        if swap_ab {
+            std::mem::swap(&mut self.cmp_unit_a, &mut self.cmp_unit_b);
+            std::mem::swap(&mut self.cmp_star_a, &mut self.cmp_star_b);
+            std::mem::swap(&mut self.cmp_traits_a, &mut self.cmp_traits_b);
+        }
+        if let Some(na) = picked_for_a {
+            self.select_compare_unit(0, na);
+        }
+        if let Some(nb) = picked_for_b {
+            self.select_compare_unit(1, nb);
+        }
+        if let Some(ch_name) = fetch_opgg_for {
+            self.spawn_fetch_single_champ_opgg_build(ch_name);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_single_unit_compare_card(
+        ui: &mut Ui<'_>,
+        slot_title: &str,
+        theme_col: Color,
+        kb: &KnowledgeBase,
+        champ_bitmaps: &BTreeMap<String, Bitmap>,
+        item_bitmaps: &BTreeMap<String, Bitmap>,
+        snap: &crate::unit_compare::UnitSimSnapshot,
+        rec_items: &RecommendedItemProfile,
+        cur_traits: &BTreeMap<String, u8>,
+        equip_enabled: bool,
+        busy: bool,
+        star_out: &mut u8,
+        trait_updates: &mut Vec<(String, u8)>,
+        fetch_opgg_for: &mut Option<String>,
+    ) {
+        let champ_opt = kb.get_champion(&snap.name);
+
+        ui.container(
+            Style::column()
+                .w_fill()
+                .p(16)
+                .gap(12)
+                .bg(Color::hex(0x0d1524))
+                .border(1, theme_col.alpha(0.55))
+                .rounded(14),
+        )
+        .children(|ui| {
+            // 1. 头部：槽位名 + 头像 + 费用/定位 + 1★/2★/3★ 星级切换
+            ui.row().w_fill().items_center().gap(10).children(|ui| {
+                draw_champ_avatar(ui, champ_bitmaps, kb, &snap.name, 48);
+                ui.column().gap(2).children(|ui| {
+                    ui.row().items_center().gap(6).children(|ui| {
+                        ui.text(slot_title)
+                            .text_size(11.0)
+                            .font_bold()
+                            .text_color(theme_col);
+                        ui.badge(format_args!("{}费", snap.cost));
+                        ui.badge(&snap.role);
+                        ui.badge(format_args!("射程 {}", snap.range));
+                    });
+                    ui.text(format_args!("{}★ {}", snap.star, snap.name))
+                        .text_size(17.0)
+                        .font_bold();
+                });
+
+                ui.spacer();
+
+                for s in [1u8, 2, 3] {
+                    let lbl = format!("{s}★");
+                    let btn = if *star_out == s {
+                        ui.button(lbl).primary().small()
+                    } else {
+                        ui.button(lbl).outline().small()
+                    };
+                    if btn.clicked() {
+                        *star_out = s;
+                    }
+                }
+            });
+
+            // 2. 推荐装备区（核心三件套真彩图标 + 备选替代装 + 单卡 OP.GG 在线查询按钮）
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(10)
+                    .gap(7)
+                    .bg(Color::hex(0x08101d))
+                    .border(1, Color::hex(0x1a2b46))
+                    .rounded(10),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                    ui.text("推荐核心神装").text_size(12.0).font_bold();
+                    ui.badge(&rec_items.source_badge).primary();
+                    ui.spacer();
+                    if ui
+                        .button("查OP.GG单卡榜")
+                        .icon(IconName::Sync)
+                        .ghost()
+                        .small()
+                        .disabled(busy)
+                        .tooltip("实时向 OP.GG 查询该英雄百万场排位最高胜率三件套")
+                        .clicked()
+                    {
+                        *fetch_opgg_for = Some(snap.name.clone());
+                    }
+                });
+
+                ui.flow().w_fill().gap(6).children(|ui| {
+                    for it_name in &rec_items.core_items {
+                        Self::draw_item_pill(ui, kb, item_bitmaps, it_name, true, equip_enabled);
+                    }
+                });
+
+                if !rec_items.alt_items.is_empty() {
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("备选平替:").text_size(11.0).muted();
+                        for alt_name in &rec_items.alt_items {
+                            Self::draw_item_pill(ui, kb, item_bitmaps, alt_name, false, false);
+                        }
+                    });
+                }
+            });
+
+            // 3. 羁绊层数点选调节器（自由选择该棋子在几羁绊下参与对比！）
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(10)
+                    .gap(8)
+                    .bg(Color::hex(0x08101d))
+                    .border(1, Color::hex(0x1a2b46))
+                    .rounded(10),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                    ui.text("激活羁绊层数调节 (点选档位实时重算强度)")
+                        .text_size(12.0)
+                        .font_bold();
+                });
+
+                if let Some(ch) = champ_opt {
+                    for tname in &ch.traits {
+                        let spec = UnitCompareEngine::parse_trait_spec(kb, tname);
+                        let sel_tier = cur_traits.get(tname).copied().unwrap_or(0);
+
+                        ui.column().w_fill().gap(3).children(|ui| {
+                            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                ui.text(format_args!("【{tname}】"))
+                                    .text_size(12.5)
+                                    .font_bold()
+                                    .text_color(theme_col)
+                                    .tooltip(&spec.clean_overview);
+
+                                ui.spacer();
+
+                                for &tier_n in &spec.tiers {
+                                    let lbl = if tier_n == 0 {
+                                        "0 未开".to_string()
+                                    } else {
+                                        format!("{tier_n}羁绊")
+                                    };
+                                    let btn = if sel_tier == tier_n {
+                                        ui.button(lbl).primary().small()
+                                    } else {
+                                        ui.button(lbl).outline().small()
+                                    };
+                                    if btn.clicked() {
+                                        trait_updates.push((tname.clone(), tier_n));
+                                    }
+                                }
+                            });
+
+                            if sel_tier > 0
+                                && let Some(snip) = spec.tier_snippets.get(&sel_tier)
+                            {
+                                let bonus_tag = spec
+                                    .tier_bonuses
+                                    .get(&sel_tier)
+                                    .map(|b| b.summary_tags())
+                                    .unwrap_or_default();
+                                ui.text(format_args!("  ↳ ({sel_tier}) {snip}  [折算: {bonus_tag}]"))
+                                    .w_fill()
+                                    .text_size(11.0)
+                                    .text_color(Color::hex(0x93c5fd));
+                            }
+                        });
+                    }
+                }
+            });
+
+            // 4. 原始三维 & 叠加羁绊(+神装)后最终面板表 + 技能详情
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(10)
+                    .gap(5)
+                    .bg(Color::hex(0x08101d))
+                    .border(1, Color::hex(0x1a2b46))
+                    .rounded(10),
+            )
+            .children(|ui| {
+                if let Some(ch) = champ_opt {
+                    ui.text(format_args!(
+                        "原始 1★/2★/3★ 血量: {:.0} / {:.0} / {:.0}   |   原始攻击: {:.0} / {:.0} / {:.0}",
+                        ch.hp_by_star[0],
+                        ch.hp_by_star[1],
+                        ch.hp_by_star[2],
+                        ch.ad_by_star[0],
+                        ch.ad_by_star[1],
+                        ch.ad_by_star[2],
+                    ))
+                    .w_fill()
+                    .text_size(11.0)
+                    .muted();
+                }
+
+                ui.text(format_args!(
+                    "当前增益汇总: {}{}",
+                    snap.active_trait_summary,
+                    if equip_enabled { " + 推荐3神装" } else { "" }
+                ))
+                .w_fill()
+                .text_size(11.5)
+                .text_color(theme_col);
+
+                ui.row().w_fill().gap(12).children(|ui| {
+                    ui.column().w(Sizing::Grow(1.0)).gap(3).children(|ui| {
+                        ui.text(format_args!(
+                            "• 最终生命: {:.0} (+护盾/续航 {:.0})",
+                            snap.final_hp, snap.final_shield
+                        ))
+                        .text_size(12.0);
+                        ui.text(format_args!(
+                            "• 最终双抗: 护甲 {:.0} / 魔抗 {:.0} (减伤 {:.0}%)",
+                            snap.final_armor, snap.final_mr, snap.damage_reduction_pct
+                        ))
+                        .text_size(12.0);
+                        ui.text(format_args!(
+                            "• 有效肉度: 物理 {:.0} / 魔法 {:.0}",
+                            snap.phys_ehp, snap.magic_ehp
+                        ))
+                        .text_size(12.0)
+                        .font_medium()
+                        .text_color(Color::hex(0x4ade80));
+                    });
+
+                    ui.column().w(Sizing::Grow(1.0)).gap(3).children(|ui| {
+                        ui.text(format_args!(
+                            "• 攻击 / 法强: AD {:.0} / AP {:.0} (增伤 +{:.0}%)",
+                            snap.final_ad, snap.final_ap, snap.damage_amp_pct
+                        ))
+                        .text_size(12.0);
+                        ui.text(format_args!(
+                            "• 攻速 / 蓝条: {:.2}/s | {:.0}/{:.0} ({:.1}s首放 / {:.1}s循环)",
+                            snap.final_as,
+                            snap.start_mana,
+                            snap.max_mana,
+                            snap.first_cast_sec,
+                            snap.spell_cycle_sec
+                        ))
+                        .text_size(12.0);
+                        ui.text(format_args!(
+                            "• 综合秒伤: {:.0}/s (普攻 {:.0}/s + 单次技能 ~{:.0})",
+                            snap.cycle_dps, snap.auto_attack_dps, snap.skill_cast_damage
+                        ))
+                        .text_size(12.0)
+                        .font_medium()
+                        .text_color(Color::hex(0xfbbf24));
+                    });
+                });
+
+                ui.separator();
+
+                ui.text(format_args!(
+                    "技能【{}】({}): {}",
+                    if snap.skill_name.is_empty() { "专属技能" } else { &snap.skill_name },
+                    if snap.damage_type == "magic" {
+                        "魔法伤害"
+                    } else if snap.damage_type == "mixed" {
+                        "混合伤害"
+                    } else {
+                        "物理伤害"
+                    },
+                    snap.clean_skill_desc
+                ))
+                .w_fill()
+                .text_size(11.5)
+                .muted();
+            });
+        });
+    }
+
+    fn draw_item_pill(
+        ui: &mut Ui<'_>,
+        kb: &KnowledgeBase,
+        item_bitmaps: &BTreeMap<String, Bitmap>,
+        item_name: &str,
+        is_core: bool,
+        active_equipped: bool,
+    ) {
+        let tip = UnitCompareEngine::format_item_tooltip(kb, item_name);
+        let border_col = if is_core && active_equipped {
+            Color::hex(0xf59e0b).alpha(0.8)
+        } else {
+            Color::hex(0x283d5e)
+        };
+        let bg_col = if is_core {
+            Color::hex(0x111d33)
+        } else {
+            Color::hex(0x0b1322)
+        };
+        let icon_sz = if is_core { 22 } else { 17 };
+
+        ui.container(
+            Style::row()
+                .px(7)
+                .py(4)
+                .gap(5)
+                .items_center()
+                .bg(bg_col)
+                .border(1, border_col)
+                .rounded(7),
+        )
+        .children(|ui| {
+            if let Some(ibmp) = item_bitmaps.get(item_name) {
+                ui.image(ibmp)
+                    .size(icon_sz, icon_sz)
+                    .alt(item_name)
+                    .tooltip(tip.clone());
+            }
+            ui.text(item_name)
+                .text_size(if is_core { 11.5 } else { 10.5 })
+                .font_medium()
+                .tooltip(tip);
+        });
+    }
+
+    // ----------------------- Tab 4: 版本切换与数据同步中心 (独立专舱) -----------------------
+    fn render_tab_sync_center(&mut self, ui: &mut Ui<'_>) {
+        let mut season_to_switch: Option<String> = None;
+
+        let now_ep = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let chess_sync_time = if self.auto_sync_report.last_synced_epoch > 0 {
+            let ago = now_ep.saturating_sub(self.auto_sync_report.last_synced_epoch);
+            if ago < 60 {
+                format!("{ago} 秒前")
+            } else if ago < 3600 {
+                format!("{} 分钟前", ago / 60)
+            } else {
+                format!("{} 小时前", ago / 3600)
+            }
+        } else {
+            "使用本地预存档案".to_string()
+        };
+        let opgg_sync_time = if self.auto_sync_report.last_opgg_synced_epoch > 0 {
+            let ago = now_ep.saturating_sub(self.auto_sync_report.last_opgg_synced_epoch);
+            if ago < 60 {
+                format!("{ago} 秒前")
+            } else if ago < 3600 {
+                format!("{} 分钟前", ago / 60)
+            } else {
+                format!("{} 小时前", ago / 3600)
+            }
+        } else {
+            "尚未手动实时拉取 (当前为预存缓存)".to_string()
+        };
+        let total_sample = self
+            .kb
+            .opgg_decks
+            .first()
+            .map(|d| d.total_matches)
+            .unwrap_or(self.auto_sync_report.opgg_sample_size);
+
+        ui.column().w_fill().gap(16).pb(24).children(|ui| {
+            // ==================== 舱 1：大版本切换 & 当前版本棋子/羁绊/头像独立同步 ====================
+            let highlight_chess_card = self.needs_season_chess_sync || self.kb.champions.is_empty();
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(18)
+                    .gap(14)
+                    .bg(Color::hex(0x0d1524))
+                    .border(
+                        if highlight_chess_card { 2 } else { 1 },
+                        if highlight_chess_card {
+                            Color::hex(0xf59e0b).alpha(0.85)
+                        } else {
+                            Color::hex(0x1e2f4a)
+                        },
+                    )
+                    .rounded(14),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.icon(IconName::Layers)
+                        .size(20)
+                        .text_color(Color::hex(0xc084fc));
+                    ui.heading("大版本（多赛季 / 返场 / 恭喜发财）切换 & 版本棋子库同步");
+                    ui.badge(format_args!(
+                        "当前激活: {} · {}",
+                        self.kb.season_id, self.kb.season_rules.season_name
+                    ))
+                    .primary();
+                    ui.badge(format_args!("补丁 {}", self.kb.version));
+                    ui.badge(format_args!("上次同步: {chess_sync_time}"));
+                });
+
+                ui.text("切换不同大版本（如排位主赛季、恭喜发财、返场回归赛季或季中归档快照）后，点击下方【同步当前版本棋子、羁绊与头像库】将严格锁定你所选的大版本拉取其专属 5 大国服接口（强制直连免代理），自动补齐缺失头像并重建视觉感知哈希。")
                     .w_fill()
                     .text_sm()
                     .muted();
 
-                ui.row().w_fill().items_center().gap(10).children(|ui| {
+                // 当前大版本本地知识库资产统计胶囊条
+                ui.flow().w_fill().gap(8).children(|ui| {
+                    for (lbl, val) in [
+                        ("本地弈子数", format!("{} 名", self.kb.champions.len())),
+                        ("特质/职业羁绊", format!("{} 项", self.kb.traits.len())),
+                        ("装备与转职纹章", format!("{} 件", self.kb.items.len())),
+                        ("海克斯强化符文", format!("{} 枚", self.kb.augments.len())),
+                        (
+                            "已缓存高清贴图",
+                            format!(
+                                "头像 {} / 装备 {}",
+                                self.champ_bitmaps.len(),
+                                self.item_bitmaps.len()
+                            ),
+                        ),
+                    ] {
+                        ui.container(
+                            Style::row()
+                                .px(10)
+                                .py(6)
+                                .gap(6)
+                                .items_center()
+                                .bg(Color::hex(0x09101d))
+                                .border(1, Color::hex(0x1a2a44))
+                                .rounded(8),
+                        )
+                        .children(|ui| {
+                            ui.text(lbl).text_sm().muted();
+                            ui.text(val)
+                                .text_sm()
+                                .font_bold()
+                                .text_color(Color::hex(0x38bdf8));
+                        });
+                    }
+                });
+
+                if highlight_chess_card {
+                    ui.container(
+                        Style::row()
+                            .w_fill()
+                            .px(12)
+                            .py(8)
+                            .gap(8)
+                            .items_center()
+                            .bg(Color::hex(0xf59e0b).alpha(0.14))
+                            .border(1, Color::hex(0xf59e0b).alpha(0.65))
+                            .rounded(8),
+                    )
+                    .children(|ui| {
+                        ui.icon(IconName::Info)
+                            .size(16)
+                            .text_color(Color::hex(0xfbbf24));
+                        ui.text(if self.kb.champions.is_empty() {
+                            "当前选中的大版本在本地尚未下载棋子数据，请立即点击下方【同步当前版本棋子、羁绊与头像库】！"
+                        } else {
+                            "你已切换了大版本，建议点击下方【同步当前版本棋子、羁绊与头像库】以校验并拉取该版本最新热补丁棋子与头像。"
+                        })
+                        .w_fill()
+                        .text_sm()
+                        .text_color(Color::hex(0xfde68a));
+                    });
+                }
+
+                ui.flow().w_fill().items_center().gap(10).children(|ui| {
                     if !self.season_options.is_empty() {
                         let mut cur_sid = self.cfg.active_season_id.clone();
-                        if ui.select(&mut cur_sid, &self.season_options).w(340).changed() {
+                        if ui.select(&mut cur_sid, &self.season_options).w(350).changed() {
                             season_to_switch = Some(cur_sid);
                         }
                     }
 
                     if ui
-                        .button("主动同步最新小版本 & 羁绊变动")
-                        .icon(IconName::Sync)
+                        .button(if self.kb.champions.is_empty() {
+                            "立即同步该版本棋子、羁绊与头像库"
+                        } else {
+                            "同步当前版本棋子、羁绊与头像库"
+                        })
+                        .icon(IconName::Download)
                         .primary()
                         .disabled(self.busy)
                         .clicked()
                     {
-                        self.spawn_season_sync(true);
+                        self.spawn_sync_season_champions();
                     }
 
                     if ui
-                        .button("归档保存当前版本快照")
+                        .button("刷新国服官方大版本目录")
+                        .icon(IconName::Globe)
+                        .outline()
+                        .disabled(self.busy)
+                        .tooltip("在线拉取腾讯官方 versionconfig.json 最新在架/返场/恭喜发财大版本列表")
+                        .clicked()
+                    {
+                        self.spawn_refresh_official_catalog();
+                    }
+
+                    if ui
+                        .button("归档当前版本快照")
                         .icon(IconName::Archive)
                         .outline()
+                        .tooltip("在季中大型羁绊重做前将当前版本复制保存为独立历史快照")
                         .clicked()
                     {
                         match KnowledgeBase::archive_season_snapshot(
@@ -2086,22 +3412,134 @@ impl TftHarnessApp {
                         }
                     }
                 });
+            });
 
-                if !self.auto_sync_report.trait_diffs_detected.is_empty() {
-                    ui.text("最新捕获的季中羁绊变动 Diff：").text_sm().font_bold();
-                    for td in self.auto_sync_report.trait_diffs_detected.iter().take(5) {
-                        ui.text(format_args!("  • {td}")).w_fill().text_sm();
+            // ==================== 舱 2：OP.GG 高分段推荐阵容独立实时同步 ====================
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(18)
+                    .gap(14)
+                    .bg(Color::hex(0x0d1524))
+                    .border(1, Color::hex(0x1e2f4a))
+                    .rounded(14),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.icon(IconName::Sparkle)
+                        .size(20)
+                        .text_color(Color::hex(0x38bdf8));
+                    ui.heading("OP.GG 排位高分段推荐阵容实时同步");
+                    ui.badge(format_args!("当前 {} 套阵容", self.kb.opgg_decks.len()))
+                        .primary();
+                    if total_sample > 0 {
+                        ui.badge(format_args!(
+                            "统计样本 {:.1} 万场",
+                            (total_sample as f64) / 10000.0
+                        ))
+                        .success();
                     }
-                }
-                if !self.auto_sync_report.stat_diffs_detected.is_empty() {
-                    ui.text("最新捕获的弈子数值热补丁 Diff：").text_sm().font_bold();
-                    for sd in self.auto_sync_report.stat_diffs_detected.iter().take(5) {
-                        ui.text(format_args!("  • {sd}")).w_fill().text_sm();
+                    ui.badge(format_args!("同步状态: {opgg_sync_time}"));
+                });
+
+                let route_tip = match normalize_proxy_url(&self.cfg.proxy_url) {
+                    Some(norm) => format!(
+                        "当前网络通道：将通过你在「5. API Key 与代理设置」配置的独立代理 ({norm}) 实时请求 OP.GG MCP 接口（不影响国服游戏直连）。"
+                    ),
+                    None => "当前网络通道：直连模式请求 OP.GG MCP 接口（若直连超时，可在「5. API Key 与代理设置」填入本地代理端口）。".to_string(),
+                };
+                ui.text(route_tip).w_fill().text_sm().muted();
+
+                ui.flow().w_fill().items_center().gap(10).children(|ui| {
+                    if ui
+                        .button("立即实时同步 OP.GG 最新阵容")
+                        .icon(IconName::Sync)
+                        .primary()
+                        .disabled(self.busy)
+                        .clicked()
+                    {
+                        self.spawn_sync_opgg_realtime();
+                    }
+
+                    if ui
+                        .button("一键全量同步 (当前版本棋子 + OP.GG 阵容)")
+                        .icon(IconName::Refresh)
+                        .outline()
+                        .disabled(self.busy)
+                        .clicked()
+                    {
+                        self.spawn_season_sync(true);
+                    }
+
+                    if !self.kb.opgg_decks.is_empty()
+                        && ui
+                            .button("查看已同步的 OP.GG 阵容馆 →")
+                            .icon(IconName::Sparkle)
+                            .ghost()
+                            .clicked()
+                    {
+                        self.active_tab = 1;
+                    }
+                });
+            });
+
+            // ==================== 舱 3：最新同步捕获的热补丁变动看板 (Diff) ====================
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(18)
+                    .gap(10)
+                    .bg(Color::hex(0x0d1524))
+                    .border(1, Color::hex(0x1e2f4a))
+                    .rounded(14),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.icon(IconName::Compass)
+                        .size(19)
+                        .text_color(Color::hex(0x4ade80));
+                    ui.heading("版本热补丁变动监控看板 (弈子三维 & 季中羁绊自动 Diff)");
+                });
+
+                if self.auto_sync_report.trait_diffs_detected.is_empty()
+                    && self.auto_sync_report.stat_diffs_detected.is_empty()
+                {
+                    ui.text("最近一次同步未检测到弈子三维或羁绊文本暗改（当前本地知识库已与官方线上版本完全一致）。")
+                        .w_fill()
+                        .text_sm()
+                        .muted();
+                } else {
+                    if !self.auto_sync_report.trait_diffs_detected.is_empty() {
+                        ui.text("最新捕获的赛季/季中羁绊变动：")
+                            .text_sm()
+                            .font_bold()
+                            .text_color(Color::hex(0xc084fc));
+                        for td in self.auto_sync_report.trait_diffs_detected.iter().take(8) {
+                            ui.text(format_args!("  • {td}")).w_fill().text_sm();
+                        }
+                    }
+                    if !self.auto_sync_report.stat_diffs_detected.is_empty() {
+                        ui.text("最新捕获的弈子面板数值与建档记录：")
+                            .text_sm()
+                            .font_bold()
+                            .text_color(Color::hex(0x38bdf8));
+                        for sd in self.auto_sync_report.stat_diffs_detected.iter().take(10) {
+                            ui.text(format_args!("  • {sd}")).w_fill().text_sm();
+                        }
                     }
                 }
             });
+        });
 
-            // 舱 2：按需触发与巡视时间窗策略舱
+        if let Some(sid) = season_to_switch {
+            self.switch_active_season(sid);
+        }
+    }
+
+    // ----------------------- Tab 4: 触发策略、独立代理与 API Key 配置舱 (纯粹设置页) -----------------------
+    fn render_tab_settings_cockpit(&mut self, ui: &mut Ui<'_>) {
+        ui.column().w_fill().gap(16).pb(24).children(|ui| {
+            // 舱 1：按需触发与巡视时间窗策略舱
             ui.container(
                 Style::column()
                     .w_fill()
@@ -2356,10 +3794,6 @@ impl TftHarnessApp {
                 });
             });
         });
-
-        if let Some(sid) = season_to_switch {
-            self.switch_active_season(sid);
-        }
     }
 }
 
@@ -2570,6 +4004,9 @@ impl App for TftHarnessApp {
                     if !snap_board.shop_cards.is_empty() {
                         self.board.shop_cards = snap_board.shop_cards;
                     }
+                    if !snap_board.bench_units.is_empty() {
+                        self.board.bench_units = snap_board.bench_units;
+                    }
                     if !snap_board.ally_units.is_empty() {
                         self.board.ally_units = snap_board.ally_units;
                     }
@@ -2609,21 +4046,41 @@ impl App for TftHarnessApp {
                     kb: new_kb,
                     report,
                     is_manual,
+                    clear_chess_sync_flag,
                 } => {
                     self.busy = false;
                     self.season_options = build_season_select_options(&self.base_dir);
-                    if is_manual || new_kb.season_id == self.cfg.active_season_id {
-                        self.cfg.active_season_id = new_kb.season_id.clone();
-                        let _ = self.cfg.save(&self.base_dir);
+                    if new_kb.season_id == self.cfg.active_season_id || is_manual {
+                        if clear_chess_sync_flag && !new_kb.champions.is_empty() {
+                            self.needs_season_chess_sync = false;
+                        }
                         self.champ_bitmaps = load_champion_bitmaps(&self.base_dir, &new_kb);
                         self.item_bitmaps = load_item_bitmaps(&self.base_dir, &new_kb);
                         self.kb = new_kb;
+                        self.ensure_valid_compare_pair();
                         if self.has_active_playbook {
                             self.recompute_local(None);
                         }
                     }
                     self.status_banner = report.status_summary.clone();
                     self.auto_sync_report = report;
+                }
+                BgMessage::CatalogRefreshed { options, notice } => {
+                    self.busy = false;
+                    self.season_options = options;
+                    self.status_banner = notice;
+                }
+                BgMessage::SingleChampBuildFetched {
+                    champ_name,
+                    profile,
+                } => {
+                    self.busy = false;
+                    self.status_banner = format!(
+                        "已更新【{champ_name}】{}：{}",
+                        profile.source_badge,
+                        profile.core_items.join(" + ")
+                    );
+                    self.online_item_cache.insert(champ_name, profile);
                 }
                 BgMessage::StatusNotice(s) => {
                     self.busy = false;

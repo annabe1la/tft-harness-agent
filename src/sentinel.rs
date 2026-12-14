@@ -75,14 +75,22 @@ impl TacticalSentinel {
             self.hp_at_last_plan = board.hp;
         }
 
-        // 1. 对手偷追三星 5费/7费高危卡牌预警（最高紧急度）
+        // 1. 对手偷追三星 4费(>=6张) / 5费/7费(>=5张) 高危卡牌预警（最高紧急度）
         let pred = tracker.predict_next_opponents();
         if let Some(denial) = pred.denial_hold_alerts.first() {
             let key = format!("denial:{denial}");
             if self.fired_keys.insert(key) {
+                let is_four_cost = pred
+                    .denial_targets
+                    .first()
+                    .is_some_and(|dt| dt.cost == 4);
                 let alert = PivotAlert {
                     kind: PivotTriggerKind::OpponentThreeStarDenial,
-                    title: "高危卡牌警报 · 对手正冲三星传说卡".into(),
+                    title: if is_four_cost {
+                        "🚨 高危卡牌警报 · 对手正冲三星四费".into()
+                    } else {
+                        "🚨 高危卡牌警报 · 对手正冲三星传说卡".into()
+                    },
                     detail: denial.clone(),
                     stage_tag: board.stage.clone(),
                 };

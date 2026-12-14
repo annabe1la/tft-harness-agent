@@ -10,6 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AutoSyncReport {
     pub last_synced_epoch: u64,
+    #[serde(default)]
+    pub last_opgg_synced_epoch: u64,
     pub synced_season_id: String,
     pub cn_patch_version: String,
     pub stat_diffs_detected: Vec<String>,
@@ -22,106 +24,252 @@ pub struct AutoSyncReport {
 
 pub struct AutoSyncEngine;
 
+fn now_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 impl AutoSyncEngine {
-    /// 支持启动后台静默运行，也支持点击【主动同步小版本】按钮随时全量拉取弈子、羁绊与 OP.GG 最新补丁
+    /// 独立操作 1：仅针对用户当前选中的大版本（target_season_id）同步/刷新该版本的弈子、羁绊、装备、符文与缺失头像贴图
+    pub fn sync_season_champions_only(
+        base_dir: &Path,
+        target_season_id: &str,
+    ) -> Result<(KnowledgeBase, AutoSyncReport), String> {
+        let old_kb = KnowledgeBase::load_season(base_dir, target_season_id);
+        let old_champs = old_kb.champions.clone();
+        let old_traits = old_kb.traits.clone();
+
+        let (locked_sid, gtimg_note) =
+            KnowledgeBase::sync_season_champions_for(base_dir, target_season_id)?;
+
+        let new_kb = KnowledgeBase::load_season(base_dir, &locked_sid);
+        let season_static_dir = KnowledgeBase::season_dir(base_dir, &new_kb.season_id).join("static");
+        let _ = fs::create_dir_all(&season_static_dir);
+        let diff_file = season_static_dir.join("auto_patch_diff.json");
+
+        let prev_rep: AutoSyncReport = fs::read_to_string(&diff_file)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+
+        let mut stat_diffs = if !old_champs.is_empty() && old_kb.season_id == new_kb.season_id {
+            Self::diff_champion_stats(&old_champs, &new_kb.champions)
+        } else {
+            vec![format!(
+                "★ 已完成大版本【{} · {}】全套 {} 名弈子与头像特征建档",
+                new_kb.season_id,
+                new_kb.season_rules.season_name,
+                new_kb.champions.len()
+            )]
+        };
+        let mut trait_diffs = if !old_traits.is_empty() && old_kb.season_id == new_kb.season_id {
+            Self::diff_traits(&old_traits, &new_kb.traits)
+        } else {
+            Vec::new()
+        };
+
+        if stat_diffs.is_empty() && trait_diffs.is_empty() {
+            stat_diffs = prev_rep.stat_diffs_detected;
+            trait_diffs = prev_rep.trait_diffs_detected;
+        }
+
+        Self::write_auto_meta_skill(
+            base_dir,
+            &new_kb.season_id,
+            &new_kb.version,
+            &stat_diffs,
+            &trait_diffs,
+            &new_kb.opgg_decks,
+        );
+
+        let now = now_epoch_secs();
+        let opgg_sample = new_kb
+            .opgg_decks
+            .first()
+            .map(|d| d.total_matches)
+            .unwrap_or(prev_rep.opgg_sample_size);
+
+        let report = AutoSyncReport {
+            last_synced_epoch: now,
+            last_opgg_synced_epoch: prev_rep.last_opgg_synced_epoch,
+            synced_season_id: new_kb.season_id.clone(),
+            cn_patch_version: new_kb.version.clone(),
+            stat_diffs_detected: stat_diffs.clone(),
+            trait_diffs_detected: trait_diffs.clone(),
+            opgg_decks_synced: new_kb.opgg_decks.len(),
+            opgg_sample_size: opgg_sample,
+            status_summary: format!(
+                "{gtimg_note} · 数值变动 {} 项 / 羁绊变动 {} 项",
+                stat_diffs.len(),
+                trait_diffs.len()
+            ),
+        };
+        let _ = fs::write(&diff_file, serde_json::to_string_pretty(&report).unwrap_or_default());
+        Ok((new_kb, report))
+    }
+
+    /// 独立操作 2：实时从 OP.GG MCP 接口拉取最新高分段推荐阵容（支持走独立代理，带跨大版本棋子匹配保护）
+    pub fn sync_opgg_decks_realtime(
+        base_dir: &Path,
+        current_season_id: &str,
+        proxy_url: &str,
+    ) -> Result<(KnowledgeBase, AutoSyncReport), String> {
+        let mut cur_kb = KnowledgeBase::load_season(base_dir, current_season_id);
+        // 用主赛季 S19 词典做英文英雄/装备翻译兜底，确保即使当前切在其他版本也能准确译出中文名以做匹配率检验
+        let main_kb = if cur_kb.season_id == "2026.S19" || !cur_kb.champions.is_empty() {
+            cur_kb.clone()
+        } else {
+            KnowledgeBase::load_season(base_dir, "2026.S19")
+        };
+
+        let decks = Self::fetch_opgg_meta_decks(&main_kb, proxy_url)?;
+        if decks.is_empty() {
+            return Err("OP.GG 实时接口返回了空的阵容列表".into());
+        }
+
+        let sample = decks.first().map(|d| d.total_matches).unwrap_or(0);
+        let raw_count = decks.len();
+
+        // 始终保鲜写入主排位赛季 2026.S19 的 opgg_meta.json
+        let pretty_all = serde_json::to_string_pretty(&decks).unwrap_or_default();
+        let s19_static = KnowledgeBase::season_dir(base_dir, "2026.S19").join("static");
+        let _ = fs::create_dir_all(&s19_static);
+        let _ = fs::write(s19_static.join("opgg_meta.json"), &pretty_all);
+        let _ = fs::write(base_dir.join("data").join("static").join("opgg_meta.json"), &pretty_all);
+
+        // 检验拉取到的 OP.GG 阵容与当前选中大版本棋子库的兼容度
+        let (total_u, matched_u) = if cur_kb.champions.is_empty() {
+            (0usize, 0usize)
+        } else {
+            let mut tot = 0usize;
+            let mut hit = 0usize;
+            for dk in &decks {
+                for u in &dk.final_units {
+                    tot += 1;
+                    if cur_kb.get_champion(&u.name).is_some() {
+                        hit += 1;
+                    }
+                }
+            }
+            (tot, hit)
+        };
+
+        let season_static_dir = KnowledgeBase::season_dir(base_dir, &cur_kb.season_id).join("static");
+        let _ = fs::create_dir_all(&season_static_dir);
+        let diff_file = season_static_dir.join("auto_patch_diff.json");
+        let prev_rep: AutoSyncReport = fs::read_to_string(&diff_file)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+
+        let now = now_epoch_secs();
+        let is_compatible = cur_kb.season_id == "2026.S19"
+            || (total_u > 0 && (matched_u as f32 / total_u as f32) >= 0.45);
+
+        let summary = if is_compatible {
+            // 若当前版本在本地有轻微棋子过滤（如 Revival.Standard 过滤 7 费），仅保留所有核心棋子均存在于本版本的兼容阵容
+            let filtered: Vec<OpggMetaDeck> = if cur_kb.season_id == "2026.S19" {
+                decks
+            } else {
+                decks
+                    .into_iter()
+                    .filter(|dk| {
+                        dk.final_units
+                            .iter()
+                            .filter(|u| u.is_core)
+                            .all(|u| cur_kb.get_champion(&u.name).is_some())
+                    })
+                    .collect()
+            };
+            let _ = fs::write(
+                season_static_dir.join("opgg_meta.json"),
+                serde_json::to_string_pretty(&filtered).unwrap_or_default(),
+            );
+            cur_kb.opgg_decks = filtered;
+            format!(
+                "OP.GG 实时同步成功 · 当前版本【{}】共更新 {} 套高分阵容 (对局样本 {:.1} 万场)",
+                cur_kb.season_id,
+                cur_kb.opgg_decks.len(),
+                (sample as f64) / 10000.0
+            )
+        } else {
+            format!(
+                "OP.GG 实时接口连通成功（已刷新主排位赛季 S19 最新 {raw_count} 套阵容）；当前版本【{} · {}】为返场/历史版本，实战将按本版本真实棋子数值动态推演",
+                cur_kb.season_id, cur_kb.season_rules.season_name
+            )
+        };
+
+        Self::write_auto_meta_skill(
+            base_dir,
+            &cur_kb.season_id,
+            &cur_kb.version,
+            &prev_rep.stat_diffs_detected,
+            &prev_rep.trait_diffs_detected,
+            &cur_kb.opgg_decks,
+        );
+
+        let report = AutoSyncReport {
+            last_synced_epoch: if prev_rep.last_synced_epoch > 0 {
+                prev_rep.last_synced_epoch
+            } else {
+                now
+            },
+            last_opgg_synced_epoch: now,
+            synced_season_id: cur_kb.season_id.clone(),
+            cn_patch_version: cur_kb.version.clone(),
+            stat_diffs_detected: prev_rep.stat_diffs_detected,
+            trait_diffs_detected: prev_rep.trait_diffs_detected,
+            opgg_decks_synced: cur_kb.opgg_decks.len(),
+            opgg_sample_size: sample,
+            status_summary: summary,
+        };
+        let _ = fs::write(&diff_file, serde_json::to_string_pretty(&report).unwrap_or_default());
+
+        Ok((cur_kb, report))
+    }
+
+    /// 组合全同步（供启动后台静默检查调用：先同步当前大版本棋子，再尝试同步 OP.GG 最新阵容）
     pub fn run_season_sync(
         base_dir: &Path,
         current_season_id: &str,
         proxy_url: &str,
     ) -> Result<(KnowledgeBase, AutoSyncReport), String> {
-        let old_kb = KnowledgeBase::load_season(base_dir, current_season_id);
-        let old_champs = old_kb.champions.clone();
-        let old_traits = old_kb.traits.clone();
-
-        // 1. 全量同步国服官方 5 大接口（弈子三维 + 特质/职业羁绊 + 装备 + 海克斯符文）
-        let (target_season, gtimg_note) = match KnowledgeBase::sync_online_gtimg_full(base_dir) {
-            Ok((sid, note)) => (sid, note),
-            Err(e) => (
-                current_season_id.to_string(),
-                format!("离线使用本地预存档案 ({e})"),
-            ),
+        let (mut kb, mut rep) = match Self::sync_season_champions_only(base_dir, current_season_id) {
+            Ok(pair) => pair,
+            Err(e) => {
+                let fallback_kb = KnowledgeBase::load_season(base_dir, current_season_id);
+                let r = AutoSyncReport {
+                    synced_season_id: fallback_kb.season_id.clone(),
+                    cn_patch_version: fallback_kb.version.clone(),
+                    opgg_decks_synced: fallback_kb.opgg_decks.len(),
+                    status_summary: format!("离线使用本地预存档案 ({e})"),
+                    ..Default::default()
+                };
+                (fallback_kb, r)
+            }
         };
 
-        let mut mid_kb = KnowledgeBase::load_season(base_dir, &target_season);
-        let season_static_dir = KnowledgeBase::season_dir(base_dir, &mid_kb.season_id).join("static");
-        let _ = fs::create_dir_all(&season_static_dir);
-
-        // 2. 自动对比新旧版本英雄数值 Diff 与 季中羁绊增删改 Diff！
-        let mut stat_diffs = if old_kb.season_id == mid_kb.season_id {
-            Self::diff_champion_stats(&old_champs, &mid_kb.champions)
-        } else {
-            vec![format!("★ 已侦测并自动建档全新赛季版本【{}】", mid_kb.season_id)]
-        };
-        let mut trait_diffs = if old_kb.season_id == mid_kb.season_id {
-            Self::diff_traits(&old_traits, &mid_kb.traits)
-        } else {
-            Vec::new()
-        };
-
-        let diff_file = season_static_dir.join("auto_patch_diff.json");
-        if stat_diffs.is_empty()
-            && trait_diffs.is_empty()
-            && let Ok(prev_txt) = fs::read_to_string(&diff_file)
-            && let Ok(prev_rep) = serde_json::from_str::<AutoSyncReport>(&prev_txt)
+        if let Ok((opgg_kb, opgg_rep)) =
+            Self::sync_opgg_decks_realtime(base_dir, &kb.season_id, proxy_url)
         {
-            stat_diffs = prev_rep.stat_diffs_detected;
-            trait_diffs = prev_rep.trait_diffs_detected;
+            kb = opgg_kb;
+            rep.last_opgg_synced_epoch = opgg_rep.last_opgg_synced_epoch;
+            rep.opgg_decks_synced = opgg_rep.opgg_decks_synced;
+            rep.opgg_sample_size = opgg_rep.opgg_sample_size;
+            rep.status_summary = format!(
+                "版本就绪 [{} · 补丁 {}] · 弈子 {} / 羁绊 {} · OP.GG {} 套 ({:.1}万场)",
+                kb.season_id,
+                kb.version,
+                kb.champions.len(),
+                kb.traits.len(),
+                rep.opgg_decks_synced,
+                (rep.opgg_sample_size as f64) / 10000.0
+            );
         }
 
-        // 3. 从 OP.GG MCP 接口拉取实时高分段阵容（支持走独立代理）
-        let (opgg_count, opgg_matches) = match Self::fetch_opgg_meta_decks(&mid_kb, proxy_url) {
-            Ok(decks) if !decks.is_empty() => {
-                let sample = decks.first().map(|d| d.total_matches).unwrap_or(0);
-                let cnt = decks.len();
-                let pretty = serde_json::to_string_pretty(&decks).unwrap_or_default();
-                let _ = fs::write(season_static_dir.join("opgg_meta.json"), &pretty);
-                let _ = fs::write(base_dir.join("data").join("static").join("opgg_meta.json"), &pretty);
-                mid_kb.opgg_decks = decks;
-                (cnt, sample)
-            }
-            _ => {
-                let sample = mid_kb.opgg_decks.first().map(|d| d.total_matches).unwrap_or(0);
-                (mid_kb.opgg_decks.len(), sample)
-            }
-        };
-
-        // 4. 自动编译更新 Harness² 环境感知策略卡
-        Self::write_auto_meta_skill(
-            base_dir,
-            &mid_kb.season_id,
-            &mid_kb.version,
-            &stat_diffs,
-            &trait_diffs,
-            &mid_kb.opgg_decks,
-        );
-
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
-        let report = AutoSyncReport {
-            last_synced_epoch: now,
-            synced_season_id: mid_kb.season_id.clone(),
-            cn_patch_version: mid_kb.version.clone(),
-            stat_diffs_detected: stat_diffs.clone(),
-            trait_diffs_detected: trait_diffs.clone(),
-            opgg_decks_synced: opgg_count,
-            opgg_sample_size: opgg_matches,
-            status_summary: format!(
-                "版本就绪 [{} · 补丁 {}] · 弈子改动 {} 项 · 羁绊变动 {} 项 · OP.GG {} 套 ({:.1}万场) · {}",
-                mid_kb.season_id,
-                mid_kb.version,
-                stat_diffs.len(),
-                trait_diffs.len(),
-                opgg_count,
-                (opgg_matches as f64) / 10000.0,
-                gtimg_note
-            ),
-        };
-        let _ = fs::write(&diff_file, serde_json::to_string_pretty(&report).unwrap_or_default());
-
-        Ok((mid_kb, report))
+        Ok((kb, rep))
     }
 
     /// 自动逐字段对比新旧两版棋子面板（护甲、魔抗、2星HP、2星AD、攻速、蓝条）
@@ -216,13 +364,28 @@ impl AutoSyncEngine {
             }
         });
 
-        let outer: Value = client
+        let raw_body = client
             .post("https://mcp-api.op.gg/mcp")
             .header("Accept", "application/json, text/event-stream")
             .json(&payload)
             .send()
-            .map_err(|e| format!("请求 OP.GG MCP 失败: {e}"))?
-            .json()
+            .map_err(|e| {
+                format!("请求 OP.GG 实时接口失败: {e}（若网络受阻，可在 Tab 3 配置独立代理后重试）")
+            })?
+            .text()
+            .map_err(|e| format!("读取 OP.GG 响应体失败: {e}"))?;
+
+        // 兼容直接返回 JSON 或 MCP Streamable HTTP 返回 SSE (data: {...})
+        let json_slice = if raw_body.trim_start().starts_with('{') {
+            raw_body.trim()
+        } else {
+            raw_body
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("data:").map(str::trim))
+                .unwrap_or(raw_body.trim())
+        };
+
+        let outer: Value = serde_json::from_str(json_slice)
             .map_err(|e| format!("解析 OP.GG 外层 JSON 失败: {e}"))?;
 
         let inner_txt = outer

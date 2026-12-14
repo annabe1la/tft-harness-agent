@@ -305,3 +305,248 @@ fn test_self_learning_pentakill_funnel_and_dead_card_hallucination_guardrail() {
     assert!(!sanitized.guardrail_violations.is_empty());
     assert!(sanitized.primary_goal_badge.contains("死卡阻断"));
 }
+
+#[test]
+fn test_embedded_icon_composer_bitmap_loads() {
+    let bmp = crate::app::load_embedded_app_icon()
+        .expect("编译期内嵌的 Icon Composer 128x128 标志应可被 CPUI Bitmap 正常解码");
+    assert_eq!(bmp.size(), (128, 128));
+    assert!(project_dir().join("assets/TFTHarness.icon/icon.json").exists());
+    assert!(project_dir().join("assets/app_icon.ico").exists());
+}
+
+#[test]
+fn test_multi_season_endpoint_routing_and_switch_isolation() {
+    let base = project_dir();
+    let ep_s19 = KnowledgeBase::resolve_endpoint_for_season(&base, "2026.S19");
+    assert!(ep_s19.url_chess.ends_with("/chess.js"));
+
+    let ep_s18_fortune = KnowledgeBase::resolve_endpoint_for_season(&base, "s18m18");
+    assert_eq!(ep_s18_fortune.season_id, "s18m18");
+    assert!(
+        ep_s18_fortune.url_chess.contains("chess-1230.js"),
+        "切换到恭喜发财/返场大版本应精准路由到对应版本的官方 chess 数据源"
+    );
+
+    let seasons = KnowledgeBase::list_seasons(&base);
+    assert!(seasons.iter().any(|s| s.season_id == "2026.S19"));
+    assert!(seasons.iter().any(|s| s.season_id == "s18m18"));
+}
+
+#[test]
+fn test_unit_compare_recommended_items_and_trait_tier_scaling() {
+    use crate::unit_compare::UnitCompareEngine;
+
+    let kb = KnowledgeBase::load(&project_dir());
+    assert!(!kb.champions.is_empty());
+
+    // 1. 验证全库 100% 弈子均可生成有效的 3 件核心推荐装备且均存在于本地 items 库
+    for ch in &kb.champions {
+        let prof = UnitCompareEngine::recommend_items_local(&kb, &ch.name);
+        assert_eq!(
+            prof.core_items.len(),
+            3,
+            "弈子 {} 应稳定输出 3 件推荐核心神装",
+            ch.name
+        );
+        for it in &prof.core_items {
+            assert!(
+                kb.get_item(it).is_some(),
+                "推荐装备 {} 应存在于本地 items.json",
+                it
+            );
+        }
+    }
+
+    // 2. 验证羁绊档位动态解析与内部标签清洗（如 法师 [0, 2, 4, 6] / 护卫 [0, 2, 4, 6]）
+    let mage_spec = UnitCompareEngine::parse_trait_spec(&kb, "法师");
+    assert!(mage_spec.tiers.contains(&2) && mage_spec.tiers.contains(&6));
+    assert!(!mage_spec.clean_overview.contains("%i:"));
+
+    // 3. 验证同一弈子在 0羁绊裸装 -> 高羁绊 -> 高羁绊+3件推荐神装 下的第一性原理单调增益
+    let zoe_zero =
+        UnitCompareEngine::evaluate_unit(&kb, "佐伊", 2, &BTreeMap::new(), &[]).unwrap();
+    let mut high_traits = BTreeMap::new();
+    high_traits.insert("法师".into(), 6);
+    let zoe_six_mage =
+        UnitCompareEngine::evaluate_unit(&kb, "佐伊", 2, &high_traits, &[]).unwrap();
+    assert!(
+        zoe_six_mage.cycle_dps > zoe_zero.cycle_dps * 1.25,
+        "激活 6 法师后佐伊技能与综合秒伤应显著高于 0 羁绊"
+    );
+
+    let zoe_bis = UnitCompareEngine::recommend_items_local(&kb, "佐伊");
+    let zoe_full = UnitCompareEngine::evaluate_unit(
+        &kb,
+        "佐伊",
+        2,
+        &high_traits,
+        &zoe_bis.core_items,
+    )
+    .unwrap();
+    assert!(
+        zoe_full.cycle_dps > zoe_six_mage.cycle_dps * 1.35,
+        "穿戴 3 件推荐核心神装后综合秒伤应进一步跃升"
+    );
+
+    // 4. 验证双棋子横向对抗 TTK 与对比报告生成
+    let kennen = UnitCompareEngine::evaluate_unit(&kb, "凯南", 2, &BTreeMap::new(), &[]).unwrap();
+    let cmp = UnitCompareEngine::compare_units(&zoe_full, &kennen);
+    assert!(cmp.ttk_a_kills_b_sec < cmp.ttk_b_kills_a_sec);
+    assert!(!cmp.duel_winner_headline.is_empty());
+}
+
+#[test]
+fn test_zero_ocr_bench_hoard_four_cost_denial_and_pve_interest_knapsack() {
+    use crate::vision::{ROI_BENCH_SLOTS, VisionPipeline};
+    use image::{DynamicImage, Rgba, RgbaImage};
+
+    let kb = KnowledgeBase::load(&project_dir());
+
+    // 1. 验证 0-OCR 备战席银星 UI 扫描 + 同皮肤颜色直方图自相似囤牌聚类
+    let (w, h) = (640u32, 360u32);
+    let mut canvas = RgbaImage::from_pixel(w, h, Rgba([14, 20, 32, 255]));
+    let paint_bench_slot =
+        |img: &mut RgbaImage, slot_idx: usize, is_two_star_silver: bool, body_rgb: [u8; 3]| {
+            let r = ROI_BENCH_SLOTS[slot_idx];
+            let x1 = (r.0 * w as f32) as u32;
+            let y1 = (r.1 * h as f32) as u32;
+            let x2 = (r.2 * w as f32) as u32;
+            let y2 = (r.3 * h as f32) as u32;
+            let head_end = y1 + (y2 - y1) * 28 / 100;
+            let star_col = if is_two_star_silver {
+                Rgba([225, 228, 235, 255]) // 银白 ★★
+            } else {
+                Rgba([188, 128, 65, 255]) // 古铜 ★
+            };
+            for y in y1..head_end {
+                for x in (x1 + 4)..(x2.saturating_sub(4)) {
+                    img.put_pixel(x, y, star_col);
+                }
+            }
+            for y in head_end..y2 {
+                for x in (x1 + 3)..(x2.saturating_sub(3)) {
+                    img.put_pixel(x, y, Rgba([body_rgb[0], body_rgb[1], body_rgb[2], 255]));
+                }
+            }
+        };
+
+    // 槽位 0: 1 只银星二星 (3张, 暗金紫皮肤) + 槽位 1: 1 只铜星一星 (1张, 同款暗金紫皮肤) + 槽位 5: 异色绿皮杂牌 (1张)
+    paint_bench_slot(&mut canvas, 0, true, [165, 70, 210]);
+    paint_bench_slot(&mut canvas, 1, false, [162, 74, 206]);
+    paint_bench_slot(&mut canvas, 5, false, [30, 195, 65]);
+
+    let dyn_img = DynamicImage::ImageRgba8(canvas);
+    let hoard_cnt = VisionPipeline::detect_bench_hoarding_zero_ocr(&dyn_img);
+    assert_eq!(
+        hoard_cnt, 4,
+        "0-OCR 应准确聚类出同皮肤 2★(3张)+1★(1张)=4张备战席囤牌，并排除异色杂牌"
+    );
+
+    // 2. 验证对手追三星四费 (10张池, 持有 6 张烬) 触发高危卡牌警报、精确计算需扣 2 张锁死，且商店现牌高亮拦截！
+    let mut tracker = MatchmakingTracker::default();
+    tracker.update_from_vision(&[("赌烬哥".into(), 68), ("路人乙".into(), 52)], None);
+
+    let mut jhin_counts = BTreeMap::new();
+    jhin_counts.insert("烬".into(), 6);
+    let jhin_units = vec![UnitInstance::new("烬", 2, BoardCellZone::BackRight)];
+    tracker.upsert_opponent_observation(&kb, Some("赌烬哥"), "4-6", &jhin_units, &jhin_counts, true);
+
+    let pred = tracker.predict_next_opponents();
+    assert_eq!(pred.denial_targets.len(), 1);
+    assert_eq!(pred.denial_targets[0].unit_name, "烬");
+    assert_eq!(pred.denial_targets[0].cost, 4);
+    assert_eq!(
+        pred.denial_targets[0].copies_you_must_hold, 2,
+        "10张池的四费卡在无其他家拿牌时需扣 2 张方可物理卡死在 8 张"
+    );
+
+    let mut board = BoardState::default();
+    board.stage = "4-6".into();
+    board.level = 8;
+    board.gold = 32;
+    board.hp = 66;
+    board.shop_cards = vec!["烬".into()];
+
+    let mut sentinel = TacticalSentinel::default();
+    let alert = sentinel
+        .evaluate_triggers(&kb, &board, &tracker, &[])
+        .expect("对手 6 张四费应立即触发三星四费高危卡牌警报");
+    assert_eq!(alert.kind, PivotTriggerKind::OpponentThreeStarDenial);
+    assert!(alert.title.contains("三星四费"));
+
+    let ledger = ScoutLedger::default();
+    let (_, _, _, _, meta_rep) = HarnessEngine::evaluate_instant_local(
+        &kb,
+        &board,
+        &ledger,
+        &tracker,
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        meta_rep.priority_hold_units.first().map(|u| u.name.as_str()),
+        Some("烬"),
+        "对手追三星四费的目标应被置顶插入持续必留清单"
+    );
+    assert!(
+        meta_rep
+            .if_then_branches
+            .first()
+            .is_some_and(|b| b.contains("商店紧急拦截") && b.contains("烬")),
+        "当商店刷出对手追三星四费目标时应首行提醒买下扣住"
+    );
+
+    // 3. 验证野怪回合 (3-7) 0-Token 留牌/卖牌吃息 0-1 背包精算 & 防卖牌资敌保护！
+    board.stage = "3-7".into();
+    board.gold = 27; // 差 3G 上 30G 利息档
+    let mut my_carry = UnitInstance::new("厄斐琉斯", 1, BoardCellZone::BackLeft);
+    my_carry.is_designated_carry = true;
+    board.ally_units = vec![my_carry];
+    // 备战席有：1费凯南(杂牌1G) + 2费俄洛伊(杂牌2G) + 4费烬(卡对手3★拦截牌4G) + 4费厄斐琉斯(我方主C听牌对子4G)
+    board.bench_units = vec![
+        "凯南".into(),
+        "俄洛伊".into(),
+        "烬".into(),
+        "厄斐琉斯".into(),
+    ];
+
+    let pve_decision = EconomyEngine::evaluate_pve_interest(
+        &kb,
+        &board,
+        &["厄斐琉斯".into()],
+        &["烬".into()],
+    )
+    .expect("3-7 野怪回合应输出 0-Token 理财决策");
+    assert_eq!(pve_decision.next_interest_tier, 30);
+    assert_eq!(pve_decision.sell_units.len(), 2);
+    assert!(pve_decision.sell_units.iter().any(|s| s.starts_with("凯南")));
+    assert!(pve_decision.sell_units.iter().any(|s| s.starts_with("俄洛伊")));
+    assert!(
+        !pve_decision.sell_units.iter().any(|s| s.starts_with("烬")),
+        "绝不可为了凑利息卖掉正在卡对手三星四费的拦截牌"
+    );
+    assert!(
+        !pve_decision
+            .sell_units
+            .iter()
+            .any(|s| s.starts_with("厄斐琉斯")),
+        "绝不可卖掉我方主C听牌对子"
+    );
+
+    // 验证卖杂牌不够整十时的“等野怪法球爆钱”防呆提示，以及进 4-1 PVP 回合后自动静默隐藏
+    board.gold = 22; // 差 8G 到 30G，可卖杂牌凯南+瑟提仅值 3G
+    let wait_orb = EconomyEngine::evaluate_pve_interest(
+        &kb,
+        &board,
+        &["厄斐琉斯".into()],
+        &["烬".into()],
+    )
+    .unwrap();
+    assert!(wait_orb.sell_units.is_empty());
+    assert!(wait_orb.headline.contains("等野怪爆球"));
+
+    board.stage = "4-1".into();
+    assert!(EconomyEngine::evaluate_pve_interest(&kb, &board, &[], &[]).is_none());
+}

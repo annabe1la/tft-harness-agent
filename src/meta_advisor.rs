@@ -139,7 +139,7 @@ impl MetaAdvisor {
             user_asking_bailout,
         );
 
-        // 5. 构建跨回合持续留牌头像与目标装备清单
+        // 5. 构建跨回合持续留牌头像与目标装备清单（含置顶拦截对手三星四费/五费的必扣牌）
         let priority_hold_units = Self::build_priority_hold_list(
             kb,
             board,
@@ -147,6 +147,7 @@ impl MetaAdvisor {
             three_star,
             &bailout_plan,
             &top_recommendations,
+            next_opp,
         );
 
         // 6. 裁决核心解惑结论 / 首要战略方向
@@ -407,6 +408,7 @@ impl MetaAdvisor {
         None
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_priority_hold_list(
         kb: &KnowledgeBase,
         board: &BoardState,
@@ -414,9 +416,22 @@ impl MetaAdvisor {
         three_star: Option<&ThreeStarReport>,
         bailout: &BailoutPivotPlan,
         top_refs: &[RankedDeckRecommendation],
+        next_opp: &NextOpponentPrediction,
     ) -> Vec<PriorityHoldUnit> {
         let mut list: Vec<PriorityHoldUnit> = Vec::new();
         let mut seen = BTreeSet::new();
+
+        // 0. 最高防线：若有存活对手正在冲三星四费/五费/七费，置顶插入【🚨必卡对手3★】拦截牌头像！
+        for dt in &next_opp.denial_targets {
+            if seen.insert(dt.unit_name.clone()) {
+                list.push(PriorityHoldUnit {
+                    name: dt.unit_name.clone(),
+                    cost: dt.cost,
+                    role_tag: format!("🚨卡3★(扣{}张)", dt.copies_you_must_hold),
+                    recommended_items: Vec::new(),
+                });
+            }
+        }
 
         // 1. 若有活跃未死卡的三星高费目标，置顶
         if let Some(rep) = three_star
@@ -663,14 +678,25 @@ impl MetaAdvisor {
     ) -> Vec<String> {
         let mut branches = Vec::new();
 
+        // 分支 0：商店当场刷出了对手正在追三星四费/五费的目标牌 -> 首行立刻高亮拦截！
+        for dt in &next_opp.denial_targets {
+            if board.shop_cards.contains(&dt.unit_name) {
+                branches.push(format!(
+                    "【🛑商店紧急拦截】当前商店刷出了【{}】！请立即买下扣在备战席（需扣{}张），物理卡死【{}】的三星{}费！",
+                    dt.unit_name, dt.copies_you_must_hold, dt.opponent_name, dt.cost
+                ));
+            }
+        }
+
         // 分支 1：运气不好 D 不到 Key 牌的平替止损预案（永远保底给出！）
         branches.push(format!("【非酋D不到牌预案】{}", bailout.advice));
 
         // 分支 2：天胡白嫖或对手卡牌预警
+        if let Some(denial) = next_opp.denial_hold_alerts.first() {
+            branches.push(format!("【🚨紧急卡牌防守】{denial}"));
+        }
         if let Some(hr) = highroll_tip {
             branches.push(format!("【天胡变阵机会】{hr}"));
-        } else if let Some(denial) = next_opp.denial_hold_alerts.first() {
-            branches.push(format!("【紧急卡牌防守】{denial}"));
         }
 
         // 分支 3：掉血容错或同行/追三应变

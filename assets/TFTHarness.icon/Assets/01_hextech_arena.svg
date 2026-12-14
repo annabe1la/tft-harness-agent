@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="hexGlow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#0284C7" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.0"/>
+    </radialGradient>
+    <linearGradient id="ringCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#0EA5E9" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.55"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 海克斯核心能量场光晕 -->
+  <circle cx="512" cy="512" r="450" fill="url(#hexGlow)"/>
+
+  <!-- 战术视觉扫描罗盘外环 -->
+  <circle cx="512" cy="512" r="418" fill="none" stroke="url(#ringCyan)" stroke-width="6"/>
+  <circle cx="512" cy="512" r="392" fill="none" stroke="#38BDF8" stroke-opacity="0.24" stroke-width="3" stroke-dasharray="18 14"/>
+
+  <!-- 四向海克斯战术准星刻度 -->
+  <g stroke="#7DD3FC" stroke-opacity="0.75" stroke-width="8" stroke-linecap="round">
+    <line x1="512" y1="68" x2="512" y2="112"/>
+    <line x1="512" y1="912" x2="512" y2="956"/>
+    <line x1="68" y1="512" x2="112" y2="512"/>
+    <line x1="912" y1="512" x2="956" y2="512"/>
+  </g>
+  <g stroke="#FBBF24" stroke-opacity="0.58" stroke-width="6" stroke-linecap="round">
+    <line x1="205" y1="205" x2="233" y2="233"/>
+    <line x1="819" y1="205" x2="791" y2="233"/>
+    <line x1="205" y1="819" x2="233" y2="791"/>
+    <line x1="819" y1="819" x2="791" y2="791"/>
+  </g>
+
+  <!-- 云顶之弈 7 格蜂窝正六边形棋盘底纹 -->
+  <g fill="#0EA5E9" fill-opacity="0.09" stroke="#38BDF8" stroke-opacity="0.54" stroke-width="5.5" stroke-linejoin="round">
+    <!-- 中心格 -->
+    <polygon points="512,412 598.6,462 598.6,562 512,612 425.4,562 425.4,462"/>
+    <!-- 上左 & 上右 -->
+    <polygon points="425.4,262 512,312 512,412 425.4,462 338.8,412 338.8,312"/>
+    <polygon points="598.6,262 685.2,312 685.2,412 598.6,462 512,412 512,312"/>
+    <!-- 左 & 右 -->
+    <polygon points="338.8,412 425.4,462 425.4,562 338.8,612 252.2,562 252.2,462"/>
+    <polygon points="685.2,412 771.8,462 771.8,562 685.2,612 598.6,562 598.6,462"/>
+    <!-- 下左 & 下右 -->
+    <polygon points="425.4,562 512,612 512,712 425.4,762 338.8,712 338.8,612"/>
+    <polygon points="598.6,562 685.2,612 685.2,712 598.6,762 512,712 512,612"/>
+  </g>
+</svg>

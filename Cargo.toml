@@ -1,6 +1,6 @@
 [package]
 name = "tft-harness-agent"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "First-principles TFT tactical simulator, 3-star 5/7-cost calculator, and Harness2 native CPUI agent"
 
@@ -23,3 +23,6 @@ windows = { version = "0.62", features = [
     "Media_Ocr",
     "Storage_Streams",
 ] }
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource = "0.1"

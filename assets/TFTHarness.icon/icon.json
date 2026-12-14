@@ -1,0 +1,76 @@
+{
+  "fill" : {
+    "linear-gradient" : [
+      "srgb:0.06275,0.14510,0.28235,1.00000",
+      "srgb:0.01961,0.03922,0.08235,1.00000"
+    ]
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "03_golden_crown_core.svg",
+          "name" : "Golden 3-Star Crown"
+        }
+      ],
+      "lighting" : "individual",
+      "name" : "Crown Emblem",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.72
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.15
+      }
+    },
+    {
+      "blur-material" : 0.18,
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "02_hextech_shield.svg",
+          "name" : "Liquid Glass Shield"
+        }
+      ],
+      "lighting" : "combined",
+      "name" : "Hextech Shield",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.58
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.34
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "01_hextech_arena.svg",
+          "name" : "Hextech Board Grid"
+        }
+      ],
+      "name" : "Board Aura",
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0
+      },
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}

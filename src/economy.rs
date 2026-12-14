@@ -60,6 +60,18 @@ pub struct ContestedPoolAlert {
     pub advice: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PveInterestDecision {
+    pub stage: String,
+    pub current_gold: i32,
+    pub next_interest_tier: i32,
+    pub gold_gap: i32,
+    pub headline: String,
+    pub sell_units: Vec<String>,
+    pub locked_keep_units: Vec<String>,
+    pub detail_advice: String,
+}
+
 pub struct EconomyEngine;
 
 impl EconomyEngine {
@@ -633,6 +645,294 @@ impl EconomyEngine {
             .filter(|n| kb.get_champion(n).map(|c| c.cost >= 5).unwrap_or(false))
             .min_by_key(|n| ledger.get_count(n))
             .cloned()
+    }
+
+    /// 判断是否为野怪回合（排除未进局默认初始态 1-1，仅在实际野怪回合激活 0-Token 理财条）
+    pub fn is_pve_stage(stage: &str) -> bool {
+        matches!(
+            stage.trim(),
+            "1-2" | "1-3" | "1-4" | "2-7" | "3-7" | "4-7" | "5-7" | "6-7"
+        )
+    }
+
+    /// 野怪回合 0-Token 留牌 vs 卖牌凑整十利息 0-1 背包精算器（全程纯本地数学求解，不调大模型 API）：
+    /// 综合考量 [跨整十档位复利终值] vs [单卡重抽期望损耗] + [防卖牌资敌保护(严禁卖卡对手三星4/5/7费的拦截牌)] + [等野怪法球爆钱防呆]
+    pub fn evaluate_pve_interest(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        playbook_holds: &[String],
+        denial_lock_units: &[String],
+    ) -> Option<PveInterestDecision> {
+        let stage = board.stage.trim();
+        if !Self::is_pve_stage(stage) {
+            return None;
+        }
+
+        let gold = board.gold.max(0);
+        // 汇总本轮禁卖白名单展示摘要
+        let owned = board.owned_unit_copies();
+
+        if gold >= 50 {
+            let mut keeps = Vec::new();
+            for d in denial_lock_units {
+                keeps.push(format!("{d}(卡对手3★)"));
+            }
+            for h in playbook_holds.iter().take(3) {
+                if !keeps.iter().any(|k| k.starts_with(h)) {
+                    keeps.push(h.clone());
+                }
+            }
+            return Some(PveInterestDecision {
+                stage: stage.to_string(),
+                current_gold: gold,
+                next_interest_tier: 50,
+                gold_gap: 0,
+                headline: format!("💰 野怪理财 ({stage}) · 已满 50G 封顶利息，严禁乱卖备战席"),
+                sell_units: Vec::new(),
+                locked_keep_units: keeps,
+                detail_advice: "当前已稳吃 +5G 满额利息：请保留全部对子、体系过渡牌及卡对手三星四费/五费的拦截牌，还可用余钱白嫖商店体系卡。".into(),
+            });
+        }
+
+        let next_tier = (((gold / 10) + 1) * 10).min(50);
+        let gap = next_tier - gold;
+
+        // 阶段复利终值系数：前期早进一档整十滚雪球复利价值 ~2.1G，3-7 中期 ~1.5G，4-7+ 后期 1.0G
+        let stage_major = stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
+        let compound_interest_val: f32 = match stage_major {
+            1 | 2 => 2.1,
+            3 => 1.5,
+            _ => 1.05,
+        };
+
+        // 若已知备战席具体卡牌列表，对每张备战席卡牌计算 (卖价 sell_gold, 重抽期望损耗 expected_loss, 是否绝对禁卖)
+        if !board.bench_units.is_empty() {
+            struct BenchItem {
+                name: String,
+                sell_val: i32,
+                loss_score: f32,
+                hard_locked: bool,
+                reason: &'static str,
+            }
+
+            let mut items = Vec::with_capacity(board.bench_units.len());
+            for uname in &board.bench_units {
+                let cost = kb.get_champion(uname).map(|c| c.cost).unwrap_or(1) as i32;
+                let copies_total = owned.get(uname).copied().unwrap_or(1);
+                let tier_odd = kb.get_shop_odd(board.level.max(2), cost as u8);
+                let on_board_carry = board
+                    .ally_units
+                    .iter()
+                    .any(|u| &u.name == uname && (u.is_designated_carry || !u.items.is_empty()));
+
+                let is_denial = denial_lock_units.iter().any(|d| d == uname);
+                let is_three_star_target = !board.target_three_star.is_empty() && &board.target_three_star == uname;
+                let is_rare_high_cost = cost >= 4 && tier_odd <= 0.12;
+                let is_in_playbook = playbook_holds.iter().any(|h| h == uname);
+                let is_pair = copies_total == 2 || copies_total == 5 || copies_total >= 7;
+
+                let (loss_score, hard_locked, reason) = if is_denial {
+                    (99.0, true, "卡对手3★防资敌")
+                } else if is_three_star_target {
+                    (50.0, true, "本命追3★核心")
+                } else if on_board_carry && is_pair {
+                    (18.0, true, "主C听牌对子")
+                } else if is_rare_high_cost && (is_in_playbook || cost >= 5) {
+                    (12.0, true, "越级白嫖Key牌")
+                } else if is_in_playbook && is_pair {
+                    (3.2, false, "体系听牌对子")
+                } else if is_in_playbook {
+                    (1.45, false, "体系挂件")
+                } else if is_pair && stage_major >= 3 {
+                    (1.65, false, "过渡对子")
+                } else if is_pair {
+                    // 1-4 / 2-7 前期普通非主C对子，若能换来跨档复利可割爱
+                    (1.15, false, "前期散对")
+                } else {
+                    (0.15 + (cost as f32) * 0.06, false, "非体系散卡")
+                };
+
+                items.push(BenchItem {
+                    name: uname.clone(),
+                    sell_val: cost.max(1),
+                    loss_score,
+                    hard_locked,
+                    reason,
+                });
+            }
+
+            let mut locked_keep_units = Vec::new();
+            for it in &items {
+                if it.hard_locked || it.loss_score >= compound_interest_val {
+                    let tag = format!("{}({})", it.name, it.reason);
+                    if !locked_keep_units.contains(&tag) {
+                        locked_keep_units.push(tag);
+                    }
+                }
+            }
+
+            // 筛选允许出售的候选牌（排除绝对禁卖牌），用子集枚举找【能跨过整十档位且净收益 > 0】的最优卖牌组合！
+            let sellable_indices: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| !it.hard_locked)
+                .map(|(i, _)| i)
+                .take(12)
+                .collect();
+
+            let max_sellable_gold: i32 = sellable_indices.iter().map(|&i| items[i].sell_val).sum();
+
+            if max_sellable_gold < gap {
+                // 即使把所有非禁卖牌全卖光也凑不够下一档整十！
+                return Some(PveInterestDecision {
+                    stage: stage.to_string(),
+                    current_gold: gold,
+                    next_interest_tier: next_tier,
+                    gold_gap: gap,
+                    headline: format!(
+                        "⏳ 野怪理财 ({stage}) · 当前 {gold}G (差 {gap}G 到 {next_tier}G) → 先别卖牌，等野怪爆球！"
+                    ),
+                    sell_units: Vec::new(),
+                    locked_keep_units,
+                    detail_advice: format!(
+                        "备战席可卖非核心牌总值仅 {max_sellable_gold}G，现在卖光也凑不够 {next_tier}G！请先一张不卖打完野怪，看蓝色/金色战利品法球是否掉落 ≥{}G 金币，掉够后再秒卖杂牌卡 {next_tier}G（严禁卖禁卖名单卡牌）。",
+                        gap - max_sellable_gold
+                    ),
+                });
+            }
+
+            // 枚举子集寻找【跨越多档或跨下一档整十】中 (获得复利总价值 - 重抽期望总损耗) 最大的方案
+            let n = sellable_indices.len();
+            let mut best_net_gain = 0.0f32;
+            let mut best_mask: usize = 0;
+            let mut best_reached_tier = (gold / 10) * 10;
+
+            for mask in 1..(1usize << n) {
+                let mut sum_gold = 0i32;
+                let mut sum_loss = 0.0f32;
+                for (bit, &orig_idx) in sellable_indices.iter().enumerate() {
+                    if (mask & (1 << bit)) != 0 {
+                        sum_gold += items[orig_idx].sell_val;
+                        sum_loss += items[orig_idx].loss_score;
+                    }
+                }
+                let new_total = (gold + sum_gold).min(50);
+                let tiers_gained = (new_total / 10) - (gold / 10);
+                if tiers_gained <= 0 {
+                    continue;
+                }
+                let gain = (tiers_gained as f32) * compound_interest_val;
+                // 轻微偏好少卖多余的牌（保留溢出的 0.02 容错）
+                let net = gain - sum_loss - (sum_gold as f32 * 0.01);
+                if net > best_net_gain {
+                    best_net_gain = net;
+                    best_mask = mask;
+                    best_reached_tier = (new_total / 10) * 10;
+                }
+            }
+
+            if best_mask != 0 {
+                let mut to_sell = Vec::new();
+                let mut sell_sum = 0i32;
+                for (bit, &orig_idx) in sellable_indices.iter().enumerate() {
+                    if (best_mask & (1 << bit)) != 0 {
+                        to_sell.push(format!("{}({}G)", items[orig_idx].name, items[orig_idx].sell_val));
+                        sell_sum += items[orig_idx].sell_val;
+                    }
+                }
+                let tiers_up = (best_reached_tier / 10) - (gold / 10);
+                return Some(PveInterestDecision {
+                    stage: stage.to_string(),
+                    current_gold: gold,
+                    next_interest_tier: best_reached_tier,
+                    gold_gap: gap,
+                    headline: format!(
+                        "💰 野怪理财 ({stage}) · 卖 {} 张杂牌凑 {best_reached_tier}G (多吃 +{tiers_up}G 利息)",
+                        to_sell.len()
+                    ),
+                    sell_units: to_sell.clone(),
+                    locked_keep_units: locked_keep_units.clone(),
+                    detail_advice: format!(
+                        "当前 {gold}G → 若最后一只野怪法球未爆够金币，请卖掉【{}】(+{sell_sum}G) 精准卡上 {best_reached_tier}G 利息线！{}",
+                        to_sell.join(" + "),
+                        if locked_keep_units.is_empty() {
+                            String::new()
+                        } else {
+                            format!("锁死【{}】切勿出售！", locked_keep_units.join(" / "))
+                        }
+                    ),
+                });
+            } else {
+                // 虽然卖体系对子能凑够钱，但重抽期望亏损 > 1G 利息收益 -> 宁少吃 1 块利息也全留！
+                return Some(PveInterestDecision {
+                    stage: stage.to_string(),
+                    current_gold: gold,
+                    next_interest_tier: next_tier,
+                    gold_gap: gap,
+                    headline: format!(
+                        "🛡️ 野怪理财 ({stage}) · 锁死核心留牌，切勿贪 1G 利息卖对子/拦截牌"
+                    ),
+                    sell_units: Vec::new(),
+                    locked_keep_units: locked_keep_units.clone(),
+                    detail_advice: format!(
+                        "当前 {gold}G 距 {next_tier}G 差 {gap}G，但备战席均为高价值留牌【{}】（卖掉重抽期望亏损远大于 1G 利息），除非野怪法球直接爆出 ≥{gap}G 金币，否则建议全留保质量/防资敌！",
+                        locked_keep_units.join(" / ")
+                    ),
+                });
+            }
+        }
+
+        // 实机 3D 备战席未显式列出单卡名时的零幻觉防呆模式（基于精确金币余数 + 剧本禁卖白名单 + 等法球铁律）
+        let mut must_keep = Vec::new();
+        for d in denial_lock_units {
+            must_keep.push(format!("{d}(🚨卡对手3★禁卖)"));
+        }
+        for h in playbook_holds.iter().take(4) {
+            if !must_keep.iter().any(|x| x.starts_with(h)) {
+                must_keep.push(h.clone());
+            }
+        }
+
+        let (headline, detail) = if gap <= 3 {
+            (
+                format!(
+                    "💰 野怪理财 ({stage}) · 当前 {gold}G 仅差 {gap}G 上 {next_tier}G (+1G利息黄金区)"
+                ),
+                format!(
+                    "先打野怪看最后法球是否掉钱；若打完仍差 ≤{gap}G，果断卖掉备战席非体系散卡凑满 {next_tier}G（此阶段跨档复利价值 ~{compound_interest_val:.1}G）！{}",
+                    if must_keep.is_empty() {
+                        "场上主C听牌对子切勿拆卖。".to_string()
+                    } else {
+                        format!("严禁卖白名单【{}】！", must_keep.join(" / "))
+                    }
+                ),
+            )
+        } else {
+            (
+                format!(
+                    "⏳ 野怪理财 ({stage}) · 当前 {gold}G 差 {gap}G 到 {next_tier}G → 等爆完法球再决定"
+                ),
+                format!(
+                    "缺口较大({gap}G)：切勿开打前盲目卖空备战席对子！先留牌打死最后一只野怪，若蓝色/金色法球爆出金币使缺口缩至可由无用散卡补齐再秒卖卡 {next_tier}G，凑不够则全留保下阶段提星。{}",
+                    if must_keep.is_empty() {
+                        String::new()
+                    } else {
+                        format!("禁卖核心：【{}】。", must_keep.join(" / "))
+                    }
+                ),
+            )
+        };
+
+        Some(PveInterestDecision {
+            stage: stage.to_string(),
+            current_gold: gold,
+            next_interest_tier: next_tier,
+            gold_gap: gap,
+            headline,
+            sell_units: Vec::new(),
+            locked_keep_units: must_keep,
+            detail_advice: detail,
+        })
     }
 
     fn calc_expected_rolls(tier_odd: f64, shop_slots: usize, target_rem: i32, tier_rem: i32, need_m: i32) -> f64 {

@@ -550,3 +550,320 @@ fn test_zero_ocr_bench_hoard_four_cost_denial_and_pve_interest_knapsack() {
     board.stage = "4-1".into();
     assert!(EconomyEngine::evaluate_pve_interest(&kb, &board, &[], &[]).is_none());
 }
+
+#[test]
+fn test_version_driven_xp_modifiers_janna_encounter_and_dehardcoding() {
+    use crate::kb::BenchXpConstraint;
+
+    let kb = KnowledgeBase::load_season(&project_dir(), "2026.S19");
+    let kb_revival = KnowledgeBase::load_season(&project_dir(), "Revival.Standard");
+
+    // 1. 零硬编码海克斯自动编译校验
+    let lvl_up = kb
+        .xp_modifiers
+        .get("升级咯！")
+        .expect("应从 augments.json 自动提取《升级咯！》");
+    assert_eq!(lvl_up.extra_buy_xp, 2);
+
+    let hustle = kb
+        .xp_modifiers
+        .get("上进心")
+        .expect("应从 augments.json 自动提取《上进心》");
+    assert_eq!(hustle.buy_gold_discount, 1);
+
+    let clear_mind = kb
+        .xp_modifiers
+        .get("清晰头脑")
+        .expect("应从 augments.json 自动提取《清晰头脑》");
+    assert_eq!(clear_mind.passive_xp_win, 3);
+    assert_eq!(clear_mind.bench_constraint, BenchXpConstraint::EmptyBench);
+
+    let cluttered = kb
+        .xp_modifiers
+        .get("纷乱头脑")
+        .expect("应从 augments.json 自动提取《纷乱头脑》");
+    assert_eq!(cluttered.passive_xp_win, 3);
+    assert_eq!(cluttered.bench_constraint, BenchXpConstraint::FullBench);
+
+    let patient = kb
+        .xp_modifiers
+        .get("耐心学习")
+        .expect("应从 augments.json 自动提取《耐心学习》");
+    assert_eq!((patient.passive_xp_win, patient.passive_xp_loss), (2, 3));
+
+    assert!(
+        !kb.xp_modifiers.contains_key("银汤匙") && !kb.xp_modifiers.contains_key("知识下载"),
+        "一次性给经验的符文绝不应误判为每回合持续经验斜率"
+    );
+
+    // 2. 叠加【风女奇遇】(+2XP/回合) + 【升级咯！】(4G=6XP) 物理求解校验
+    let mut board = BoardState::default();
+    board.stage = "3-5".into();
+    board.level = 7;
+    board.gold = 34; // 尾数 4G 够按一次 F 且不破 30G 利息档
+    board.xp_to_next_level_gold = 36;
+    board.active_xp_encounters = vec!["janna_tailwind".into()];
+    board.active_augments = vec!["升级咯".into()]; // 测试省略感叹号的容错匹配
+
+    let dyn_xp = EconomyEngine::resolve_xp_dynamics(&kb, &board);
+    assert_eq!(dyn_xp.passive_xp_per_round, 4);
+    assert_eq!(dyn_xp.buy_gold_cost, 4);
+    assert_eq!(dyn_xp.buy_xp_gain, 6);
+    assert_eq!(dyn_xp.gold_to_buy_xp(36), 24, "36XP 在 4G=6XP 汇率下仅需 24G");
+    assert_eq!(
+        dyn_xp.net_gold_after_rounds(36, 3, 0),
+        16,
+        "等3轮风女奇遇免费涨12XP余24XP，配升级咯仅需按4次F花16G"
+    );
+    assert!(dyn_xp.forbid_buy_xp_now(4), "风女奇遇下差 4XP 下轮即可免费自动升级，应禁按 F");
+    assert!(
+        dyn_xp.can_pre_level_without_interest_loss(34, 9),
+        "34G 差 9XP 时花 4G 按一次 F(+6XP) 余 3XP <= 4XP，下轮免费升且保住 30G 利息"
+    );
+
+    // 3. 跨大版本规则独立隔离 & 去硬编码最优搜牌等级与词干映射校验
+    assert_eq!(kb.level_xp_threshold(8), 48);
+    assert_eq!(kb_revival.level_xp_threshold(8), 56);
+    assert!(kb_revival.season_rules.xp_rules.season_encounters.is_empty());
+    assert!(kb_revival.season_rules.dynamic_roster_traits.is_empty());
+
+    assert_eq!(EconomyEngine::optimal_roll_level(&kb, 1), 4);
+    assert_eq!(EconomyEngine::optimal_roll_level(&kb, 2), 6);
+    assert_eq!(EconomyEngine::optimal_roll_level(&kb, 3), 7);
+    assert_eq!(EconomyEngine::optimal_roll_level(&kb, 4), 8);
+    assert_eq!(EconomyEngine::optimal_roll_level(&kb, 5), 9);
+    assert_eq!(kb.translate_en_champion("da_akali_truedamage19"), "阿卡丽");
+}
+
+#[test]
+fn test_dynamic_ensemble_roster_solver_sona_pulse_physics_and_not_in_game_gate() {
+    use crate::unit_compare::UnitCompareEngine;
+    use crate::vision::VisionPipeline;
+    use image::{DynamicImage, Rgba, RgbaImage};
+
+    let kb = KnowledgeBase::load_season(&project_dir(), "2026.S19");
+
+    // 1. 验证本局【合奏】随机 6 名成员注入后，现场生成无公式最大羁绊重叠拼阵与高频叠层司机
+    let sample_roster: Vec<String> = kb
+        .champions
+        .iter()
+        .filter(|c| c.cost <= 3)
+        .step_by(7)
+        .take(6)
+        .map(|c| c.name.clone())
+        .collect();
+    assert_eq!(sample_roster.len(), 6);
+
+    let plan = kb
+        .solve_dynamic_roster_plan("合奏", &sample_roster)
+        .expect("应现场算出本局专属 3 合奏无公式过渡核与外部桥梁卡");
+    assert_eq!(plan.best_core_units.len(), 3);
+    assert!(
+        plan.best_backline_driver.is_some() || plan.best_frontline_driver.is_some(),
+        "应评出高频伤害交互带装人"
+    );
+
+    let mut board = BoardState::default();
+    board.stage = "3-2".into();
+    board.level = 6;
+    board.gold = 32;
+    board.active_xp_encounters = vec!["janna_tailwind".into()];
+    board
+        .match_dynamic_traits
+        .insert("合奏".into(), sample_roster.clone());
+    board.dynamic_trait_proc_counts.insert("合奏".into(), 14);
+
+    let matchup = CombatSimulator::simulate_matchup(&kb, &board);
+    let quests = QuestSolver::solve_active_quests(&kb, &board, &matchup);
+    assert!(
+        quests
+            .iter()
+            .any(|q| q.quest_title.contains("合奏") && q.solver_recommendations.iter().any(|r| r.contains("娑娜"))),
+        "QuestSolver 应输出本局合奏无公式拼阵与娑娜 20 层解锁联动指引"
+    );
+
+    // 2. 验证 7 费【娑娜】“无法攻击每3秒脉冲 + 额外攻击/攻速转法强”通用语义物理建模
+    let sona_champ = kb.get_champion("娑娜").expect("S19 知识库应包含 7 费娑娜");
+    let (pulse_opt, conv_ad_as) = UnitCompareEngine::detect_special_caster_physics(&kb, sona_champ);
+    assert_eq!(pulse_opt, Some(3.0));
+    assert!(conv_ad_as);
+
+    let sona_naked = UnitCompareEngine::evaluate_unit(&kb, "娑娜", 2, &BTreeMap::new(), &[]).unwrap();
+    assert_eq!(sona_naked.auto_attack_dps, 0.0, "娑娜无法普攻，普攻 DPS 应为 0");
+    let sona_ad_as_items = UnitCompareEngine::evaluate_unit(
+        &kb,
+        "娑娜",
+        2,
+        &BTreeMap::new(),
+        &["鬼索的狂暴之刃".into(), "死亡之刃".into()],
+    )
+    .unwrap();
+    assert!(
+        sona_ad_as_items.final_ap > sona_naked.final_ap + 70.0
+            && sona_ad_as_items.cycle_dps > sona_naked.cycle_dps * 1.5,
+        "娑娜穿戴攻速与攻击力装备时应全额转化为高额法术强度提升脉冲技能秒伤"
+    );
+
+    // 3. 验证未启动游戏/非局内桌面画面被 HUD 双重门禁 100% 阻断且绝不污染 BoardState
+    let white_webpage = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1280, 720, Rgba([248, 249, 250, 255])));
+    assert!(!VisionPipeline::verify_in_game_hud_geometry(&white_webpage));
+
+    let mut clean_board = BoardState::default();
+    let ext = VisionPipeline::extract_main_board(&project_dir(), &kb, &white_webpage, &mut clean_board);
+    assert!(!ext.is_valid_in_game_hud);
+    assert!(clean_board.ally_units.is_empty() && clean_board.shop_cards.is_empty());
+}
+
+#[test]
+fn test_v08_tft_window_match_ocr_atlas_sse_stream_and_game_over_clear() {
+    use crate::app::parse_ai_trigger_hotkey;
+    use crate::config::{AppConfig, normalize_ai_trigger_hotkey};
+    use crate::llm::{LlmClient, SseLineEvent};
+    use crate::vision::{ATLAS_SLOT_COUNT, ATLAS_SLOT_STRIDE, VisionPipeline};
+    use image::{DynamicImage, Rgba, RgbaImage};
+    use std::collections::BTreeSet;
+
+    // 1. 验证国服窗口模式默认配置为 "TFT" + 后台 0-Token 实时监控 (pivot_trigger_mode = 0) + 按键触发 AI ("Alt+1" / "F8" / "F9" / "Alt+`")
+    let default_cfg = AppConfig::default();
+    assert_eq!(default_cfg.capture.source_type, "window");
+    assert_eq!(default_cfg.capture.window_keyword, "TFT");
+    assert_eq!(default_cfg.pivot_trigger_mode, 0);
+    assert_eq!(default_cfg.ai_trigger_hotkey, "Alt+1");
+
+    assert_eq!(normalize_ai_trigger_hotkey("f8"), "F8");
+    assert_eq!(normalize_ai_trigger_hotkey("F9"), "F9");
+    assert_eq!(normalize_ai_trigger_hotkey("alt+`"), "Alt+`");
+    assert_eq!(normalize_ai_trigger_hotkey("invalid_key"), "Alt+1");
+
+    let hk_ids: BTreeSet<u32> = ["Alt+1", "F8", "F9", "Alt+`"]
+        .into_iter()
+        .map(|p| parse_ai_trigger_hotkey(p).id())
+        .collect();
+    assert_eq!(hk_ids.len(), 4, "4 组候选 AI 触发快捷键应各自映射为唯一全局热键 ID");
+
+    // 2. 验证国服 "TFT" 窗口精准最高分命中，且绝对排除自身悬浮窗/浏览器/WeGame大厅
+    assert_eq!(
+        VisionPipeline::score_game_window_match("TFT", "League of Legends.exe", "TFT"),
+        100
+    );
+    assert_eq!(
+        VisionPipeline::score_game_window_match("League of Legends (TM) Client", "League of Legends.exe", "TFT"),
+        95
+    );
+    assert_eq!(
+        VisionPipeline::score_game_window_match("TFT Harness² — Playbook HUD", "tft-harness-agent.exe", "TFT"),
+        0,
+        "绝不可误抓本助手自身窗口"
+    );
+    assert_eq!(
+        VisionPipeline::score_game_window_match("TFT OP.GG 攻略", "chrome.exe", "TFT"),
+        0,
+        "绝不可误抓标题含 TFT 的浏览器标签页"
+    );
+    assert_eq!(
+        VisionPipeline::score_game_window_match("英雄联盟", "WeGame.exe", "TFT"),
+        0,
+        "绝不可误抓 WeGame 启动器大厅"
+    );
+
+    // 3. 验证黑屏帧检测、12槽位3x放大单次拼图 OCR 归位及游戏结束结算检测
+    let black_rgba = RgbaImage::from_pixel(1280, 720, Rgba([0, 0, 0, 255]));
+    assert!(VisionPipeline::is_rgba_black_frame(&black_rgba));
+
+    let mut game_rgba = RgbaImage::from_pixel(1280, 720, Rgba([28, 36, 52, 255]));
+    game_rgba.put_pixel(600, 340, Rgba([230, 195, 90, 255]));
+    assert!(!VisionPipeline::is_rgba_black_frame(&game_rgba));
+
+    let dyn_game = DynamicImage::ImageRgba8(game_rgba);
+    let atlas = VisionPipeline::build_hud_ocr_atlas(&dyn_game);
+    assert_eq!(
+        atlas.dimensions(),
+        (560, ATLAS_SLOT_STRIDE * ATLAS_SLOT_COUNT as u32)
+    );
+
+    let mock_ocr_lines = vec![
+        (36.0, "3-2".to_string()),
+        (96.0 + 40.0, "34".to_string()),
+        (96.0 * 2.0 + 42.0, "6".to_string()),
+        (96.0 * 3.0 + 38.0, "12/24".to_string()),
+        (96.0 * 4.0 + 40.0, "86".to_string()),
+        (96.0 * 6.0 + 44.0, "厄斐琉斯".to_string()),
+        (96.0 * 11.0 + 48.0, "退出游戏".to_string()),
+    ];
+    let slots = VisionPipeline::assign_atlas_lines_to_slots(&mock_ocr_lines);
+    assert_eq!(slots[0], "3-2");
+    assert_eq!(slots[1], "34");
+    assert_eq!(slots[2], "6");
+    assert_eq!(slots[3], "12/24");
+    assert_eq!(slots[4], "86");
+    assert_eq!(slots[6], "厄斐琉斯");
+    assert!(VisionPipeline::detect_game_over_text(&slots[11]));
+    assert!(VisionPipeline::detect_game_over_text("恭喜获得 第1名 离开游戏"));
+    assert!(!VisionPipeline::detect_game_over_text("阶段 4-2 商店刷新"));
+
+    // 4. 验证 OpenAI o1/o3/o4/gpt-5 推理模型 temperature 兼容过滤与 SSE 流式帧解析
+    assert!(LlmClient::supports_custom_temperature("gpt-4o-mini"));
+    assert!(LlmClient::supports_custom_temperature("gpt-4.1-mini"));
+    assert!(!LlmClient::supports_custom_temperature("o3-mini"));
+    assert!(!LlmClient::supports_custom_temperature("o4-mini"));
+    assert!(!LlmClient::supports_custom_temperature("gpt-5"));
+    assert!(!LlmClient::supports_custom_temperature("gpt-5-mini"));
+
+    assert_eq!(
+        LlmClient::parse_sse_data_line(r#"data: {"choices":[{"delta":{"content":"▶ 立刻买下厄斐琉斯"}}]}"#),
+        SseLineEvent::Delta("▶ 立刻买下厄斐琉斯".into())
+    );
+    assert_eq!(
+        LlmClient::parse_sse_data_line("data: [DONE]"),
+        SseLineEvent::Done
+    );
+    assert_eq!(
+        LlmClient::parse_sse_data_line(": keep-alive"),
+        SseLineEvent::Ignore
+    );
+
+    // 5. 验证 0ms 本地即时战术包、商店现牌命中高亮与流式极速提示词生成
+    let kb = KnowledgeBase::load(&project_dir());
+    let mut board = BoardState::default();
+    board.stage = "4-2".into();
+    board.level = 8;
+    board.gold = 42;
+    board.hp = 74;
+    let mut carry = UnitInstance::new("厄斐琉斯", 1, BoardCellZone::BackRight);
+    carry.is_designated_carry = true;
+    board.ally_units = vec![carry];
+    board.shop_cards = vec!["厄斐琉斯".into()];
+
+    let ledger = ScoutLedger::default();
+    let tracker = MatchmakingTracker::default();
+    let bundle = HarnessEngine::build_instant_bundle(
+        &kb,
+        &board,
+        &ledger,
+        &tracker,
+        &BTreeMap::new(),
+        None,
+        Some("现在该搜牌还是拉9人口？"),
+    );
+    assert_eq!(
+        bundle.advice.asked_question.as_deref(),
+        Some("现在该搜牌还是拉9人口？")
+    );
+    let instant_reply = HarnessEngine::format_instant_local_reply(
+        &board,
+        &bundle,
+        Some("现在该搜牌还是拉9人口？"),
+    );
+    assert!(instant_reply.contains("现在该搜牌还是拉9人口？"));
+
+    let (sys_p, usr_p) = HarnessEngine::build_realtime_stream_prompts(
+        &project_dir(),
+        &kb,
+        &board,
+        &bundle,
+        "玩家主动提问",
+        Some("现在该搜牌还是拉9人口？"),
+    );
+    assert!(sys_p.contains("130 字以内"));
+    assert!(usr_p.contains("现在该搜牌还是拉9人口？"));
+}

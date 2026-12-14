@@ -49,6 +49,8 @@ fn main() -> Result<(), cpui::Error> {
         .app_id("com.annabe1la.tft-harness-agent")
         .size(1160, 810)
         .min_size(900, 600)
+        .decorations(false)
+        .transparent(true)
         .centered()
         .appearance(Appearance::Dark)
         .locale(Locale::zh_cn())

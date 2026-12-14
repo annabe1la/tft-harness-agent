@@ -1,8 +1,8 @@
 use crate::combat_sim::CombatMatchupReport;
 use crate::economy::{ChaseStatus, ContestedAction, ContestedPoolAlert, EconomyEngine, ThreeStarReport};
-use crate::kb::{KnowledgeBase, OpggMetaDeck};
+use crate::kb::{BenchXpConstraint, KnowledgeBase, OpggMetaDeck};
 use crate::matchmaking::NextOpponentPrediction;
-use crate::quest_solver::SpecialQuestInsight;
+use crate::quest_solver::{QuestActionKind, SpecialQuestInsight};
 use crate::state::{BoardState, ScoutLedger};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -174,6 +174,7 @@ impl MetaAdvisor {
             &top_recommendations,
         );
         let if_then_branches = Self::build_if_then_branches(
+            kb,
             board,
             three_star,
             pool_alert.as_ref(),
@@ -461,6 +462,33 @@ impl MetaAdvisor {
             }
         }
 
+        // 2.5 若本局存在动态随机名单羁绊（如【合奏】每局随机抽取成员），优先置顶其无公式最优核心组合！
+        for (tname, members) in &board.match_dynamic_traits {
+            if let Some(plan) = kb.solve_dynamic_roster_plan(tname, members) {
+                for cu in &plan.best_core_units {
+                    if list.len() >= 6 {
+                        break;
+                    }
+                    if seen.insert(cu.clone()) {
+                        let cost = kb.get_champion(cu).map(|c| c.cost).unwrap_or(2);
+                        let rec_items = if plan.best_backline_driver.as_ref() == Some(cu) {
+                            vec!["鬼索的狂暴之刃".into(), "红霸符".into(), "纳什之牙".into()]
+                        } else if plan.best_frontline_driver.as_ref() == Some(cu) {
+                            vec!["日炎斗篷".into(), "离子火花".into(), "棘刺背心".into()]
+                        } else {
+                            Vec::new()
+                        };
+                        list.push(PriorityHoldUnit {
+                            name: cu.clone(),
+                            cost,
+                            role_tag: format!("🎵本局{tname}核"),
+                            recommended_items: rec_items,
+                        });
+                    }
+                }
+            }
+        }
+
         // 3. 契合参考体系中的核心带装备 C 位与主坦 + 已购未满星主力
         if let Some(best_ref) = top_refs.first() {
             for fu in &best_ref.deck.final_units {
@@ -540,6 +568,18 @@ impl MetaAdvisor {
     ) -> Vec<TurnMilestone> {
         let mut steps = Vec::with_capacity(3);
         let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(4);
+        let xp_dyn = EconomyEngine::resolve_xp_dynamics(kb, board);
+        let max_lvl = xp_dyn.max_level;
+        let xp_accel_tag = if xp_dyn.is_accelerated() {
+            format!(" [经验加速:{}+{}XP/轮, {}G={}XP]",
+                if xp_dyn.active_sources.is_empty() { "标准".to_string() } else { xp_dyn.active_sources.join("+") },
+                xp_dyn.passive_xp_per_round,
+                xp_dyn.buy_gold_cost,
+                xp_dyn.buy_xp_gain
+            )
+        } else {
+            String::new()
+        };
 
         // 情形 1：霉运止损紧急剧本
         if bailout.is_urgent {
@@ -558,10 +598,58 @@ impl MetaAdvisor {
                 action_plan: "不再刷新商店，连续 2~3 回合纯吃利息回升至 30~50G，选秀优先补前排肉装与破甲/重伤".into(),
             });
             steps.push(TurnMilestone {
-                stage_window: format!("后续拉 Lv.{} (吃分封顶)", (board.level + 1).min(10)),
-                action_plan: "靠平替主C苟进前四决赛圈后拉高人口，用无同行 5费/7费二星替换低费挂件争前三".into(),
+                stage_window: format!("后续拉 Lv.{} (吃分封顶)", (board.level + 1).min(max_lvl)),
+                action_plan: "靠平替主C苟进前四决赛圈后拉高人口，用无同行高费传说二星替换低费挂件争前三".into(),
             });
             return steps;
+        }
+
+        // 情形 1.5：本局已激活每局随机名单羁绊（如【合奏】）的无公式定制运营剧本
+        for (tname, members) in &board.match_dynamic_traits {
+            if !members.is_empty()
+                && let Some(plan) = kb.solve_dynamic_roster_plan(tname, members)
+                && let Some(rule) = kb.season_rules.dynamic_roster_traits.get(tname)
+            {
+                let bridges = plan
+                    .bridge_units
+                    .iter()
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                steps.push(TurnMilestone {
+                    stage_window: format!("当前 {} (本局随机{tname}过渡)", board.stage),
+                    action_plan: format!(
+                        "脱离固定棋谱！用【{}】+ 桥梁【{}】开 {tname}，高频装给【{}】狂刷叠层白嫖复制体",
+                        plan.best_core_units.join("/"),
+                        if bridges.is_empty() { "前排坦位" } else { &bridges },
+                        plan.best_backline_driver
+                            .as_deref()
+                            .or(plan.best_frontline_driver.as_deref())
+                            .unwrap_or("高频合奏C")
+                    ),
+                });
+                steps.push(TurnMilestone {
+                    stage_window: format!("中期蓄力 ~ 拉 Lv.8/9{xp_accel_tag}"),
+                    action_plan: format!(
+                        "靠每 {} 层掉落的复制体省钱提星稳血，严守 50G 利息快速拉人口并推进 PVP {} 层门槛",
+                        rule.procs_per_copy_drop.max(1),
+                        rule.unlock_proc_target
+                    ),
+                });
+                let unlock_lvl = rule.unlock_min_level.max(9).min(max_lvl);
+                steps.push(TurnMilestone {
+                    stage_window: format!("冲顶 Lv.{unlock_lvl} (终极核心封顶)"),
+                    action_plan: if rule.unlocks_champion.is_empty() {
+                        format!("拉升 Lv.{unlock_lvl} 补齐 5 {tname} 与二星高费传说卡封顶吃鸡")
+                    } else {
+                        format!(
+                            "升至 Lv.{unlock_lvl} 且满 {} 层即解锁【{}】(首次刷新保底必出)！留足本金冲二星/三星封顶",
+                            rule.unlock_proc_target, rule.unlocks_champion
+                        )
+                    },
+                });
+                return steps;
+            }
         }
 
         // 情形 2：低费赌狗体系的多回合剧本
@@ -569,7 +657,7 @@ impl MetaAdvisor {
             && alert.cost <= 3
             && matches!(alert.action, ContestedAction::LowCostPeakWindow | ContestedAction::PreemptRollNow)
         {
-            let opt_lvl = EconomyEngine::optimal_roll_level(alert.cost);
+            let opt_lvl = EconomyEngine::optimal_roll_level(kb, alert.cost);
             let odd_pct = kb.get_shop_odd(opt_lvl, alert.cost) * 100.0;
             steps.push(TurnMilestone {
                 stage_window: format!("当前 ~ Lv.{opt_lvl} 峰值期 ({odd_pct:.0}%出率)"),
@@ -624,10 +712,17 @@ impl MetaAdvisor {
         let has_peer_rush = pool_alert.is_some_and(|a| a.action == ContestedAction::PreemptRollNow);
 
         if stage_major <= 3 {
+            let now_lvl_gold = xp_dyn.gold_to_buy_xp(board.xp_to_next_level_gold);
+            let after_2_gold = xp_dyn.net_gold_after_rounds(board.xp_to_next_level_gold, 2, 0);
+            let wait_xp_hint = if board.xp_to_next_level_gold > 0 && now_lvl_gold > after_2_gold {
+                format!("（当前直升需{now_lvl_gold}G，等2轮自然增长后仅需{after_2_gold}G）")
+            } else {
+                String::new()
+            };
             steps.push(TurnMilestone {
                 stage_window: format!("当前 {} ~ 3-7 (过渡蓄力期)", board.stage),
                 action_plan: format!(
-                    "围绕【{ref_name}】留体系散牌，优先合通用前排装/破甲装保血，不刷商店速攒 50G 利息"
+                    "围绕【{ref_name}】留体系散牌，优先合通用前排装/破甲装保血，不刷商店速攒 50G 利息{wait_xp_hint}"
                 ),
             });
             steps.push(TurnMilestone {
@@ -643,8 +738,15 @@ impl MetaAdvisor {
                 },
             });
             steps.push(TurnMilestone {
-                stage_window: "4-5 ~ 5-2 (锁血回存上 Lv.9)".into(),
-                action_plan: "主力二星锁血后停搜回存 50G，在 5-2 前后拉 Lv.9 补 5费/7费传说卡封顶上限".into(),
+                stage_window: format!("4-5 ~ 5-2 (锁血回存上 Lv.9){xp_accel_tag}"),
+                action_plan: if xp_dyn.is_accelerated() {
+                    format!(
+                        "本局经验加速生效（每轮+{}XP，{}G={}XP）：二星锁血后迅速提前拉 Lv.9/Lv.{max_lvl} 用高费传说卡碾压全场！",
+                        xp_dyn.passive_xp_per_round, xp_dyn.buy_gold_cost, xp_dyn.buy_xp_gain
+                    )
+                } else {
+                    "主力二星锁血后停搜回存 50G，在 5-2 前后拉 Lv.9 补高费传说卡封顶上限".into()
+                },
             });
         } else {
             steps.push(TurnMilestone {
@@ -668,7 +770,9 @@ impl MetaAdvisor {
         steps
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_if_then_branches(
+        kb: &KnowledgeBase,
         board: &BoardState,
         three_star: Option<&ThreeStarReport>,
         pool_alert: Option<&ContestedPoolAlert>,
@@ -677,6 +781,7 @@ impl MetaAdvisor {
         next_opp: &NextOpponentPrediction,
     ) -> Vec<String> {
         let mut branches = Vec::new();
+        let xp_dyn = EconomyEngine::resolve_xp_dynamics(kb, board);
 
         // 分支 0：商店当场刷出了对手正在追三星四费/五费的目标牌 -> 首行立刻高亮拦截！
         for dt in &next_opp.denial_targets {
@@ -685,6 +790,39 @@ impl MetaAdvisor {
                     "【🛑商店紧急拦截】当前商店刷出了【{}】！请立即买下扣在备战席（需扣{}张），物理卡死【{}】的三星{}费！",
                     dt.unit_name, dt.copies_you_must_hold, dt.opponent_name, dt.cost
                 ));
+            }
+        }
+
+        // 动态经验法则硬约束（禁买溢出经验 / 无损利息预升级 / 备战席经验海克斯纪律）
+        if board.level < xp_dyn.max_level {
+            if xp_dyn.forbid_buy_xp_now(board.xp_to_next_level_gold) {
+                branches.push(format!(
+                    "【🚫禁按F防亏钱】距升 Lv.{} 仅差 {}XP ≤ 下轮自动增长(+{}XP)，下回合开局免费自动升级，现在按 F 纯亏 {}G！",
+                    board.level + 1,
+                    board.xp_to_next_level_gold,
+                    xp_dyn.passive_xp_per_round,
+                    xp_dyn.buy_gold_cost
+                ));
+            } else if xp_dyn.can_pre_level_without_interest_loss(board.gold, board.xp_to_next_level_gold) {
+                branches.push(format!(
+                    "【✨无损利息预升级】当前 {}G 尾数够花 {}G 按 1 次 F(+{}XP)，不损整十利息且下轮开局自动升 Lv.{} 提前白嫖高费商店！",
+                    board.gold,
+                    xp_dyn.buy_gold_cost,
+                    xp_dyn.buy_xp_gain,
+                    board.level + 1
+                ));
+            }
+            match xp_dyn.bench_constraint {
+                BenchXpConstraint::EmptyBench => branches.push(
+                    "【🧠空备战席+XP纪律】回合结束前务必卖掉或上场备战席全部弈子，稳拿海克斯额外经验！".into(),
+                ),
+                BenchXpConstraint::FullBench => branches.push(
+                    "【🧠满备战席+XP纪律】回合结束前务必用低费牌塞满备战席 9 格，稳拿海克斯额外经验！".into(),
+                ),
+                BenchXpConstraint::NoLooseItems => branches.push(
+                    "【🧠无散装+XP纪律】回合结束前务必将装备席散件合掉或穿给打工卡，稳拿海克斯额外经验！".into(),
+                ),
+                BenchXpConstraint::None => {}
             }
         }
 
@@ -821,21 +959,39 @@ impl MetaAdvisor {
             };
         }
 
-        // 2. 特殊棱彩任务硬性控场或人头漏斗
-        if board.quest_require_loss_this_turn && board.active_special_quest.contains("真实伤害") {
-            return PrimaryGoalDecision {
-                kind: PrimaryGoalKind::AdjustPositioning,
-                badge: "调整站位 · 真伤控败步".into(),
-                action_text: "本轮真伤序列要求【必败】！请将主C沉底用肉盾围死或暂拆输出装，严防误赢断连击".into(),
-            };
-        }
+        // 2. 特殊棱彩/赛季机制硬性控场或人头漏斗（零硬编码，由 SpecialQuestInsight.action_kind 动态驱动）
         for q in quests {
-            if let Some(rec) = q.solver_recommendations.iter().find(|r| r.contains("人头漏斗化")) {
-                return PrimaryGoalDecision {
-                    kind: PrimaryGoalKind::AdjustItems,
-                    badge: "调整装备 · 五杀人头漏斗".into(),
-                    action_text: rec.clone(),
-                };
+            match q.action_kind {
+                QuestActionKind::ForceLossControl => {
+                    let act = q
+                        .solver_recommendations
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "本轮序列要求【必败】！请将主C沉底围死或暂拆输出装防误赢".into());
+                    return PrimaryGoalDecision {
+                        kind: PrimaryGoalKind::AdjustPositioning,
+                        badge: if q.short_badge.is_empty() {
+                            "调整站位 · 严格控败步".into()
+                        } else {
+                            q.short_badge.clone()
+                        },
+                        action_text: act,
+                    };
+                }
+                QuestActionKind::KillFunnelItems => {
+                    if let Some(rec) = q.solver_recommendations.iter().find(|r| r.contains("人头漏斗化")) {
+                        return PrimaryGoalDecision {
+                            kind: PrimaryGoalKind::AdjustItems,
+                            badge: if q.short_badge.is_empty() {
+                                "调整装备 · 棱彩人头漏斗".into()
+                            } else {
+                                q.short_badge.clone()
+                            },
+                            action_text: rec.clone(),
+                        };
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -942,21 +1098,30 @@ impl MetaAdvisor {
             .max()
             .unwrap_or(4);
 
-        if board.level < 10 {
+        let xp_dyn = EconomyEngine::resolve_xp_dynamics(kb, board);
+        if board.level < xp_dyn.max_level {
             let next_lvl = board.level + 1;
             let interest = (board.gold / 10).clamp(0, 5);
+            let real_lvl_cost = xp_dyn.gold_to_buy_xp(board.xp_to_next_level_gold.max(16));
             let crossover = EconomyEngine::evaluate_level_up_crossover(
                 kb,
                 board.level,
-                board.xp_to_next_level_gold.max(20),
+                real_lvl_cost,
                 board.gold,
                 highest_core_cost.max(4),
             );
+            let xp_tip = if xp_dyn.forbid_buy_xp_now(board.xp_to_next_level_gold) {
+                format!(" [距升仅{}XP，禁按F等下轮免费升！]", board.xp_to_next_level_gold)
+            } else if xp_dyn.is_accelerated() {
+                format!(" [本局+{}/轮, {}G={}XP]", xp_dyn.passive_xp_per_round, xp_dyn.buy_gold_cost, xp_dyn.buy_xp_gain)
+            } else {
+                String::new()
+            };
             return PrimaryGoalDecision {
                 kind: PrimaryGoalKind::LevelUp,
                 badge: format!("多回合存钱运营 · 拉 Lv.{next_lvl}"),
                 action_text: format!(
-                    "场面可稳血(胜率{:.0}%，利息+{interest}G/轮)：按下方多回合时间轴只留目标牌吃满50G利息拉 Lv.{next_lvl} ({crossover})",
+                    "场面可稳血(胜率{:.0}%，利息+{interest}G/轮){xp_tip}：按时间轴只留目标牌吃利息拉 Lv.{next_lvl} ({crossover})",
                     matchup.win_probability_pct
                 ),
             };
@@ -964,10 +1129,10 @@ impl MetaAdvisor {
 
         PrimaryGoalDecision {
             kind: PrimaryGoalKind::RollSearch,
-            badge: "Lv.10 封顶搜传说二星/追三".into(),
+            badge: format!("Lv.{} 封顶搜传说二星/追三", xp_dyn.max_level),
             action_text: format!(
-                "已达 Lv.10 封顶人口(当前 {}G)：全力搜高费传说卡升星并针对下轮候选对手行为习惯微调站位",
-                board.gold
+                "已达 Lv.{} 封顶人口(当前 {}G)：全力搜高费传说卡升星并针对下轮候选对手行为习惯微调站位",
+                xp_dyn.max_level, board.gold
             ),
         }
     }

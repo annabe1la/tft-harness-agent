@@ -38,27 +38,31 @@ impl Default for LlmConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaptureConfig {
+    /// 捕获源类型："window" = 游戏窗口内容捕获 (默认锁定国服 TFT 窗口)，"screen" = 指定显示器全屏屏幕捕获
     #[serde(default = "default_source_type")]
     pub source_type: String,
     #[serde(default = "default_monitor_idx")]
     pub monitor_index: usize,
-    #[serde(default)]
+    #[serde(default = "default_window_keyword")]
     pub window_keyword: String,
 }
 
 fn default_source_type() -> String {
-    "screen".to_string()
+    "window".to_string()
 }
 fn default_monitor_idx() -> usize {
     0
+}
+fn default_window_keyword() -> String {
+    "TFT".to_string()
 }
 
 impl Default for CaptureConfig {
     fn default() -> Self {
         Self {
-            source_type: "screen".to_string(),
+            source_type: "window".to_string(),
             monitor_index: 0,
-            window_keyword: "League of Legends".to_string(),
+            window_keyword: "TFT".to_string(),
         }
     }
 }
@@ -69,6 +73,22 @@ fn default_active_season() -> String {
 
 fn default_scout_window_secs() -> u64 {
     5
+}
+
+fn default_ai_trigger_hotkey() -> String {
+    "Alt+1".to_string()
+}
+
+pub const AI_HOTKEY_PRESETS: [&str; 4] = ["Alt+1", "F8", "F9", "Alt+`"];
+
+pub fn normalize_ai_trigger_hotkey(raw: &str) -> &'static str {
+    let clean = raw.trim();
+    for preset in AI_HOTKEY_PRESETS {
+        if clean.eq_ignore_ascii_case(preset) {
+            return preset;
+        }
+    }
+    "Alt+1"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,15 +103,21 @@ pub struct AppConfig {
     /// 当前激活的大版本 / 赛季档案 ID（对应 data/seasons/<active_season_id>/）
     #[serde(default = "default_active_season")]
     pub active_season_id: String,
-    /// 后台战术突变检测模式：
-    /// 0 = 仅在悬浮窗顶栏亮金色提醒条提示按 Alt+1 (默认，不自动消耗 Token)
-    /// 1 = 检测到海克斯/天胡Key牌/D牌止损/残血时自动触发 AI 重排多回合剧本
-    /// 2 = 关闭后台 3 秒采样，100% 纯手动按键触发
-    #[serde(default)]
+    /// 一键呼叫 AI 参谋的全局触发快捷键（默认 "Alt+1"，支持 "Alt+1" / "F8" / "F9" / "Alt+`"）
+    #[serde(default = "default_ai_trigger_hotkey")]
+    pub ai_trigger_hotkey: String,
+    /// 后台实时监控转折事件提示方式（注：远端 AI 调用严格仅由快捷键主动触发，后台绝不自动消耗 Token）：
+    /// 0 = 实时监控盘面 + 在 HUD 点亮金色转折事件提醒横幅（默认推荐，0 Token）
+    /// 2 = 实时监控盘面，但不弹出转折事件提醒横幅
+    #[serde(default = "default_pivot_mode")]
     pub pivot_trigger_mode: usize,
     /// Alt+2 主动巡视连拍时间窗时长（秒，默认 5 秒）
     #[serde(default = "default_scout_window_secs")]
     pub scout_window_seconds: u64,
+}
+
+fn default_pivot_mode() -> usize {
+    0
 }
 
 impl Default for AppConfig {
@@ -101,6 +127,7 @@ impl Default for AppConfig {
             capture: CaptureConfig::default(),
             proxy_url: String::new(),
             active_season_id: default_active_season(),
+            ai_trigger_hotkey: default_ai_trigger_hotkey(),
             pivot_trigger_mode: 0,
             scout_window_seconds: 5,
         }
@@ -115,8 +142,20 @@ impl AppConfig {
     pub fn load(base_dir: &Path) -> Self {
         let p = Self::config_path(base_dir);
         if let Ok(raw) = fs::read_to_string(&p)
-            && let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw)
+            && let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw)
         {
+            // 自动迁移旧版默认英文标题关键字至国服默认 "TFT"
+            if cfg.capture.window_keyword.trim().eq_ignore_ascii_case("League of Legends")
+                || cfg.capture.window_keyword.trim().is_empty()
+            {
+                cfg.capture.window_keyword = "TFT".to_string();
+            }
+            cfg.ai_trigger_hotkey =
+                normalize_ai_trigger_hotkey(&cfg.ai_trigger_hotkey).to_string();
+            // 迁移旧版自动调 AI 模式 (1) 至纯本地 0-Token 提醒模式 (0)，确保 AI 严格仅由按键触发
+            if cfg.pivot_trigger_mode == 1 {
+                cfg.pivot_trigger_mode = 0;
+            }
             return cfg;
         }
         let example = base_dir.join("config.example.json");

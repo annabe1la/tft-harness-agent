@@ -94,6 +94,15 @@ pub struct BoardState {
     /// 当前正在追踪的特殊棱彩/解锁任务
     pub active_special_quest: String,
     pub quest_require_loss_this_turn: bool,
+    /// 当前对局激活的赛季全局经验奇遇 ID / 名称（如风女奇遇 janna_tailwind）
+    #[serde(default)]
+    pub active_xp_encounters: Vec<String>,
+    /// 当前对局动态随机名单羁绊成员（如【合奏】 -> 本局随机抽取的 5~6 名弈子名称，新对局自动清空）
+    #[serde(default)]
+    pub match_dynamic_traits: BTreeMap<String, Vec<String>>,
+    /// 当前对局累计触发的动态羁绊层数估算（如 PVP【灵光一闪】已触发次数，用于追踪复制体掉落与娑娜 20 层解锁）
+    #[serde(default)]
+    pub dynamic_trait_proc_counts: BTreeMap<String, u32>,
 }
 
 impl BoardState {
@@ -136,6 +145,9 @@ impl Default for BoardState {
             enemy_units: Vec::new(),
             active_special_quest: String::new(),
             quest_require_loss_this_turn: false,
+            active_xp_encounters: Vec::new(),
+            match_dynamic_traits: BTreeMap::new(),
+            dynamic_trait_proc_counts: BTreeMap::new(),
         }
     }
 }

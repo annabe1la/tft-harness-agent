@@ -158,8 +158,12 @@ pub struct IconSignature {
 pub struct UnlockRule {
     pub min_level: u8,
     #[serde(default)]
+    pub non_unique_traits_required: u8,
+    #[serde(default)]
     pub traits: Vec<String>,
     pub condition: String,
+    #[serde(default)]
+    pub first_shop_guaranteed: bool,
     #[serde(default)]
     pub tips: String,
 }
@@ -172,6 +176,98 @@ pub struct PrismaticQuestRule {
     pub target_value: u32,
     pub condition: String,
     pub first_principles_strategy: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SeasonEncounterXpRule {
+    pub id: String,
+    pub name: String,
+    pub extra_passive_xp_per_round: i32,
+    #[serde(default)]
+    pub desc: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeasonXpRules {
+    #[serde(default = "default_max_level")]
+    pub max_level: u8,
+    #[serde(default = "default_two")]
+    pub base_passive_xp_per_round: i32,
+    #[serde(default = "default_four")]
+    pub base_buy_gold: i32,
+    #[serde(default = "default_four")]
+    pub base_buy_xp: i32,
+    #[serde(default = "default_level_thresholds")]
+    pub level_thresholds: BTreeMap<String, i32>,
+    #[serde(default)]
+    pub season_encounters: Vec<SeasonEncounterXpRule>,
+}
+
+impl Default for SeasonXpRules {
+    fn default() -> Self {
+        Self {
+            max_level: default_max_level(),
+            base_passive_xp_per_round: default_two(),
+            base_buy_gold: default_four(),
+            base_buy_xp: default_four(),
+            level_thresholds: default_level_thresholds(),
+            season_encounters: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DynamicRosterTraitRule {
+    pub random_units_per_game: usize,
+    #[serde(default)]
+    pub fixed_members: Vec<String>,
+    #[serde(default)]
+    pub breakpoints: Vec<u8>,
+    #[serde(default)]
+    pub stack_mechanic: String,
+    #[serde(default)]
+    pub hits_per_proc: u32,
+    #[serde(default)]
+    pub procs_per_copy_drop: u32,
+    #[serde(default)]
+    pub unlocks_champion: String,
+    #[serde(default)]
+    pub unlock_proc_target: u32,
+    #[serde(default)]
+    pub unlock_min_level: u8,
+    #[serde(default)]
+    pub item_synergy_hint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum BenchXpConstraint {
+    #[default]
+    None,
+    EmptyBench,   // 回合结束备战席不能有任何弈子（如《清晰头脑》）
+    FullBench,    // 回合结束备战席必须已满（如《纷乱头脑》）
+    NoLooseItems, // 回合结束备战席不能有未穿戴散装（如《物尽其用》）
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct XpModifier {
+    pub augment_name: String,
+    pub extra_buy_xp: i32,
+    pub buy_gold_discount: i32,
+    pub passive_xp_win: i32,
+    pub passive_xp_loss: i32,
+    pub stage_start_bonus_xp: i32,
+    pub bench_constraint: BenchXpConstraint,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DynamicRosterPlan {
+    pub trait_name: String,
+    pub roster_units: Vec<String>,
+    pub best_core_units: Vec<String>,
+    pub bridge_units: Vec<(String, Vec<String>)>,
+    pub activated_synergies: Vec<String>,
+    pub best_backline_driver: Option<String>,
+    pub best_frontline_driver: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -189,13 +285,38 @@ pub struct SeasonRules {
     #[serde(default = "default_five")]
     pub shop_slots: usize,
     #[serde(default)]
+    pub xp_rules: SeasonXpRules,
+    #[serde(default)]
     pub shop_odds: BTreeMap<String, BTreeMap<String, f64>>,
+    #[serde(default)]
+    pub dynamic_roster_traits: BTreeMap<String, DynamicRosterTraitRule>,
     #[serde(default)]
     pub seven_cost_unlocks: BTreeMap<String, UnlockRule>,
     #[serde(default)]
     pub prismatic_quests: BTreeMap<String, PrismaticQuestRule>,
 }
 
+fn default_max_level() -> u8 {
+    10
+}
+fn default_four() -> i32 {
+    4
+}
+fn default_level_thresholds() -> BTreeMap<String, i32> {
+    [
+        ("3", 2),
+        ("4", 6),
+        ("5", 10),
+        ("6", 20),
+        ("7", 36),
+        ("8", 48),
+        ("9", 72),
+        ("10", 84),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
 fn default_nine() -> i32 {
     9
 }
@@ -255,6 +376,7 @@ pub struct KnowledgeBase {
     pub traits: Vec<TraitData>,
     pub items: Vec<ItemData>,
     pub augments: Vec<AugmentData>,
+    pub xp_modifiers: BTreeMap<String, XpModifier>,
     pub opgg_decks: Vec<OpggMetaDeck>,
     pub icon_sigs: Vec<(IconSignature, u64)>,
     champ_by_name: BTreeMap<String, ChampionData>,
@@ -316,6 +438,16 @@ impl KnowledgeBase {
                 "copies_for_three_star": 9,
                 "reroll_cost": 2,
                 "shop_slots": 5,
+                "xp_rules": {
+                    "max_level": 10,
+                    "base_passive_xp_per_round": 2,
+                    "base_buy_gold": 4,
+                    "base_buy_xp": 4,
+                    "level_thresholds": {
+                        "3": 2, "4": 6, "5": 10, "6": 20, "7": 36, "8": 56, "9": 80, "10": 84
+                    },
+                    "season_encounters": []
+                },
                 "shop_odds": {
                     "2":  {"1": 1.00, "2": 0.00, "3": 0.00, "4": 0.00, "5": 0.00},
                     "3":  {"1": 0.75, "2": 0.25, "3": 0.00, "4": 0.00, "5": 0.00},
@@ -327,6 +459,7 @@ impl KnowledgeBase {
                     "9":  {"1": 0.15, "2": 0.20, "3": 0.25, "4": 0.30, "5": 0.10},
                     "10": {"1": 0.05, "2": 0.10, "3": 0.20, "4": 0.40, "5": 0.25}
                 },
+                "dynamic_roster_traits": {},
                 "seven_cost_unlocks": {},
                 "prismatic_quests": {}
             });
@@ -673,9 +806,18 @@ impl KnowledgeBase {
         Ok(new_id)
     }
 
+    pub fn default_season_id(base_dir: &Path) -> String {
+        Self::load_official_catalog(base_dir)
+            .into_iter()
+            .next()
+            .map(|e| e.season_id)
+            .unwrap_or_else(|| "2026.S19".to_string())
+    }
+
     #[cfg(test)]
     pub fn load(base_dir: &Path) -> Self {
-        Self::load_season(base_dir, "2026.S19")
+        let sid = Self::default_season_id(base_dir);
+        Self::load_season(base_dir, &sid)
     }
 
     pub fn load_season(base_dir: &Path, season_id: &str) -> Self {
@@ -706,7 +848,7 @@ impl KnowledgeBase {
             (
                 data_dir.join("season_rules.json"),
                 data_dir.join("static"),
-                "2026.S19".to_string(),
+                Self::default_season_id(base_dir),
             )
         };
 
@@ -755,6 +897,13 @@ impl KnowledgeBase {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
+        let mut xp_modifiers = BTreeMap::new();
+        for aug in &augments {
+            if let Some(m) = parse_augment_xp_modifier(&aug.name, &aug.desc) {
+                xp_modifiers.insert(aug.name.clone(), m);
+            }
+        }
+
         let opgg_decks: Vec<OpggMetaDeck> = fs::read_to_string(static_dir.join("opgg_meta.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -763,11 +912,27 @@ impl KnowledgeBase {
         let mut en_to_cn_champ = BTreeMap::new();
         for c in &champions {
             if !c.en_name.is_empty() {
-                en_to_cn_champ.insert(c.en_name.to_lowercase(), c.name.clone());
+                let low = c.en_name.to_lowercase();
+                let norm = normalize_en_champ_token(&low);
+                en_to_cn_champ.insert(low, c.name.clone());
+                if norm.len() >= 3 {
+                    en_to_cn_champ.entry(norm).or_insert_with(|| c.name.clone());
+                }
+                if let Some(camel_stem) = extract_primary_camel_stem(&c.en_name) {
+                    en_to_cn_champ.entry(camel_stem).or_insert_with(|| c.name.clone());
+                }
+            }
+            if !c.icon_file.is_empty()
+                && let Some(stem) = c.icon_file.split('.').next()
+            {
+                let low_stem = stem.to_lowercase();
+                let norm_stem = normalize_en_champ_token(&low_stem);
+                en_to_cn_champ.entry(low_stem).or_insert_with(|| c.name.clone());
+                if norm_stem.len() >= 3 {
+                    en_to_cn_champ.entry(norm_stem).or_insert_with(|| c.name.clone());
+                }
             }
         }
-        en_to_cn_champ.insert("da_akali_truedamage19".into(), "阿卡丽".into());
-        en_to_cn_champ.insert("da_akalikda19".into(), "阿卡丽".into());
 
         let mut en_to_cn_item = BTreeMap::new();
         for it in &items {
@@ -801,6 +966,7 @@ impl KnowledgeBase {
             traits,
             items,
             augments,
+            xp_modifiers,
             opgg_decks,
             icon_sigs,
             champ_by_name,
@@ -812,10 +978,22 @@ impl KnowledgeBase {
     }
 
     pub fn translate_en_champion(&self, en_key: &str) -> String {
-        self.en_to_cn_champ
-            .get(&en_key.to_lowercase())
-            .cloned()
-            .unwrap_or_else(|| en_key.to_string())
+        let low = en_key.to_lowercase();
+        if let Some(cn) = self.en_to_cn_champ.get(&low) {
+            return cn.clone();
+        }
+        let norm = normalize_en_champ_token(&low);
+        if let Some(cn) = self.en_to_cn_champ.get(&norm) {
+            return cn.clone();
+        }
+        // 通用皮肤后缀/赛季号剥离匹配（如 da_akali_truedamage19 -> 命中词干 akali，无需硬编码赛季皮肤名）
+        let mut best: Option<(usize, &String)> = None;
+        for (k, cn) in &self.en_to_cn_champ {
+            if k.len() >= 4 && norm.contains(k.as_str()) && best.is_none_or(|(len, _)| k.len() > len) {
+                best = Some((k.len(), cn));
+            }
+        }
+        best.map(|(_, cn)| cn.clone()).unwrap_or_else(|| en_key.to_string())
     }
 
     pub fn translate_en_item(&self, en_key: &str) -> String {
@@ -849,8 +1027,241 @@ impl KnowledgeBase {
             .unwrap_or(if cost >= 5 { 9 } else { 10 })
     }
 
+    pub fn max_level(&self) -> u8 {
+        let odds_max = self
+            .season_rules
+            .shop_odds
+            .keys()
+            .filter_map(|k| k.parse::<u8>().ok())
+            .max()
+            .unwrap_or(10);
+        self.season_rules.xp_rules.max_level.max(odds_max).max(9)
+    }
+
+    pub fn level_xp_threshold(&self, target_level: u8) -> i32 {
+        self.season_rules
+            .xp_rules
+            .level_thresholds
+            .get(&target_level.to_string())
+            .copied()
+            .unwrap_or(match target_level {
+                3 => 2,
+                4 => 6,
+                5 => 10,
+                6 => 20,
+                7 => 36,
+                8 => 48,
+                9 => 72,
+                _ => 84,
+            })
+    }
+
+    pub fn match_augment_xp_modifiers(&self, active_augments: &[String]) -> Vec<XpModifier> {
+        let mut matched = Vec::new();
+        let mut seen = BTreeSet::new();
+        for raw in active_augments {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(m) = self.xp_modifiers.get(trimmed) {
+                if seen.insert(m.augment_name.clone()) {
+                    matched.push(m.clone());
+                }
+                continue;
+            }
+            // 容忍末尾感叹号或罗马数字/加号省略的模糊匹配（如输入 "升级咯" 命中 "升级咯！"）
+            let clean_q: String = trimmed.chars().filter(|c| !c.is_ascii_punctuation() && *c != '！').collect();
+            if clean_q.chars().count() >= 2
+                && let Some((_, m)) = self.xp_modifiers.iter().find(|(k, _)| {
+                    let clean_k: String = k.chars().filter(|c| !c.is_ascii_punctuation() && *c != '！').collect();
+                    clean_k == clean_q
+                })
+                && seen.insert(m.augment_name.clone())
+            {
+                matched.push(m.clone());
+            }
+        }
+        matched
+    }
+
+    /// 合并弈子原生羁绊与本局动态随机名单羁绊（如【合奏】每局随机赋予的 5~6 名成员）
+    pub fn effective_traits_of(
+        &self,
+        champ_name: &str,
+        dynamic_rosters: &BTreeMap<String, Vec<String>>,
+    ) -> Vec<String> {
+        let mut trs = self
+            .get_champion(champ_name)
+            .map(|c| c.traits.clone())
+            .unwrap_or_default();
+        for (dyn_trait, members) in dynamic_rosters {
+            if members.iter().any(|m| m == champ_name) && !trs.contains(dyn_trait) {
+                trs.push(dyn_trait.clone());
+            }
+        }
+        trs
+    }
+
+    /// 无公式动态随机羁绊（如【合奏】）本局最大羁绊重叠构筑 + 高频交互叠层带装人求解器
+    pub fn solve_dynamic_roster_plan(
+        &self,
+        trait_name: &str,
+        roster_units: &[String],
+    ) -> Option<DynamicRosterPlan> {
+        let rule = self.season_rules.dynamic_roster_traits.get(trait_name)?;
+        let mut valid_units = Vec::new();
+        for u in roster_units {
+            if self.get_champion(u).is_some() && !valid_units.contains(u) {
+                valid_units.push(u.clone());
+            }
+        }
+        if valid_units.is_empty() {
+            return None;
+        }
+
+        // 1. 评选最佳高频交互带装人（服务每 N 次伤害交互触发的【灵光一闪】）
+        let mut best_back: Option<(f32, String)> = None;
+        let mut best_front: Option<(f32, String)> = None;
+        for uname in &valid_units {
+            if let Some(ch) = self.get_champion(uname) {
+                if ch.range >= 2 {
+                    let multi_bonus = if ["次", "弹射", "持续", "每秒", "波"]
+                        .iter()
+                        .any(|k| ch.skill_desc.contains(k))
+                    {
+                        20.0
+                    } else {
+                        0.0
+                    };
+                    let score = ch.attack_speed * 100.0 + (100.0 - ch.max_mana.clamp(30.0, 120.0)) * 0.35 + multi_bonus;
+                    if best_back.as_ref().is_none_or(|(b, _)| score > *b) {
+                        best_back = Some((score, ch.name.clone()));
+                    }
+                } else {
+                    let ehp = ch.hp_by_star[1] * (1.0 + (ch.armor + ch.mr) / 200.0);
+                    if best_front.as_ref().is_none_or(|(b, _)| ehp > *b) {
+                        best_front = Some((ehp, ch.name.clone()));
+                    }
+                }
+            }
+        }
+        if best_front.is_none() {
+            best_front = valid_units
+                .iter()
+                .filter_map(|n| self.get_champion(n))
+                .max_by(|a, b| a.hp_by_star[1].total_cmp(&b.hp_by_star[1]))
+                .map(|c| (c.hp_by_star[1], c.name.clone()));
+        }
+
+        // 2. 枚举首个激活档位（如 3 合奏）的所有子集，搜索与全库 1~4 费桥梁卡闭合羁绊最多的无公式过渡阵
+        let target_k = rule
+            .breakpoints
+            .first()
+            .copied()
+            .unwrap_or(3)
+            .max(1) as usize;
+        let k = target_k.min(valid_units.len());
+
+        let mut trait_holders: BTreeMap<&str, usize> = BTreeMap::new();
+        for c in &self.champions {
+            for t in &c.traits {
+                *trait_holders.entry(t.as_str()).or_default() += 1;
+            }
+        }
+
+        let combos = generate_k_combinations(&valid_units, k);
+        let mut best_combo: Option<(i32, Vec<String>, Vec<(String, Vec<String>)>, Vec<String>)> = None;
+
+        for sub in combos {
+            let mut sub_traits: BTreeMap<String, usize> = BTreeMap::new();
+            let mut has_front = false;
+            let mut has_back = false;
+            let mut cost_penalty = 0i32;
+
+            for uname in &sub {
+                if let Some(ch) = self.get_champion(uname) {
+                    has_front |= ch.range <= 1;
+                    has_back |= ch.range >= 2;
+                    if ch.cost >= 4 {
+                        cost_penalty += (ch.cost as i32 - 3) * 8;
+                    }
+                    for t in &ch.traits {
+                        if t != trait_name && trait_holders.get(t.as_str()).copied().unwrap_or(0) > 1 {
+                            *sub_traits.entry(t.clone()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+
+            // 贪心挑选 2 张最佳外部 1~4 费桥梁卡，闭合 sub_traits 中已有的单缺口羁绊并补齐前后排
+            let mut bridges = Vec::new();
+            let mut chosen_set: BTreeSet<String> = sub.iter().cloned().collect();
+            for _ in 0..2 {
+                let mut best_cand: Option<(i32, String, Vec<String>, bool, bool)> = None;
+                for c in &self.champions {
+                    if c.cost > 4 || chosen_set.contains(&c.name) {
+                        continue;
+                    }
+                    let shared: Vec<String> = c
+                        .traits
+                        .iter()
+                        .filter(|t| *t != trait_name && sub_traits.contains_key(*t))
+                        .cloned()
+                        .collect();
+                    if shared.is_empty() {
+                        continue;
+                    }
+                    let mut sc = (shared.len() as i32) * 25 - (c.cost as i32) * 2;
+                    if !has_front && c.range <= 1 {
+                        sc += 18;
+                    }
+                    if !has_back && c.range >= 2 {
+                        sc += 18;
+                    }
+                    if best_cand.as_ref().is_none_or(|(bs, _, _, _, _)| sc > *bs) {
+                        best_cand = Some((sc, c.name.clone(), shared, c.range <= 1, c.range >= 2));
+                    }
+                }
+                if let Some((_, cname, shared, is_f, is_b)) = best_cand {
+                    has_front |= is_f;
+                    has_back |= is_b;
+                    for t in &shared {
+                        *sub_traits.entry(t.clone()).or_default() += 1;
+                    }
+                    chosen_set.insert(cname.clone());
+                    bridges.push((cname, shared));
+                }
+            }
+
+            let active_synergies: Vec<String> = sub_traits
+                .into_iter()
+                .filter(|(_, cnt)| *cnt >= 2)
+                .map(|(t, cnt)| format!("{t}({cnt})"))
+                .collect();
+            let total_score = (active_synergies.len() as i32) * 30
+                + if has_front && has_back { 22 } else { 0 }
+                - cost_penalty;
+
+            if best_combo.as_ref().is_none_or(|(bs, _, _, _)| total_score > *bs) {
+                best_combo = Some((total_score, sub, bridges, active_synergies));
+            }
+        }
+
+        let (_, best_core_units, bridge_units, activated_synergies) = best_combo?;
+        Some(DynamicRosterPlan {
+            trait_name: trait_name.to_string(),
+            roster_units: valid_units,
+            best_core_units,
+            bridge_units,
+            activated_synergies,
+            best_backline_driver: best_back.map(|(_, n)| n),
+            best_frontline_driver: best_front.map(|(_, n)| n),
+        })
+    }
+
     pub fn get_shop_odd(&self, level: u8, cost: u8) -> f64 {
-        let lvl = level.clamp(2, 10).to_string();
+        let lvl = level.clamp(2, self.max_level()).to_string();
         self.season_rules
             .shop_odds
             .get(&lvl)
@@ -917,21 +1328,24 @@ impl KnowledgeBase {
         best.map(|(s, n)| (n, (1.0 - s / 32.0).clamp(0.1, 1.0)))
     }
 
-    /// 羁绊二分图最短拼图求解
-    pub fn recommend_trait_puzzle_fillers(&self, current_unit_names: &[String], top_k: usize) -> Vec<(String, Vec<String>)> {
+    /// 羁绊二分图最短拼图求解（自动兼容本局动态随机名单羁绊）
+    pub fn recommend_trait_puzzle_fillers_with_dynamic(
+        &self,
+        current_unit_names: &[String],
+        dynamic_rosters: &BTreeMap<String, Vec<String>>,
+        top_k: usize,
+    ) -> Vec<(String, Vec<String>)> {
         let mut existing_traits = BTreeSet::new();
         let existing_units: BTreeSet<&str> = current_unit_names.iter().map(|s| s.as_str()).collect();
         for u in current_unit_names {
-            if let Some(ch) = self.get_champion(u) {
-                for t in &ch.traits {
-                    existing_traits.insert(t.clone());
-                }
+            for t in self.effective_traits_of(u, dynamic_rosters) {
+                existing_traits.insert(t);
             }
         }
-        let mut trait_holder_counts: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut trait_holder_counts: BTreeMap<String, usize> = BTreeMap::new();
         for c in &self.champions {
-            for t in &c.traits {
-                *trait_holder_counts.entry(t.as_str()).or_default() += 1;
+            for t in self.effective_traits_of(&c.name, dynamic_rosters) {
+                *trait_holder_counts.entry(t).or_default() += 1;
             }
         }
 
@@ -940,14 +1354,13 @@ impl KnowledgeBase {
             if c.cost > 4 || existing_units.contains(c.name.as_str()) {
                 continue;
             }
-            let new_non_unique: Vec<String> = c
-                .traits
-                .iter()
+            let eff_traits = self.effective_traits_of(&c.name, dynamic_rosters);
+            let new_non_unique: Vec<String> = eff_traits
+                .into_iter()
                 .filter(|t| {
                     trait_holder_counts.get(t.as_str()).copied().unwrap_or(0) > 1
-                        && !existing_traits.contains(*t)
+                        && !existing_traits.contains(t)
                 })
-                .cloned()
                 .collect();
             if !new_non_unique.is_empty() {
                 scored.push((new_non_unique.len(), c.cost, c.name.clone(), new_non_unique));
@@ -1454,4 +1867,180 @@ fn parse_slash_triple(raw: Option<&str>, base: f32, mult: f32) -> [f32; 3] {
     }
     let b = if base > 0.0 { base } else { 600.0 };
     [b, (b * mult).round(), (b * mult * mult).round()]
+}
+
+fn normalize_en_champ_token(raw: &str) -> String {
+    let mut s = raw.trim().to_lowercase();
+    if let Some(rest) = s.strip_prefix("tft") {
+        let trimmed = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_');
+        if !trimmed.is_empty() {
+            s = trimmed.to_string();
+        }
+    } else if let Some(rest) = s.strip_prefix("da_") {
+        s = rest.to_string();
+    }
+    s = s.trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
+    s.chars().filter(|c| c.is_ascii_alphabetic()).collect()
+}
+
+/// 从带皮肤/流派驼峰后缀的官方 ID（如 "DA_AkaliKDA19" / "TFT19_EzrealHeartsteel"）中提取英雄主干英文词（"akali" / "ezreal"）
+fn extract_primary_camel_stem(raw_case: &str) -> Option<String> {
+    let body = raw_case
+        .rsplit('_')
+        .find(|seg| seg.chars().any(|c| c.is_ascii_alphabetic()))?;
+    let mut word = String::new();
+    for ch in body.chars() {
+        if !ch.is_ascii_alphabetic() {
+            if !word.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if ch.is_ascii_uppercase() && word.len() >= 3 {
+            break;
+        }
+        word.push(ch.to_ascii_lowercase());
+    }
+    (word.len() >= 4).then_some(word)
+}
+
+fn generate_k_combinations(items: &[String], k: usize) -> Vec<Vec<String>> {
+    if k == 0 || items.is_empty() {
+        return vec![Vec::new()];
+    }
+    if k >= items.len() {
+        return vec![items.to_vec()];
+    }
+    let mut result = Vec::new();
+    let mut buf = Vec::with_capacity(k);
+    fn dfs(items: &[String], k: usize, idx: usize, buf: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+        if buf.len() == k {
+            out.push(buf.clone());
+            return;
+        }
+        if idx >= items.len() || buf.len() + (items.len() - idx) < k {
+            return;
+        }
+        buf.push(items[idx].clone());
+        dfs(items, k, idx + 1, buf, out);
+        buf.pop();
+        dfs(items, k, idx + 1, buf, out);
+    }
+    dfs(items, k, 0, &mut buf, &mut result);
+    result
+}
+
+fn extract_number_before_keyword(segment: &str, keyword: &str) -> Option<i32> {
+    let pos = segment.find(keyword)?;
+    let before = segment[..pos].trim_end();
+    let num_str: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    num_str.parse::<i32>().ok().filter(|&v| v > 0 && v <= 15)
+}
+
+/// 零硬编码：从当前赛季官方 hex.js / augments.json 中文描述中自动提取经验动力学修饰符 XpModifier
+pub fn parse_augment_xp_modifier(name: &str, desc: &str) -> Option<XpModifier> {
+    if !desc.contains("经验") {
+        return None;
+    }
+    let mut m = XpModifier {
+        augment_name: name.to_string(),
+        ..Default::default()
+    };
+
+    // 1. 购买经验时额外获得 N 经验（如《升级咯！》）
+    for anchor in ["购买经验值时", "购买经验时"] {
+        if let Some(idx) = desc.find(anchor) {
+            let tail = &desc[idx + anchor.len()..];
+            let clause = tail.split('。').next().unwrap_or(tail);
+            if let Some(n) = extract_number_before_keyword(clause, "经验") {
+                m.extra_buy_xp = n;
+            }
+        }
+    }
+
+    // 2. 购买经验费用减少 N（如《上进心》）
+    for anchor in ["购买经验值的费用减少", "购买经验的费用减少"] {
+        if let Some(idx) = desc.find(anchor) {
+            let tail = &desc[idx + anchor.len()..].trim_start();
+            let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(n) = digits.parse::<i32>()
+                && n > 0
+                && n <= 3
+            {
+                m.buy_gold_discount = n;
+            }
+        }
+    }
+
+    // 3. 备战席约束型每回合被动经验（如《清晰头脑》《纷乱头脑》《物尽其用》）
+    if let Some(idx) = desc.find("备战席没有任何弈子") {
+        let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+        if let Some(n) = extract_number_before_keyword(clause, "经验") {
+            m.passive_xp_win = n;
+            m.passive_xp_loss = n;
+            m.bench_constraint = BenchXpConstraint::EmptyBench;
+        }
+    } else if let Some(idx) = desc.find("备战席已满") {
+        let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+        if let Some(n) = extract_number_before_keyword(clause, "经验") {
+            m.passive_xp_win = n;
+            m.passive_xp_loss = n;
+            m.bench_constraint = BenchXpConstraint::FullBench;
+        }
+    } else if let Some(idx) = desc.find("备战席没有任何装备") {
+        let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+        if let Some(n) = extract_number_before_keyword(clause, "经验") {
+            m.passive_xp_win = n;
+            m.passive_xp_loss = n;
+            m.bench_constraint = BenchXpConstraint::NoLooseItems;
+        }
+    } else if let (Some(w_idx), Some(l_idx)) = (desc.find("赢了"), desc.find("输了")) {
+        // 4. 胜负差异被动经验（如《耐心学习》：赢+2 / 输+3）
+        let w_clause = &desc[w_idx..l_idx.max(w_idx)];
+        let l_clause = desc[l_idx..].split('。').next().unwrap_or(&desc[l_idx..]);
+        if let Some(w) = extract_number_before_keyword(w_clause, "经验") {
+            m.passive_xp_win = w;
+        }
+        if let Some(l) = extract_number_before_keyword(l_clause, "经验") {
+            m.passive_xp_loss = l;
+        }
+    } else {
+        // 5. 每个战斗回合固定被动经验（如《后期收益》）
+        for anchor in ["每个玩家战斗回合", "每场玩家对战回合", "每回合开始时"] {
+            if let Some(idx) = desc.find(anchor) {
+                let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+                if let Some(n) = extract_number_before_keyword(clause, "经验") {
+                    m.passive_xp_win = n;
+                    m.passive_xp_loss = n;
+                    break;
+                }
+            }
+        }
+    }
+
+    // 6. 每阶段开始爆发经验（如《新纪元》《新纪元+》）
+    if let Some(idx) = desc.find("每阶段开始时") {
+        let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+        if let Some(n) = extract_number_before_keyword(clause, "经验") {
+            m.stage_start_bonus_xp = n;
+        }
+    }
+
+    if m.extra_buy_xp > 0
+        || m.buy_gold_discount > 0
+        || m.passive_xp_win > 0
+        || m.passive_xp_loss > 0
+        || m.stage_start_bonus_xp > 0
+    {
+        Some(m)
+    } else {
+        None
+    }
 }

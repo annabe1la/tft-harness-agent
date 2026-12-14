@@ -7,8 +7,8 @@
     "full_cap_avg_placement": 2.7,
     "win_rate_pct": 20.9,
     "top4_rate_pct": 64.7,
-    "pick_rate_pct": 7.32,
-    "total_matches": 8724564,
+    "pick_rate_pct": 7.16,
+    "total_matches": 7715968,
     "team_code": "0241544a40041140841943243a42a000TFTSet19",
     "early_units": [
       "卡特琳娜",
@@ -130,19 +130,19 @@
     "id": "087f00f41bd869249b2d86386abadedb",
     "name_cn": "护卫 贾克斯",
     "op_tier": "OP",
-    "avg_placement": 2.41,
-    "full_cap_avg_placement": 2.42,
-    "win_rate_pct": 39.5,
-    "top4_rate_pct": 87.9,
-    "pick_rate_pct": 3.08,
-    "total_matches": 8724564,
+    "avg_placement": 2.4,
+    "full_cap_avg_placement": 2.41,
+    "win_rate_pct": 39.8,
+    "top4_rate_pct": 88.1,
+    "pick_rate_pct": 3.31,
+    "total_matches": 7715968,
     "team_code": "0240f41340744a427411412438000000TFTSet19",
     "early_units": [
       "凯南",
       "莉莉娅",
       "贾克斯",
       "内瑟斯",
-      "DA_SeraphineIndie19"
+      "萨勒芬妮"
     ],
     "middle_units": [
       "莉莉娅",
@@ -251,12 +251,28 @@
     "avg_placement": 3.92,
     "full_cap_avg_placement": 3.25,
     "win_rate_pct": 13.4,
-    "top4_rate_pct": 62.2,
-    "pick_rate_pct": 4.54,
-    "total_matches": 8724564,
+    "top4_rate_pct": 62.3,
+    "pick_rate_pct": 4.37,
+    "total_matches": 7715968,
     "team_code": "0240244743044943743f442420435000TFTSet19",
-    "early_units": [],
-    "middle_units": [],
+    "early_units": [
+      "纳尔",
+      "奥拉夫",
+      "卡蜜尔",
+      "莎弥拉",
+      "斯维因",
+      "DA_Demonvision19_InfernalIdol"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "俄洛伊",
+      "布隆",
+      "德莱文",
+      "斯维因",
+      "薇恩",
+      "派克",
+      "DA_Demonvision19_InfernalIdol"
+    ],
     "final_units": [
       {
         "name": "纳尔",
@@ -360,13 +376,13 @@
   {
     "id": "2c320cb44776580e054f3971e55568a3",
     "name_cn": "主宰 艾希",
-    "op_tier": "S",
+    "op_tier": "OP",
     "avg_placement": 2.77,
     "full_cap_avg_placement": 2.95,
-    "win_rate_pct": 21.4,
-    "top4_rate_pct": 86.2,
-    "pick_rate_pct": 1.57,
-    "total_matches": 8724564,
+    "win_rate_pct": 21.5,
+    "top4_rate_pct": 86.3,
+    "pick_rate_pct": 1.63,
+    "total_matches": 7715968,
     "team_code": "024304443f03f241642e43f442000000TFTSet19",
     "early_units": [],
     "middle_units": [],
@@ -378,7 +394,7 @@
         "is_core": false,
         "items": [
           "石像鬼石板甲",
-          "日炎斗篷",
+          "振奋盔甲",
           "狂徒铠甲"
         ],
         "row": 1,
@@ -465,19 +481,19 @@
     "id": "8a9116931aca83faec8ada666d19f584",
     "name_cn": "高能流行 吉格斯",
     "op_tier": "S",
-    "avg_placement": 2.79,
-    "full_cap_avg_placement": 3.45,
-    "win_rate_pct": 32.0,
-    "top4_rate_pct": 81.9,
-    "pick_rate_pct": 3.02,
-    "total_matches": 8724564,
+    "avg_placement": 2.8,
+    "full_cap_avg_placement": 3.44,
+    "win_rate_pct": 31.9,
+    "top4_rate_pct": 81.8,
+    "pick_rate_pct": 2.91,
+    "total_matches": 7715968,
     "team_code": "0241044441642743442d401431000000TFTSet19",
     "early_units": [
       "可酷伯",
       "吉格斯",
       "璐璐",
       "崔丝塔娜",
-      "DA_SeraphineIndie19"
+      "萨勒芬妮"
     ],
     "middle_units": [
       "可酷伯",
@@ -583,19 +599,19 @@
     "id": "e95522aecaad50c2cf8ea119c1c38302",
     "name_cn": "K/DA 妮蔻",
     "op_tier": "S",
-    "avg_placement": 3.37,
+    "avg_placement": 3.39,
     "full_cap_avg_placement": 2.79,
-    "win_rate_pct": 22.6,
-    "top4_rate_pct": 71.5,
-    "pick_rate_pct": 1.93,
-    "total_matches": 8724564,
+    "win_rate_pct": 22.2,
+    "top4_rate_pct": 71.0,
+    "pick_rate_pct": 1.87,
+    "total_matches": 7715968,
     "team_code": "0241341c4034273fc3fe4123ec000000TFTSet19",
     "early_units": [
       "莉莉娅",
       "妮蔻",
       "古拉加斯",
       "伊芙琳",
-      "DA_SeraphineIndie19"
+      "萨勒芬妮"
     ],
     "middle_units": [
       "莉莉娅",
@@ -698,133 +714,15 @@
     ]
   },
   {
-    "id": "f5760254a6ef7cf04b463acdc092715c",
-    "name_cn": "舞者 佛耶戈",
-    "op_tier": "S",
-    "avg_placement": 2.84,
-    "full_cap_avg_placement": 2.95,
-    "win_rate_pct": 24.9,
-    "top4_rate_pct": 83.4,
-    "pick_rate_pct": 0.91,
-    "total_matches": 8724564,
-    "team_code": "0240e3f83ef3f743940143d43e000000TFTSet19",
-    "early_units": [
-      "凯隐",
-      "卡蜜尔",
-      "阿木木",
-      "贝蕾亚",
-      "佛耶戈"
-    ],
-    "middle_units": [
-      "凯隐",
-      "卡蜜尔",
-      "阿木木",
-      "贝蕾亚",
-      "佛耶戈",
-      "亚索",
-      "永恩"
-    ],
-    "final_units": [
-      {
-        "name": "凯隐",
-        "en_key": "DA_Kayn19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 1
-      },
-      {
-        "name": "卡蜜尔",
-        "en_key": "DA_Camille19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 2
-      },
-      {
-        "name": "阿木木",
-        "en_key": "DA_Amumu19",
-        "tier": 3,
-        "is_core": true,
-        "items": [
-          "冕卫",
-          "石像鬼石板甲",
-          "振奋盔甲"
-        ],
-        "row": 4,
-        "col": 4
-      },
-      {
-        "name": "贝蕾亚",
-        "en_key": "DA_Briar19",
-        "tier": 3,
-        "is_core": true,
-        "items": [
-          "饮血剑",
-          "斯特拉克的挑战护手",
-          "泰坦的坚决"
-        ],
-        "row": 1,
-        "col": 6
-      },
-      {
-        "name": "佛耶戈",
-        "en_key": "DA_Viego19",
-        "tier": 3,
-        "is_core": true,
-        "items": [
-          "夜之锋刃",
-          "正义之手",
-          "无尽之刃"
-        ],
-        "row": 1,
-        "col": 7
-      },
-      {
-        "name": "盖伦",
-        "en_key": "DA_Garen19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 3,
-        "col": 7
-      },
-      {
-        "name": "亚索",
-        "en_key": "DA_Yasuo19",
-        "tier": 2,
-        "is_core": false,
-        "items": [
-          "正义之手",
-          "无尽之刃",
-          "斯特拉克的挑战护手"
-        ],
-        "row": 1,
-        "col": 3
-      },
-      {
-        "name": "永恩",
-        "en_key": "DA_Yone19",
-        "tier": 2,
-        "is_core": false,
-        "items": [],
-        "row": 1,
-        "col": 4
-      }
-    ]
-  },
-  {
     "id": "38ad6b24c6c85f85959210b3b6a0ab73",
     "name_cn": "非主流 奇亚娜",
     "op_tier": "S",
     "avg_placement": 3.05,
     "full_cap_avg_placement": 3.41,
     "win_rate_pct": 22.5,
-    "top4_rate_pct": 79.4,
-    "pick_rate_pct": 1.23,
-    "total_matches": 8724564,
+    "top4_rate_pct": 79.3,
+    "pick_rate_pct": 1.24,
+    "total_matches": 7715968,
     "team_code": "0240f4034213fc3fe4113f3449000000TFTSet19",
     "early_units": [
       "凯南",
@@ -934,15 +832,133 @@
     ]
   },
   {
+    "id": "f5760254a6ef7cf04b463acdc092715c",
+    "name_cn": "舞者 佛耶戈",
+    "op_tier": "S",
+    "avg_placement": 2.85,
+    "full_cap_avg_placement": 2.98,
+    "win_rate_pct": 24.9,
+    "top4_rate_pct": 83.1,
+    "pick_rate_pct": 0.86,
+    "total_matches": 7715968,
+    "team_code": "0240e3f83ef3f743940143d43e000000TFTSet19",
+    "early_units": [
+      "凯隐",
+      "卡蜜尔",
+      "阿木木",
+      "贝蕾亚",
+      "佛耶戈"
+    ],
+    "middle_units": [
+      "凯隐",
+      "卡蜜尔",
+      "阿木木",
+      "贝蕾亚",
+      "佛耶戈",
+      "亚索",
+      "永恩"
+    ],
+    "final_units": [
+      {
+        "name": "凯隐",
+        "en_key": "DA_Kayn19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "卡蜜尔",
+        "en_key": "DA_Camille19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "阿木木",
+        "en_key": "DA_Amumu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "贝蕾亚",
+        "en_key": "DA_Briar19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "佛耶戈",
+        "en_key": "DA_Viego19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "无尽之刃"
+        ],
+        "row": 1,
+        "col": 7
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "亚索",
+        "en_key": "DA_Yasuo19",
+        "tier": 2,
+        "is_core": false,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 4
+      }
+    ]
+  },
+  {
     "id": "71d731e8487a45a19b87d785caf6a66a",
     "name_cn": "离子火花 金克丝",
     "op_tier": "S",
-    "avg_placement": 3.91,
-    "full_cap_avg_placement": 3.3,
+    "avg_placement": 3.9,
+    "full_cap_avg_placement": 3.29,
     "win_rate_pct": 13.6,
-    "top4_rate_pct": 62.2,
-    "pick_rate_pct": 1.26,
-    "total_matches": 8724564,
+    "top4_rate_pct": 62.5,
+    "pick_rate_pct": 1.2,
+    "total_matches": 7715968,
     "team_code": "023f04153f640040941942944142a000TFTSet19",
     "early_units": [
       "伊莉丝",
@@ -1064,19 +1080,19 @@
     "id": "92817713ccc1b6fc01982343c55b7304",
     "name_cn": "国风 霞",
     "op_tier": "A",
-    "avg_placement": 3.12,
-    "full_cap_avg_placement": 3.1,
-    "win_rate_pct": 30.5,
-    "top4_rate_pct": 74.0,
-    "pick_rate_pct": 0.73,
-    "total_matches": 8724564,
+    "avg_placement": 3.11,
+    "full_cap_avg_placement": 3.08,
+    "win_rate_pct": 30.7,
+    "top4_rate_pct": 74.2,
+    "pick_rate_pct": 0.74,
+    "total_matches": 7715968,
     "team_code": "024113ee41243b43c3fb40644f41a000TFTSet19",
     "early_units": [
       "凯南",
       "莉莉娅",
       "贾克斯",
       "内瑟斯",
-      "DA_SeraphineIndie19"
+      "萨勒芬妮"
     ],
     "middle_units": [
       "凯隐",

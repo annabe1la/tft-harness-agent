@@ -1,8 +1,6 @@
 use crate::combat_sim::{CombatMatchupReport, CombatSimulator};
-use crate::config::LlmConfig;
 use crate::economy::{ChaseStatus, ContestedAction, EconomyEngine, ThreeStarReport};
 use crate::kb::KnowledgeBase;
-use crate::llm::LlmClient;
 use crate::matchmaking::{MatchmakingTracker, NextOpponentPrediction};
 use crate::meta_advisor::{DynamicMetaReport, MetaAdvisor, TurnMilestone};
 use crate::quest_solver::{QuestSolver, SpecialQuestInsight};
@@ -95,19 +93,16 @@ impl HarnessEngine {
         (three_star, matchup, quests, next_opponent, meta_report)
     }
 
+    /// 0ms 本地即时战术数据包：在发起流式 AI 请求的同时，先把本地物理引擎算出的留牌、胜率与多回合时间轴立刻渲染上屏！
     #[allow(clippy::too_many_arguments)]
-    pub fn run_full_analysis(
-        base_dir: &Path,
+    pub fn build_instant_bundle(
         kb: &KnowledgeBase,
-        llm_cfg: &LlmConfig,
-        proxy_url: &str,
         board: &BoardState,
         ledger: &ScoutLedger,
         tracker: &MatchmakingTracker,
         learned_offsets: &BTreeMap<String, f32>,
         dry_roll_gold_spent: Option<i32>,
         user_question: Option<&str>,
-        image_b64: Option<&str>,
     ) -> FullAnalysisBundle {
         let clean_q = user_question.map(str::trim).filter(|s| !s.is_empty());
         let (three_star, matchup, quests, next_opponent, meta_report) = Self::evaluate_instant_local(
@@ -119,44 +114,16 @@ impl HarnessEngine {
             dry_roll_gold_spent,
             clean_q,
         );
-        let pre_guardrails = Self::build_pre_guardrails(board, three_star.as_ref(), &quests, &meta_report, &next_opponent);
-
-        let mut used_llm = false;
-        let raw_val = if LlmClient::is_configured(llm_cfg) {
-            let (sys_p, usr_p) = Self::build_prompts(
-                base_dir,
-                kb,
-                board,
-                ledger,
-                three_star.as_ref(),
-                &matchup,
-                &quests,
-                &meta_report,
-                &next_opponent,
-                &pre_guardrails,
-                clean_q,
-            );
-            let img = if llm_cfg.vision_enabled { image_b64 } else { None };
-            match LlmClient::chat_json(llm_cfg, proxy_url, &sys_p, &usr_p, img) {
-                Ok(v) => {
-                    used_llm = true;
-                    v
-                }
-                Err(err) => Self::build_deterministic_output(&meta_report, clean_q, Some(&err)),
-            }
-        } else {
-            Self::build_deterministic_output(&meta_report, clean_q, None)
-        };
-
-        let source = if used_llm {
-            format!("多回合战术剧本引擎 + LLM ({})", llm_cfg.model)
-        } else {
-            "本地多回合动态剧本 + 霉运止损物理引擎".to_string()
-        };
-
-        let mut advice = Self::verify_and_sanitize(&raw_val, board, three_star.as_ref(), &matchup, &meta_report, source);
+        let raw_val = Self::build_deterministic_output(&meta_report, clean_q, None);
+        let mut advice = Self::verify_and_sanitize(
+            &raw_val,
+            board,
+            three_star.as_ref(),
+            &matchup,
+            &meta_report,
+            "本地第一性原理物理引擎 (0ms 实时)".into(),
+        );
         advice.asked_question = clean_q.map(|s| s.to_string());
-
         FullAnalysisBundle {
             advice,
             three_star,
@@ -164,6 +131,153 @@ impl HarnessEngine {
             quests,
             meta_report,
             next_opponent,
+        }
+    }
+
+    /// 生成供 SSE 流式实时助手使用的超低延迟提示词（首字 ~0.8s，3秒播完，不再因严格 JSON 解析失败而吞掉回复！）
+    pub fn build_realtime_stream_prompts(
+        base_dir: &Path,
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        bundle: &FullAnalysisBundle,
+        trigger_reason: &str,
+        user_question: Option<&str>,
+    ) -> (String, String) {
+        let harness_dir = base_dir.join("harness");
+        let meta_md = fs::read_to_string(harness_dir.join("meta_principles.md")).unwrap_or_default();
+        let guardrails = Self::build_pre_guardrails(
+            board,
+            bundle.three_star.as_ref(),
+            &bundle.quests,
+            &bundle.meta_report,
+            &bundle.next_opponent,
+        );
+
+        let sys_prompt = format!(
+            "你是顶尖《云顶之弈》国服实时语音级战略参谋（当前版本：{} · {}）。\n\
+             玩家备战时间仅 25 秒，请直接输出干脆利落的纯中文战术指令（严禁输出 JSON 代码块或多余寒暄，总字数控制在 130 字以内）：\n\
+             - 若玩家提出了具体问题：第 1 行必须一针见血直接给出明确答案（买谁/D不D/升不升/转哪套）；第 2~3 行给出未来 2~3 回合的关键操作与止损点。\n\
+             - 若是新回合/事件自动触发：分 3 行精炼输出：\n\
+               ▶ 本轮动作：（商店买哪张 / 是否按F买经验或D牌 / 合什么装备）\n\
+               ▶ 后续节奏：（未来2回合存钱拉级或启动节点）\n\
+               ▶ 对位与风险：（针对下轮候选对手站位或卡牌提醒）\n\
+             必须严格遵守以下数学硬护栏结论：\n{meta_md}",
+            kb.season_id, kb.season_rules.season_name
+        );
+
+        let holds: Vec<String> = bundle
+            .meta_report
+            .priority_hold_units
+            .iter()
+            .map(|u| format!("{}({})", u.name, u.role_tag))
+            .collect();
+        let shop_hits: Vec<String> = board
+            .shop_cards
+            .iter()
+            .filter(|s| {
+                bundle
+                    .meta_report
+                    .priority_hold_units
+                    .iter()
+                    .any(|h| &h.name == *s)
+            })
+            .cloned()
+            .collect();
+
+        let q_header = match user_question.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(q) => format!("【玩家主动提问（请第一句话直接正面回答！）】：{q}\n"),
+            None => format!("【后台自动实时触发原因】：{trigger_reason}\n"),
+        };
+
+        let mut involved_champs: Vec<String> = board.shop_cards.clone();
+        for u in &board.ally_units {
+            involved_champs.push(u.name.clone());
+        }
+        for hu in bundle.meta_report.priority_hold_units.iter().take(5) {
+            involved_champs.push(hu.name.clone());
+        }
+        let trait_names: Vec<String> = board.active_traits.keys().cloned().collect();
+        let kb_facts = kb.build_fact_context(&involved_champs, &trait_names);
+        let skills_md = Self::load_matching_skills(&harness_dir, &kb.season_id, &trait_names);
+
+        let usr_prompt = format!(
+            "{q_header}\
+             【实时盘面】阶段 {} | Lv.{} (距升差{}XP) | 金币 {}G | 生命 {}HP\n\
+             【当前商店】{:?} (命中必拿目标: {:?})\n\
+             【我方阵容】{:?} | 备战席: {:?} | 已选强化: {:?}\n\
+             【物理引擎结论】首要方向: {} — {} | 推演胜率 {:.0}% | 推荐留牌: [{}]\n\
+             【下轮候选对手】{} | {}\n\
+             【硬护栏约束】\n{}\n\
+             {kb_facts}\n\
+             {skills_md}",
+            board.stage,
+            board.level,
+            board.xp_to_next_level_gold,
+            board.gold,
+            board.hp,
+            board.shop_cards,
+            shop_hits,
+            board.ally_units.iter().map(|u| format!("{}({}★)", u.name, u.star)).collect::<Vec<_>>(),
+            board.bench_units,
+            board.active_augments,
+            bundle.meta_report.primary_goal.badge,
+            bundle.meta_report.primary_goal.action_text,
+            bundle.matchup.win_probability_pct,
+            holds.join(", "),
+            bundle.next_opponent.hud_headline,
+            bundle.next_opponent.behavior_counter_headline,
+            guardrails.join("\n")
+        );
+
+        (sys_prompt, usr_prompt)
+    }
+
+    /// 当用户尚未填写 API Key 时，为实时参谋回复舱生成清晰的本地确定性 3 行即时解答
+    pub fn format_instant_local_reply(
+        board: &BoardState,
+        bundle: &FullAnalysisBundle,
+        user_question: Option<&str>,
+    ) -> String {
+        let shop_hits: Vec<String> = board
+            .shop_cards
+            .iter()
+            .filter(|s| {
+                bundle
+                    .meta_report
+                    .priority_hold_units
+                    .iter()
+                    .any(|h| &h.name == *s)
+            })
+            .cloned()
+            .collect();
+        let shop_line = if !shop_hits.is_empty() {
+            format!("立即买下商店中的【{}】！", shop_hits.join(" / "))
+        } else {
+            String::new()
+        };
+        let step1 = bundle
+            .meta_report
+            .timeline_playbook
+            .first()
+            .map(|s| format!("{}: {}", s.stage_window, s.action_plan))
+            .unwrap_or_default();
+        if let Some(q) = user_question.map(str::trim).filter(|s| !s.is_empty()) {
+            format!(
+                "▶ 针对「{q}」：{shop_line}{}\n▶ 节奏节点：{step1}\n▶ 应变底线：{}",
+                bundle.meta_report.primary_goal.action_text,
+                bundle
+                    .meta_report
+                    .if_then_branches
+                    .first()
+                    .cloned()
+                    .unwrap_or_default()
+            )
+        } else {
+            format!(
+                "▶ 本轮动作：{shop_line}{}\n▶ 后续节奏：{step1}\n▶ 对手预警：{}",
+                bundle.meta_report.primary_goal.action_text,
+                bundle.next_opponent.hud_headline
+            )
         }
     }
 
@@ -209,9 +323,9 @@ impl HarnessEngine {
                     rep.blocker_reason.as_deref().unwrap_or(""),
                     rep.alternative_targets
                 ));
-            } else if rep.cost == 7 && !rep.is_unlocked {
+            } else if !rep.is_unlocked {
                 rules.push(format!(
-                    "【7费未解锁护栏】【{}】未完成局内解锁任务，当前商店刷新率为绝对 0%，严禁建议花钱刷新搜它！",
+                    "【特殊高费未解锁护栏】【{}】未完成局内解锁任务，当前商店刷新率为绝对 0%，严禁建议花钱刷新搜它！",
                     rep.target_name
                 ));
             } else if rep.status == ChaseStatus::Red {
@@ -229,61 +343,7 @@ impl HarnessEngine {
         rules
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn build_prompts(
-        base_dir: &Path,
-        kb: &KnowledgeBase,
-        board: &BoardState,
-        ledger: &ScoutLedger,
-        report: Option<&ThreeStarReport>,
-        matchup: &CombatMatchupReport,
-        quests: &[SpecialQuestInsight],
-        meta_report: &DynamicMetaReport,
-        next_opp: &NextOpponentPrediction,
-        guardrails: &[String],
-        user_question: Option<&str>,
-    ) -> (String, String) {
-        let harness_dir = base_dir.join("harness");
-        let sys_tpl = fs::read_to_string(harness_dir.join("prompts").join("system.md")).unwrap_or_default();
-        let meta_md = fs::read_to_string(harness_dir.join("meta_principles.md")).unwrap_or_default();
-        let system_prompt = format!("{sys_tpl}\n\n{meta_md}");
-
-        let mut involved_champs: Vec<String> = board.shop_cards.clone();
-        for u in board.ally_units.iter().chain(board.enemy_units.iter()) {
-            involved_champs.push(u.name.clone());
-        }
-        for hu in &meta_report.priority_hold_units {
-            involved_champs.push(hu.name.clone());
-        }
-        if let Some(r) = report {
-            involved_champs.push(r.target_name.clone());
-        }
-        let trait_names: Vec<String> = board.active_traits.keys().cloned().collect();
-        let kb_facts = kb.build_fact_context(&involved_champs, &trait_names);
-        let skills_md = Self::load_matching_skills(&harness_dir, &trait_names);
-
-        let q_block = match user_question {
-            Some(q) => format!("【玩家当前主动提出的核心疑惑（请优先正面解答！）】\n>>> {q}\n\n"),
-            None => String::new(),
-        };
-
-        let user_prompt = format!(
-            "{q_block}【硬护栏约束】\n{}\n\n【本地引擎预推演的多回合剧本与非酋止损平替方案】\n{}\n\n【全厅对手排除池与行为习惯侧写】\n{}\n\n【第一性原理战斗物理账单】\n{}\n\n【特殊棱彩任务求解】\n{}\n\n【追三星五费/七费数学报告】\n{}\n\n【当前盘面与存活同行记牌快照】\n盘面: {}\n同行记牌: {}\n\n{}\n\n【本赛季版本同步与本机自学习经验】\n{}",
-            guardrails.join("\n"),
-            serde_json::to_string_pretty(meta_report).unwrap_or_default(),
-            serde_json::to_string_pretty(next_opp).unwrap_or_default(),
-            serde_json::to_string_pretty(matchup).unwrap_or_default(),
-            serde_json::to_string_pretty(quests).unwrap_or_default(),
-            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "无".into()),
-            serde_json::to_string(board).unwrap_or_default(),
-            serde_json::to_string(ledger).unwrap_or_default(),
-            kb_facts,
-            skills_md
-        );
-        (system_prompt, user_prompt)
-    }
-
-    fn load_matching_skills(harness_dir: &Path, active_traits: &[String]) -> String {
+    fn load_matching_skills(harness_dir: &Path, active_season_id: &str, active_traits: &[String]) -> String {
         let skills_dir = harness_dir.join("skills");
         let Ok(entries) = fs::read_dir(skills_dir) else {
             return String::new();
@@ -294,6 +354,16 @@ impl HarnessEngine {
             if p.extension().is_some_and(|e| e == "md")
                 && let Ok(txt) = fs::read_to_string(&p)
             {
+                // 若技能卡声明了 season: "xxx"，仅在当前激活大版本匹配时才加载（防止切赛季串入旧攻略）
+                if let Some(season_line) = txt.lines().take(8).find(|l| l.trim_start().starts_with("season:")) {
+                    let declared = season_line
+                        .split_once(':')
+                        .map(|(_, v)| v.trim().trim_matches('"').trim_matches('\''))
+                        .unwrap_or("");
+                    if !declared.is_empty() && !active_season_id.starts_with(declared) {
+                        continue;
+                    }
+                }
                 let hit = txt.contains("\"always\"")
                     || txt.contains("\"three_star\"")
                     || active_traits.iter().any(|t| txt.contains(t));
@@ -387,7 +457,7 @@ impl HarnessEngine {
                 .map(|s| format!("{}{}", s.stage_window, s.action_plan))
                 .collect();
             let combined = format!("{goal_badge} {goal_detail} {timeline_flat} {badge}").replace(' ', "");
-            let blocked = !rep.is_mathematically_possible || (rep.cost == 7 && !rep.is_unlocked);
+            let blocked = !rep.is_mathematically_possible || !rep.is_unlocked;
             if blocked {
                 for bad in [
                     format!("梭哈{}", rep.target_name),

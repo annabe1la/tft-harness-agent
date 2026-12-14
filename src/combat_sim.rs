@@ -1,6 +1,8 @@
 use crate::kb::KnowledgeBase;
 use crate::state::{BoardCellZone, BoardState, UnitInstance};
+use crate::unit_compare::{TraitBonusVector, UnitCompareEngine};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SidePhysicsStats {
@@ -40,8 +42,27 @@ pub struct CombatSimulator;
 
 impl CombatSimulator {
     pub fn simulate_matchup(kb: &KnowledgeBase, board: &BoardState) -> CombatMatchupReport {
-        let ally = Self::compute_side_stats(kb, &board.ally_units, Some(&board.active_traits));
-        let enemy = Self::compute_side_stats(kb, &board.enemy_units, None);
+        let mut ally_traits = board.active_traits.clone();
+        let mut derived_ally: BTreeMap<String, u8> = BTreeMap::new();
+        for u in &board.ally_units {
+            for t in kb.effective_traits_of(&u.name, &board.match_dynamic_traits) {
+                *derived_ally.entry(t).or_default() += 1;
+            }
+        }
+        for (t, cnt) in derived_ally {
+            let entry = ally_traits.entry(t).or_insert(0);
+            *entry = (*entry).max(cnt);
+        }
+
+        let mut enemy_traits: BTreeMap<String, u8> = BTreeMap::new();
+        for u in &board.enemy_units {
+            for t in kb.effective_traits_of(&u.name, &board.match_dynamic_traits) {
+                *enemy_traits.entry(t).or_default() += 1;
+            }
+        }
+
+        let ally = Self::compute_side_stats(kb, &board.ally_units, Some(&ally_traits));
+        let enemy = Self::compute_side_stats(kb, &board.enemy_units, Some(&enemy_traits));
 
         // 穿透与抗性折算后的真实有效输出与前排崩溃时间 (Time-to-Collapse)
         let ally_pen_phys = if ally.has_sunder { 1.28 } else { 1.0 };
@@ -171,7 +192,7 @@ impl CombatSimulator {
     fn compute_side_stats(
         kb: &KnowledgeBase,
         units: &[UnitInstance],
-        traits_opt: Option<&std::collections::BTreeMap<String, u8>>,
+        traits_opt: Option<&BTreeMap<String, u8>>,
     ) -> SidePhysicsStats {
         let mut front_phys_ehp = 0.0f32;
         let mut front_mag_ehp = 0.0f32;
@@ -186,35 +207,53 @@ impl CombatSimulator {
         let mut diver_names = Vec::new();
         let mut unit_dps_list: Vec<(String, f32, BoardCellZone, bool)> = Vec::new();
 
-        // 羁绊通用乘区估算（脱离死棋谱，基于羁绊数与高层级伤害增幅）
+        // 零硬编码羁绊乘区：直接从当前激活赛季 traits.json 动态汇总各激活层级的真实伤害/攻防增益
+        let mut team_bonus = TraitBonusVector::default();
         let trait_mult = if let Some(tr) = traits_opt {
-            let active_cnt = tr.len() as f32;
-            let pentakill_bonus = if tr.get("五杀乐队").copied().unwrap_or(0) >= 7 {
-                0.30
-            } else if tr.get("五杀乐队").copied().unwrap_or(0) >= 3 {
-                0.15
-            } else {
-                0.0
-            };
-            1.0 + (active_cnt * 0.035).min(0.28) + pentakill_bonus
+            let mut active_synergies = 0usize;
+            for (tname, &cnt) in tr {
+                let bv = UnitCompareEngine::resolve_active_trait_bonus(kb, tname, cnt);
+                if bv.damage_amp_pct > 0.0
+                    || bv.ad_pct > 0.0
+                    || bv.ap_flat > 0.0
+                    || bv.as_pct > 0.0
+                    || bv.hp_pct > 0.0
+                    || bv.armor > 0.0
+                {
+                    active_synergies += 1;
+                    team_bonus.add_assign(&bv);
+                }
+            }
+            let offense_from_traits = (team_bonus.damage_amp_pct * 0.008
+                + team_bonus.ad_pct * 0.004
+                + team_bonus.ap_flat * 0.004
+                + team_bonus.as_pct * 0.004)
+                .clamp(0.0, 0.55);
+            1.0 + (active_synergies as f32 * 0.025).min(0.20) + offense_from_traits
         } else {
-            1.15
+            1.12
         };
+        let team_hp_mult = 1.0 + (team_bonus.hp_pct * 0.005).clamp(0.0, 0.35);
+        let team_resist_bonus = (team_bonus.armor + team_bonus.mr) * 0.25;
 
         for u in units {
             let star_idx = (u.star.clamp(1, 3) - 1) as usize;
             let ch_opt = kb.get_champion(&u.name);
 
-            let mut hp = ch_opt.map(|c| c.hp_by_star[star_idx]).unwrap_or(1100.0 * u.star as f32);
+            let mut hp = ch_opt.map(|c| c.hp_by_star[star_idx]).unwrap_or(1100.0 * u.star as f32) * team_hp_mult;
             let ad = ch_opt.map(|c| c.ad_by_star[star_idx]).unwrap_or(75.0 * u.star as f32);
-            let mut armor = ch_opt.map(|c| c.armor).unwrap_or(45.0);
-            let mut mr = ch_opt.map(|c| c.mr).unwrap_or(45.0);
-            let mut atk_spd = ch_opt.map(|c| c.attack_speed).unwrap_or(0.75);
+            let mut armor = ch_opt.map(|c| c.armor).unwrap_or(45.0) + team_resist_bonus;
+            let mut mr = ch_opt.map(|c| c.mr).unwrap_or(45.0) + team_resist_bonus;
+            let base_as = ch_opt.map(|c| c.attack_speed).unwrap_or(0.75);
+            let mut atk_spd = base_as;
             let start_mana = ch_opt.map(|c| c.start_mana).unwrap_or(0.0);
             let mut max_mana = ch_opt.map(|c| c.max_mana).unwrap_or(75.0);
             let range = ch_opt.map(|c| c.range).unwrap_or(1);
             let dmg_type = ch_opt.map(|c| c.damage_type.as_str()).unwrap_or("physical");
             let pattern = ch_opt.map(|c| c.targeting_pattern.as_str()).unwrap_or("front_focus");
+            let (pulse_interval, converts_ad_as_to_ap) = ch_opt
+                .map(|c| UnitCompareEngine::detect_special_caster_physics(kb, c))
+                .unwrap_or((None, false));
 
             let mut item_dmg_mult = 1.0f32;
             let mut mana_per_atk = 10.0f32;
@@ -265,6 +304,15 @@ impl CombatSimulator {
                 }
             }
 
+            if converts_ad_as_to_ap && atk_spd > base_as {
+                let extra_as_ratio = (atk_spd / base_as.max(0.4)) - 1.0;
+                item_dmg_mult += extra_as_ratio * 0.75;
+            }
+            if pulse_interval.is_some() {
+                // 脉冲护盾支援型核心（如娑娜）为全队前排提供额外持续护盾缓冲
+                shield_and_sustain += hp * 0.35 * (u.star as f32);
+            }
+
             let phys_ehp = hp * (1.0 + armor / 100.0) + shield_and_sustain;
             let mag_ehp = hp * (1.0 + mr / 100.0) + shield_and_sustain;
 
@@ -283,23 +331,30 @@ impl CombatSimulator {
             }
 
             let mana_gap = (max_mana - start_mana).max(0.0);
-            let first_cast = if max_mana <= 10.0 {
+            let first_cast = if let Some(p_sec) = pulse_interval {
+                p_sec
+            } else if max_mana <= 10.0 {
                 2.0
             } else {
                 (mana_gap / (mana_per_atk * atk_spd).max(1.0)).clamp(1.0, 20.0)
             };
             fastest_cast = fastest_cast.min(first_cast);
 
-            // 综合普攻与技能周期秒伤估算（高费与高星级技能基础倍率折算）
+            // 综合普攻与技能周期秒伤估算（支持娑娜类不普攻固定周期脉冲施法）
             let cost_factor = ch_opt.map(|c| 1.0 + (c.cost as f32) * 0.22).unwrap_or(1.5);
             let star_spell_mult = match u.star {
                 1 => 1.0,
                 2 => 1.65,
                 _ => 9.5, // 三星高费质变倍率
             };
-            let spell_cycle = (max_mana / (mana_per_atk * atk_spd).max(1.0)).max(2.2);
-            let auto_dps = ad * atk_spd;
-            let spell_dps = (145.0 * cost_factor * star_spell_mult) / spell_cycle;
+            let (auto_dps, spell_dps) = if let Some(p_sec) = pulse_interval {
+                let speedup = (1.0 + (mana_per_atk - 10.0).max(0.0) * 0.05).clamp(1.0, 1.6);
+                let eff_cycle = (p_sec / speedup).max(1.5);
+                (0.0, (195.0 * cost_factor * star_spell_mult) / eff_cycle)
+            } else {
+                let spell_cycle = (max_mana / (mana_per_atk * atk_spd).max(1.0)).max(2.2);
+                (ad * atk_spd, (145.0 * cost_factor * star_spell_mult) / spell_cycle)
+            };
             let total_unit_dps = (auto_dps + spell_dps) * item_dmg_mult * trait_mult;
 
             match dmg_type {

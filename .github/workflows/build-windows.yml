@@ -60,12 +60,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v0.7.0-win64"
+          $tag = "v0.8.0-win64"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
           } else {
             gh release create $tag "tft-harness-agent-windows-x64.zip" `
-              --title "TFT Harness² v0.7.0 (Icon Composer定制标志 · 5-Tab同步与棋子强度对比 · 0-Token野怪理财与三星四费卡牌 Windows x64)" `
-              --notes "1. Apple Icon Composer Liquid Glass 定制海克斯鎏金三星标志（已直接编译嵌入 .exe 及双窗口顶栏/任务栏）；2. 5-Tab 职责分离架构：新增独立的【3. 棋子数值与强度对比】专舱（含全棋子真彩推荐神装、单卡 OP.GG 在线查榜、多羁绊层数点选与五维强度/1v1 击穿对比）与【4. 版本与数据同步】专舱（接入国服官方多版本总表，切换大版本独立同步棋子库 & OP.GG 实时独立同步）；3. 0-OCR 备战席银星与同皮肤自相似追三检测 + 三星四费(10张池)/五费精确扣牌警告与商店拦截；4. 野怪回合 0-Token 留牌/卖牌吃息 0-1 背包精算与防卖牌资敌保护。"
+              --title "TFT Harness² v0.8.0 (国服TFT窗口WGC硬件捕获 · 0-Token实时监控 · 按键触发SSE流式参谋 · 局末自动清屏 Windows x64)" `
+              --notes "1. 国服窗口模式专项强化：启用 Windows D3D11 WGC 硬件窗口捕获与默认锁定国服 TFT 窗口（附双捕获开关、实时缩略图预览与窗口一键选择器）；2. 12槽位3x放大单次拼图批处理 WinRT OCR（单帧 <120ms）+ 国服 1/2 键上下切换查看对手自动记牌；3. 双轨解耦：后台每 1.5s 常驻 0-Token 实时监控盘面、商店必买绿框与转折事件横幅；AI 大模型调用严格仅由全局快捷键（Alt+1 / F8 / F9 / Alt+\` 可热切换，以及 Alt+Q 提问框）按需触发，OpenAI SSE 流式 0.8s 首字返回且兼容 gpt-5/o3/o4/gpt-4o；4. 支持版本驱动经验公式（风女奇遇+升级咯等零硬编码解析）、合奏随机名单无公式拼阵与娑娜脉冲物理建模；5. 对局结束（TFT 窗口关闭或检出结算画面）自动清空 HUD 提示面板。"
           }

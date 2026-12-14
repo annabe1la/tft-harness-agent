@@ -143,7 +143,8 @@ impl TacticalSentinel {
             if let Some(ch) = kb.get_champion(sname)
                 && ((board.level <= 6 && ch.cost >= 4)
                     || (board.level == 7 && ch.cost >= 5)
-                    || ch.cost == 7)
+                    || ch.cost > 5
+                    || kb.season_rules.seven_cost_unlocks.contains_key(&ch.name))
             {
                 let key = format!("highroll:{}:{}", board.level, ch.name);
                 if self.fired_keys.insert(key) {

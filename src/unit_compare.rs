@@ -269,6 +269,29 @@ impl UnitCompareEngine {
 
     fn derive_first_principles_items(kb: &KnowledgeBase, champ: &ChampionData) -> RecommendedItemProfile {
         let role = champ.role.as_str();
+        let (pulse_sec, converts_ad_as) = Self::detect_special_caster_physics(kb, champ);
+        if pulse_sec.is_some() && converts_ad_as {
+            let groups: Vec<&[&str]> = vec![
+                &["朔极之矛", "蓝霸符"],
+                &["大天使之杖", "灭世者的死亡之帽"],
+                &["鬼索的狂暴之刃", "纳什之牙"],
+                &["珠光护手", "海克斯科技枪刃"],
+                &["适应性头盔", "莫雷洛秘典"],
+            ];
+            let mut picked = Vec::new();
+            for g in groups {
+                if let Some(name) = Self::resolve_existing_item_name(kb, g)
+                    && !picked.contains(&name)
+                {
+                    picked.push(name);
+                }
+            }
+            return RecommendedItemProfile {
+                core_items: picked.iter().take(3).cloned().collect(),
+                alt_items: picked.into_iter().skip(3).take(2).collect(),
+                source_badge: "机制适配神装 (脉冲施法 · 攻速/攻击全转法强)".into(),
+            };
+        }
         let is_magic = champ.damage_type == "magic" || role.contains("魔法") || role.contains("法");
         let is_tank = role.contains("坦克");
         let is_fighter_or_assassin =
@@ -497,6 +520,57 @@ impl UnitCompareEngine {
                 "OP.GG 实时单卡榜 (均排 {avg_place:.2} · 前四 {top4:.1}% · {matches}场)"
             ),
         })
+    }
+
+    /// 零硬编码：从弈子技能与专属羁绊文本中自动识别“无法普攻固定周期脉冲施法”及“额外攻击/攻速转化为法强”物理特性（如娑娜）
+    pub fn detect_special_caster_physics(kb: &KnowledgeBase, champ: &ChampionData) -> (Option<f32>, bool) {
+        let mut combined = champ.skill_desc.clone();
+        for t in &champ.traits {
+            if let Some(td) = kb.get_trait(t) {
+                combined.push(' ');
+                combined.push_str(&td.desc);
+            }
+        }
+        let pulse_interval = if combined.contains("无法攻击") {
+            let mut found = 3.0f32;
+            if let Some(idx) = combined.find("每") {
+                let tail = &combined[idx + "每".len()..];
+                let num_s: String = tail
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                if let Ok(sec) = num_s.parse::<f32>()
+                    && (0.5..=12.0).contains(&sec)
+                {
+                    found = sec;
+                }
+            }
+            Some(found)
+        } else {
+            None
+        };
+        let converts_ad_as_to_ap = combined.contains("攻击力和攻击速度转化为法术")
+            || combined.contains("物理加成和攻击速度转化为法术");
+        (pulse_interval, converts_ad_as_to_ap)
+    }
+
+    /// 给定当前版本某羁绊的激活人数 count，动态解析并返回已激活最高档位的真实属性增益向量
+    pub fn resolve_active_trait_bonus(kb: &KnowledgeBase, trait_name: &str, count: u8) -> TraitBonusVector {
+        if count == 0 {
+            return TraitBonusVector::default();
+        }
+        let spec = Self::parse_trait_spec(kb, trait_name);
+        let best_tier = spec
+            .tiers
+            .iter()
+            .copied()
+            .filter(|&t| t > 0 && t <= count)
+            .max()
+            .unwrap_or(0);
+        spec.tier_bonuses
+            .get(&best_tier)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// 动态解析某条羁绊在当前版本中的所有激活档位 (如 [0, 2, 4, 6]) 与各档位真实属性加成
@@ -951,6 +1025,14 @@ impl UnitCompareEngine {
             }
         }
 
+        let (pulse_interval, converts_ad_as_to_ap) = Self::detect_special_caster_physics(kb, champ);
+        if converts_ad_as_to_ap {
+            let converted_ap = (total_bonus.ad_pct + total_bonus.as_pct) * 0.85;
+            total_bonus.ap_flat += converted_ap;
+            total_bonus.ad_pct = 0.0;
+            total_bonus.as_pct = 0.0;
+        }
+
         let final_hp = (base_hp + total_bonus.hp_flat) * (1.0 + total_bonus.hp_pct / 100.0);
         let final_ad = base_ad * (1.0 + total_bonus.ad_pct / 100.0);
         let final_ap = 100.0 + total_bonus.ap_flat;
@@ -992,21 +1074,33 @@ impl UnitCompareEngine {
         };
 
         let da_mult = 1.0 + total_bonus.damage_amp_pct / 100.0;
-        let auto_attack_dps = final_ad * final_as * aa_crit_mult * da_mult;
+        let auto_attack_dps = if pulse_interval.is_some() {
+            0.0
+        } else {
+            final_ad * final_as * aa_crit_mult * da_mult
+        };
 
         let effective_max_mana =
             (champ.max_mana * (1.0 - total_bonus.mana_cost_reduce_pct / 100.0)).max(15.0);
-        let mana_per_sec = (mana_per_atk * final_as + total_bonus.mana_regen).max(2.5);
-        let first_mana_gap = (effective_max_mana - champ.start_mana).max(0.0);
-        let first_cast_sec = if champ.max_mana <= 5.0 {
-            1.5
+        let (first_cast_sec, spell_cycle_sec) = if let Some(p_sec) = pulse_interval {
+            // 脉冲施法者（如娑娜）：每 p_sec 秒触发一次被动伤害+护盾脉冲并累积主动大招
+            let mana_speedup = (1.0 + (mana_per_atk - 10.0).max(0.0) * 0.04 + total_bonus.mana_regen * 0.03).clamp(1.0, 1.8);
+            let eff_pulse = (p_sec / mana_speedup).clamp(1.2, 10.0);
+            (eff_pulse, eff_pulse)
         } else {
-            (first_mana_gap / mana_per_sec + 0.5).clamp(0.8, 22.0)
-        };
-        let spell_cycle_sec = if champ.max_mana <= 5.0 {
-            3.0
-        } else {
-            (effective_max_mana / mana_per_sec + 0.7).clamp(1.6, 24.0)
+            let mana_per_sec = (mana_per_atk * final_as + total_bonus.mana_regen).max(2.5);
+            let first_mana_gap = (effective_max_mana - champ.start_mana).max(0.0);
+            let f_sec = if champ.max_mana <= 5.0 {
+                1.5
+            } else {
+                (first_mana_gap / mana_per_sec + 0.5).clamp(0.8, 22.0)
+            };
+            let c_sec = if champ.max_mana <= 5.0 {
+                3.0
+            } else {
+                (effective_max_mana / mana_per_sec + 0.7).clamp(1.6, 24.0)
+            };
+            (f_sec, c_sec)
         };
 
         let skill_cast_damage = scaled_skill_dmg * skill_crit_mult * da_mult;

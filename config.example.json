@@ -8,12 +8,13 @@
     "temperature": 0.2
   },
   "capture": {
-    "source_type": "screen",
+    "source_type": "window",
     "monitor_index": 0,
-    "window_keyword": "League of Legends"
+    "window_keyword": "TFT"
   },
   "proxy_url": "",
   "active_season_id": "2026.S19",
+  "ai_trigger_hotkey": "Alt+1",
   "pivot_trigger_mode": 0,
   "scout_window_seconds": 5
 }

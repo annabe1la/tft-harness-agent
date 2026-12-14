@@ -16,6 +16,30 @@
   "copies_for_three_star": 9,
   "reroll_cost": 2,
   "shop_slots": 5,
+  "xp_rules": {
+    "max_level": 10,
+    "base_passive_xp_per_round": 2,
+    "base_buy_gold": 4,
+    "base_buy_xp": 4,
+    "level_thresholds": {
+      "3": 2,
+      "4": 6,
+      "5": 10,
+      "6": 20,
+      "7": 36,
+      "8": 48,
+      "9": 72,
+      "10": 84
+    },
+    "season_encounters": [
+      {
+        "id": "janna_tailwind",
+        "name": "风女奇遇 · 顺风经验",
+        "extra_passive_xp_per_round": 2,
+        "desc": "全厅玩家每回合自然增长经验额外 +2（合计每回合自动 +4 XP）"
+      }
+    ]
+  },
   "shop_odds": {
     "2":  {"1": 1.00, "2": 0.00, "3": 0.00, "4": 0.00, "5": 0.00, "7": 0.00},
     "3":  {"1": 0.75, "2": 0.25, "3": 0.00, "4": 0.00, "5": 0.00, "7": 0.00},
@@ -27,9 +51,24 @@
     "9":  {"1": 0.15, "2": 0.18, "3": 0.25, "4": 0.30, "5": 0.12, "7": 0.03},
     "10": {"1": 0.05, "2": 0.10, "3": 0.20, "4": 0.40, "5": 0.25, "7": 0.06}
   },
+  "dynamic_roster_traits": {
+    "合奏": {
+      "random_units_per_game": 6,
+      "fixed_members": ["娑娜"],
+      "breakpoints": [3, 5],
+      "stack_mechanic": "hit_frequency_inspiration",
+      "hits_per_proc": 8,
+      "procs_per_copy_drop": 7,
+      "unlocks_champion": "娑娜",
+      "unlock_proc_target": 20,
+      "unlock_min_level": 10,
+      "item_synergy_hint": "【灵光一闪】每累计造成或承受 8 次伤害触发 1 次（PVP 每 7 次掉落合奏复制体，20 次 + Lv.10 解锁娑娜）。优先给高攻速/多段合奏后排配羊刀/红霸符/纳什，给前排合奏配日炎/离子/反甲高频交互叠层！"
+    }
+  },
   "seven_cost_unlocks": {
     "纳什男爵": {
       "min_level": 1,
+      "non_unique_traits_required": 0,
       "traits": ["一只怪乐团"],
       "condition": "集齐全部 5 个男爵乐团神秘乐器，且场上最强【玛尔扎哈】本局累计造成 60,000 点伤害",
       "first_shop_guaranteed": true,
@@ -37,6 +76,7 @@
     },
     "洛": {
       "min_level": 8,
+      "non_unique_traits_required": 0,
       "traits": ["幻翎BOYS", "编舞师"],
       "condition": "达到 8 级或以上后，达成连续赢得 4 场战斗或连续输掉 3 场战斗",
       "first_shop_guaranteed": true,
@@ -44,6 +84,7 @@
     },
     "史密奇": {
       "min_level": 9,
+      "non_unique_traits_required": 9,
       "traits": ["爵士乐", "舞者"],
       "condition": "达到 9 级或以上，且场上同时激活 9 个及以上的非单人/非独占羁绊",
       "first_shop_guaranteed": true,
@@ -51,10 +92,11 @@
     },
     "娑娜": {
       "min_level": 10,
+      "non_unique_traits_required": 0,
       "traits": ["音乐总监", "合奏"],
-      "condition": "达到 10 级，且在玩家对战（PVP）回合中让【合奏】羁绊弈子累计触发 20 次【灵光一闪】",
+      "condition": "达到 10 级，且在玩家对战（PVP）回合中让【合奏】弈子累计触发 20 次【灵光一闪】",
       "first_shop_guaranteed": true,
-      "tips": "前中期留合奏牌叠层速冲 10 级；买齐 9 张本金高达 63G，对手极难卡牌，是终极三星 7 费首选。"
+      "tips": "前中期留本局随机合奏牌高频叠灵光白嫖复制体并速冲 10 级；买齐 9 张本金高达 63G，对手极难卡牌，是终极三星 7 费首选。"
     }
   },
   "prismatic_quests": {
@@ -63,8 +105,8 @@
       "req_level": 10,
       "mechanic_type": "single_unit_pentakill",
       "target_value": 5,
-      "condition": "激活(7)五杀乐队 + 达到10级 + 指定【光明使者】弈子在单场战斗中独自完成5次击杀（五杀）",
-      "first_principles_strategy": "人头漏斗化（Kill Funneling）：当正面总战力已能赢下对手但存在副C抢人头时，必须拆掉副C爆发/斩杀装改给前排做减抗/纯肉装压血线，并将光明使者精准对位敌方低星脆皮或召唤物侧收割滚雪球。"
+      "condition": "激活(7)五杀乐队 + 达到10级 + 指定核心弈子在单场战斗中独自完成5次击杀（五杀）",
+      "first_principles_strategy": "人头漏斗化（Kill Funneling）：当正面总战力已能赢下对手但存在副C抢人头时，必须拆掉副C爆发/斩杀装改给前排做减抗/纯肉装压血线，并将主C精准对位敌方低星脆皮或召唤物侧收割滚雪球。"
     },
     "真实伤害": {
       "req_trait_count": 5,
@@ -80,15 +122,15 @@
       "mechanic_type": "multi_bucket_milestone",
       "target_value": 4,
       "condition": "激活(7)心之钢期间累计达成：175,000物理伤害 + 100,000魔法伤害 + 150,000伤害减免 + 32,000生命治疗",
-      "first_principles_strategy": "四维木桶补短板：心之钢物理与承伤极易溢出，往往卡在【10万魔法伤害】或【3.2万治疗】。需检查场上心之钢法系C位（拉露恩/伊泽瑞尔）与续航装（科技枪/正义/救赎），定向补齐最慢的那块短板。"
+      "first_principles_strategy": "四维木桶补短板：物理与承伤极易溢出，往往卡在魔法伤害或生命治疗进度条。需检查场上该羁绊内的法系C位与全队续航装（汲取剑/正义/科技枪/救赎），定向补齐最慢的那块短板。"
     },
     "K/DA": {
       "req_trait_count": 7,
       "req_level": 8,
       "mechanic_type": "total_star_sum",
       "target_value": 21,
-      "condition": "场上登场的【K/DA】弈子总星级之和达到 21 星",
-      "first_principles_strategy": "低费三星垫星法：7名二星仅14星，必须至少追出2~3个低费K/DA三星并上高人口多挂K/DA同名单卡凑星级总和。"
+      "condition": "场上登场的该羁绊弈子总星级之和达到 21 星",
+      "first_principles_strategy": "低费三星垫星法：7名二星仅14星，必须至少追出2~3个低费同羁绊三星并上高人口多挂同名单卡凑满总星级触发棱彩进化。"
     }
   }
 }

@@ -1,4 +1,4 @@
-use crate::kb::KnowledgeBase;
+use crate::kb::{BenchXpConstraint, KnowledgeBase};
 use crate::state::{BoardState, ScoutLedger};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -72,18 +72,157 @@ pub struct PveInterestDecision {
     pub detail_advice: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EffectiveXpDynamics {
+    pub max_level: u8,
+    pub passive_xp_per_round: i32,
+    pub buy_gold_cost: i32,
+    pub buy_xp_gain: i32,
+    pub stage_start_bonus_xp: i32,
+    pub bench_constraint: BenchXpConstraint,
+    pub active_sources: Vec<String>,
+}
+
+impl EffectiveXpDynamics {
+    /// 将距离下一级所需的剩余 XP 换算为当前真实购买经验汇率下的金币花费
+    pub fn gold_to_buy_xp(&self, xp_needed: i32) -> i32 {
+        if xp_needed <= 0 {
+            return 0;
+        }
+        let gain = self.buy_xp_gain.max(1);
+        let clicks = (xp_needed + gain - 1) / gain;
+        clicks * self.buy_gold_cost.max(1)
+    }
+
+    /// 等待 rounds_wait 个回合（跨越 stage_crossings 个大阶段）自然增长后，升下一级还需补多少金币
+    pub fn net_gold_after_rounds(&self, xp_needed: i32, rounds_wait: i32, stage_crossings: i32) -> i32 {
+        let free_xp = rounds_wait.max(0) * self.passive_xp_per_round
+            + stage_crossings.max(0) * self.stage_start_bonus_xp;
+        self.gold_to_buy_xp((xp_needed - free_xp).max(0))
+    }
+
+    /// 动态禁按 F 线：剩余升级经验 <= 下回合自然增长量时，下回合开局即可免费自动升级，非生死局严禁买经验
+    pub fn forbid_buy_xp_now(&self, xp_gap: i32) -> bool {
+        xp_gap > 0 && xp_gap <= self.passive_xp_per_round
+    }
+
+    /// 无损利息预升级判定：当前整十尾数余钱够按 1 次 F，且按完后缺口刚好 <= 下回合自然增长量（不掉利息提前白嫖下一轮高等级商店）
+    pub fn can_pre_level_without_interest_loss(&self, gold: i32, xp_gap: i32) -> bool {
+        let cost = self.buy_gold_cost.max(1);
+        let after_one_click = xp_gap - self.buy_xp_gain.max(1);
+        gold >= 10
+            && (gold % 10) >= cost
+            && xp_gap > self.passive_xp_per_round
+            && after_one_click >= 0
+            && after_one_click <= self.passive_xp_per_round
+    }
+
+    pub fn is_accelerated(&self) -> bool {
+        self.passive_xp_per_round > 2 || self.buy_xp_gain > self.buy_gold_cost || self.stage_start_bonus_xp > 0
+    }
+}
+
 pub struct EconomyEngine;
 
 impl EconomyEngine {
-    /// 各费级核心卡在商店刷新概率最高/最优的启动等级（脱离死公式，服务低费提前启动）
-    pub fn optimal_roll_level(cost: u8) -> u8 {
-        match cost {
-            1 => 4, // Lv.4 刷 1 费高达 55%（升 5 降至 45%，升 6 骤降至 30%）
-            2 => 6, // Lv.6 刷 2 费高达 40%（全等级峰值，升 7 反降至 30%）
-            3 => 7, // Lv.7 刷 3 费高达 40%（全等级峰值，升 8 反降至 32%）
-            4 => 8, // Lv.8 刷 4 费 24% 启动锁血（Lv.9 30%）
-            5 => 9, // Lv.9 12% / Lv.10 25%
-            _ => 10,
+    /// 合成当前赛季 xp_rules + 局内奇遇（如风女奇遇）+ 自动语义提取的海克斯修饰符（如《升级咯！》《上进心》《清晰头脑》）
+    pub fn resolve_xp_dynamics(kb: &KnowledgeBase, board: &BoardState) -> EffectiveXpDynamics {
+        let rules = &kb.season_rules.xp_rules;
+        let mut passive = rules.base_passive_xp_per_round.max(1);
+        let mut buy_gold = rules.base_buy_gold.max(1);
+        let mut buy_xp = rules.base_buy_xp.max(1);
+        let mut stage_bonus = 0;
+        let mut bench_constraint = BenchXpConstraint::None;
+        let mut sources = Vec::new();
+
+        for enc in &rules.season_encounters {
+            let hit = board.active_xp_encounters.iter().any(|active| {
+                let a = active.trim();
+                !a.is_empty()
+                    && (a.eq_ignore_ascii_case(&enc.id)
+                        || enc.name.contains(a)
+                        || a.contains(&enc.name))
+            });
+            if hit && enc.extra_passive_xp_per_round > 0 {
+                passive += enc.extra_passive_xp_per_round;
+                sources.push(format!("{}(+{}XP/回合)", enc.name, enc.extra_passive_xp_per_round));
+            }
+        }
+
+        for m in kb.match_augment_xp_modifiers(&board.active_augments) {
+            let mut tags = Vec::new();
+            if m.extra_buy_xp > 0 {
+                buy_xp += m.extra_buy_xp;
+                tags.push(format!("买经验+{}XP", m.extra_buy_xp));
+            }
+            if m.buy_gold_discount > 0 {
+                buy_gold = (buy_gold - m.buy_gold_discount).max(1);
+                tags.push(format!("买经验-{}G", m.buy_gold_discount));
+            }
+            let p_gain = m.passive_xp_win.min(m.passive_xp_loss).max(0);
+            if p_gain > 0 {
+                passive += p_gain;
+                if m.passive_xp_loss > m.passive_xp_win {
+                    tags.push(format!("回合+{}/{}XP", m.passive_xp_win, m.passive_xp_loss));
+                } else {
+                    tags.push(format!("回合+{p_gain}XP"));
+                }
+            }
+            if m.stage_start_bonus_xp > 0 {
+                stage_bonus += m.stage_start_bonus_xp;
+                tags.push(format!("阶段初+{}XP", m.stage_start_bonus_xp));
+            }
+            if m.bench_constraint != BenchXpConstraint::None {
+                bench_constraint = m.bench_constraint;
+            }
+            if !tags.is_empty() {
+                sources.push(format!("{}({})", m.augment_name, tags.join("/")));
+            }
+        }
+
+        EffectiveXpDynamics {
+            max_level: kb.max_level(),
+            passive_xp_per_round: passive,
+            buy_gold_cost: buy_gold,
+            buy_xp_gain: buy_xp,
+            stage_start_bonus_xp: stage_bonus,
+            bench_constraint,
+            active_sources: sources,
+        }
+    }
+
+    /// 零硬编码：从当前赛季 shop_odds 动态推导各费级核心卡的最优搜牌等级
+    pub fn optimal_roll_level(kb: &KnowledgeBase, cost: u8) -> u8 {
+        let max_lvl = kb.max_level();
+        if cost <= 3 {
+            // 低费追三需在能蓄满利息的可运营等级（1费从Lv.4起，2/3费从Lv.5起）取刷新概率峰值等级
+            let start_lvl = if cost == 1 { 4 } else { 5 };
+            let mut best_lvl = start_lvl;
+            let mut best_odd = -1.0f64;
+            for lvl in start_lvl..=max_lvl {
+                let odd = kb.get_shop_odd(lvl, cost);
+                if odd > best_odd + 1e-6 {
+                    best_odd = odd;
+                    best_lvl = lvl;
+                }
+            }
+            best_lvl
+        } else {
+            // 4费及以上：取首次达到主力实战成型出率阈值（4费>=20%，5费>=10%）的等级，否则取最大出率等级
+            let target_threshold = if cost == 4 { 0.20 } else if cost == 5 { 0.10 } else { 0.05 };
+            let mut peak_lvl = max_lvl;
+            let mut peak_odd = -1.0f64;
+            for lvl in 5..=max_lvl {
+                let odd = kb.get_shop_odd(lvl, cost);
+                if odd >= target_threshold {
+                    return lvl;
+                }
+                if odd > peak_odd + 1e-6 {
+                    peak_odd = odd;
+                    peak_lvl = lvl;
+                }
+            }
+            peak_lvl
         }
     }
 
@@ -145,7 +284,9 @@ impl EconomyEngine {
         let enemy_copies = ledger.get_count(&unit_name);
         let pool_rem = (pool_size - self_copies - enemy_copies).max(0);
         let need = (goal_copies - self_copies - board.duplicators).max(0);
-        let opt_lvl = Self::optimal_roll_level(cost);
+        let opt_lvl = Self::optimal_roll_level(kb, cost);
+        let xp_dyn = Self::resolve_xp_dynamics(kb, board);
+        let real_lvl_up_gold = xp_dyn.gold_to_buy_xp(board.xp_to_next_level_gold);
 
         if need == 0 {
             return None;
@@ -195,7 +336,7 @@ impl EconomyEngine {
             && (delta_gold >= 5.0 || pool_rem <= need + 4)
         {
             let floor_gold = if board.hp <= 40 || need <= 2 { 10 } else { 20 };
-            let advice = if board.level + 1 == opt_lvl && cost >= 3 && board.gold >= board.xp_to_next_level_gold + 24 {
+            let advice = if board.level + 1 == opt_lvl && cost >= 3 && board.gold >= real_lvl_up_gold + 24 {
                 format!(
                     "⚡ 同行抢池预警：对手也在拿【{unit_name}】(已占 {enemy_copies} 张，池余 {pool_rem}/{pool_size})！建议提前拉 Lv.{opt_lvl} 并下探至 {floor_gold}~30G 抢先抽卡池(晚搜预计多花 {delta_gold:.0}G)"
                 )
@@ -218,22 +359,31 @@ impl EconomyEngine {
             });
         }
 
-        // 判定 3：1/2/3 费低费阵容正处最佳刷新概率峰值窗口 -> 禁升人口，提前启动追三！
-        if cost <= 3 && (board.level == opt_lvl || (cost == 1 && board.level == 5)) {
+        // 判定 3：1/2/3 费低费阵容正处最佳刷新概率峰值窗口 -> 禁升人口，提前启动追三！（若遇高被动经验局额外发挤出窗口预警）
+        if cost <= 3 && (board.level == opt_lvl || (cost == 1 && board.level == opt_lvl + 1)) {
             let cur_odd_pct = kb.get_shop_odd(board.level, cost) * 100.0;
-            let next_odd_pct = kb.get_shop_odd((board.level + 1).min(10), cost) * 100.0;
-            let pace_tip = if cost == 1 && board.level == 4 {
+            let next_odd_pct = kb.get_shop_odd((board.level + 1).min(xp_dyn.max_level), cost) * 100.0;
+            let squeeze_warn = if xp_dyn.passive_xp_per_round > 2 {
                 format!(
-                    "🔥 1费峰值提前启动：当前 Lv.4 刷 1 费高达 {cur_odd_pct:.0}%(升5即跌)，严禁买经验！提前下探大搜冲三星【{unit_name}】(还差 {need} 张)"
+                    " ⚠️注意本局每回合自动+{}XP会加速把你挤出Lv.{}峰值窗，务必趁早大搜提速！",
+                    xp_dyn.passive_xp_per_round, board.level
+                )
+            } else {
+                String::new()
+            };
+            let pace_tip = if cost == 1 && board.level == opt_lvl {
+                format!(
+                    "🔥 1费峰值提前启动：当前 Lv.{} 刷 1 费高达 {cur_odd_pct:.0}%(升级即跌)，严禁买经验！提前下探大搜冲三星【{unit_name}】(还差 {need} 张){squeeze_warn}",
+                    board.level
                 )
             } else if board.hp <= 45 || need <= 2 {
                 format!(
-                    "🔥 低费启动锁血：当前 Lv.{} 正处 {cost} 费峰值概率({cur_odd_pct:.0}%，升级反降至{next_odd_pct:.0}%)，立即下探至 20G 搜出三星【{unit_name}】",
+                    "🔥 低费启动锁血：当前 Lv.{} 正处 {cost} 费峰值概率({cur_odd_pct:.0}%，升级反降至{next_odd_pct:.0}%)，立即下探至 20G 搜出三星【{unit_name}】{squeeze_warn}",
                     board.level
                 )
             } else {
                 format!(
-                    "🔥 低费峰值窗口：当前 Lv.{} 为 {cost} 费最高概率({cur_odd_pct:.0}%，升级反降)，暂停拉人口，卡 30~50G 利息在此等级搜三星【{unit_name}】(已{self_copies}/9)",
+                    "🔥 低费峰值窗口：当前 Lv.{} 为 {cost} 费最高概率({cur_odd_pct:.0}%，升级反降)，暂停拉人口，卡 30~50G 利息在此等级搜三星【{unit_name}】(已{self_copies}/9){squeeze_warn}",
                     board.level
                 )
             };
@@ -273,8 +423,9 @@ impl EconomyEngine {
         total_budget: i32,
         target_cost: u8,
     ) -> String {
-        if level >= 10 {
-            return "已达 Lv.10 最高刷新率档位，无需再投经验费。".to_string();
+        let max_lvl = kb.max_level();
+        if level >= max_lvl {
+            return format!("已达 Lv.{max_lvl} 最高刷新率档位，无需再投经验费。");
         }
         let p1 = kb.get_shop_odd(level, target_cost);
         let p2 = kb.get_shop_odd(level + 1, target_cost);
@@ -306,14 +457,19 @@ impl EconomyEngine {
         ledger: &ScoutLedger,
     ) -> Option<ThreeStarReport> {
         let target_name = Self::pick_target_name(kb, board, ledger)?;
+        let xp_dyn = Self::resolve_xp_dynamics(kb, board);
+        let max_tier_cost = kb
+            .season_rules
+            .pool_sizes
+            .keys()
+            .filter_map(|k| k.parse::<u8>().ok())
+            .max()
+            .unwrap_or(5);
+        let has_unlock_gate = kb.season_rules.seven_cost_unlocks.contains_key(&target_name);
         let cost = kb
             .get_champion(&target_name)
             .map(|c| c.cost)
-            .unwrap_or(if ["纳什男爵", "洛", "史密奇", "娑娜"].contains(&target_name.as_str()) {
-                7
-            } else {
-                5
-            });
+            .unwrap_or(if has_unlock_gate { max_tier_cost } else { 5 });
         let pool_size = kb.get_pool_size(cost);
         let target_goal = kb.season_rules.copies_for_three_star;
         let reroll_cost = kb.season_rules.reroll_cost;
@@ -337,27 +493,24 @@ impl EconomyEngine {
             .filter(|n| **n != target_name && ledger.get_count(n) == 0)
             .cloned()
             .collect();
-        if cost == 7 {
+        if has_unlock_gate {
             alternatives.sort_by_key(|n| usize::from(!board.unlocked_7_costs.contains(n)));
         }
         alternatives.truncate(3);
 
-        let unlock_rule = if cost == 7 {
-            kb.season_rules.seven_cost_unlocks.get(&target_name)
-        } else {
-            None
-        };
+        let unlock_rule = kb.season_rules.seven_cost_unlocks.get(&target_name);
         let unlock_condition = unlock_rule.map(|u| u.condition.clone());
-        let is_unlocked = if cost == 7 {
+        let is_unlocked = if has_unlock_gate {
             self_copies > 0 || board.unlocked_7_costs.contains(&target_name)
         } else {
             true
         };
 
+        let real_xp_gold = xp_dyn.gold_to_buy_xp(board.xp_to_next_level_gold);
         let level_vs_roll = Self::evaluate_level_up_crossover(
             kb,
             board.level,
-            board.xp_to_next_level_gold,
+            real_xp_gold,
             total_available_gold - unit_purchase_gold,
             cost,
         );
@@ -439,11 +592,11 @@ impl EconomyEngine {
             });
         }
 
-        // 3. 硬护栏二：7 费特殊弈子尚未解锁阻断
-        if cost == 7 && !is_unlocked {
+        // 3. 硬护栏二：需局内任务解锁的特殊高费弈子尚未解锁阻断
+        if has_unlock_gate && !is_unlocked {
             let cond = unlock_condition.clone().unwrap_or_else(|| "完成局内专属任务".into());
             let min_lvl = unlock_rule.map(|u| u.min_level).unwrap_or(8);
-            let blocker = format!("7费未解锁阻断：【{target_name}】尚未完成解锁任务，当前商店出率为绝对 0%！");
+            let blocker = format!("{cost}费未解锁阻断：【{target_name}】尚未完成解锁任务，当前商店出率为绝对 0%！");
             return Some(ThreeStarReport {
                 target_name: target_name.clone(),
                 cost,
@@ -506,7 +659,7 @@ impl EconomyEngine {
         }
 
         // 5. 计算我方有效个人高费总池分母
-        let unique_count = if cost == 7 {
+        let unique_count = if has_unlock_gate {
             let mut set: Vec<&str> = board.unlocked_7_costs.iter().map(|s| s.as_str()).collect();
             if !set.contains(&target_name.as_str()) {
                 set.push(target_name.as_str());
@@ -561,7 +714,9 @@ impl EconomyEngine {
 
         let status = if total_available_gold >= p80_gold {
             ChaseStatus::Green
-        } else if (total_available_gold as f64) >= (p50_gold as f64) * 0.75 || (board.level < 10 && board.hp >= 30) {
+        } else if (total_available_gold as f64) >= (p50_gold as f64) * 0.75
+            || (board.level < xp_dyn.max_level && board.hp >= 30)
+        {
             ChaseStatus::Yellow
         } else {
             ChaseStatus::Red
@@ -669,6 +824,19 @@ impl EconomyEngine {
         }
 
         let gold = board.gold.max(0);
+        let xp_dyn = Self::resolve_xp_dynamics(kb, board);
+        if xp_dyn.bench_constraint == BenchXpConstraint::FullBench {
+            return Some(PveInterestDecision {
+                stage: stage.to_string(),
+                current_gold: gold,
+                next_interest_tier: (((gold / 10) + 1) * 10).min(50),
+                gold_gap: ((((gold / 10) + 1) * 10).min(50) - gold).max(0),
+                headline: format!("🧠 野怪理财 ({stage}) · 海克斯【满备战席+XP】生效中，严禁卖空备战席！"),
+                sell_units: Vec::new(),
+                locked_keep_units: vec!["满席9张保+3XP/回合".into()],
+                detail_advice: "当前拥有满备战席经验海克斯（如《纷乱头脑》）：每回合 +3XP 价值 3G，远高于 1G 利息！请保持备战席 9 格全满（可用 1 费牌占格）。".into(),
+            });
+        }
         // 汇总本轮禁卖白名单展示摘要
         let owned = board.owned_unit_copies();
 
@@ -728,7 +896,11 @@ impl EconomyEngine {
                 let is_denial = denial_lock_units.iter().any(|d| d == uname);
                 let is_three_star_target = !board.target_three_star.is_empty() && &board.target_three_star == uname;
                 let is_rare_high_cost = cost >= 4 && tier_odd <= 0.12;
-                let is_in_playbook = playbook_holds.iter().any(|h| h == uname);
+                let is_dynamic_roster = board
+                    .match_dynamic_traits
+                    .values()
+                    .any(|members| members.iter().any(|m| m == uname));
+                let is_in_playbook = playbook_holds.iter().any(|h| h == uname) || is_dynamic_roster;
                 let is_pair = copies_total == 2 || copies_total == 5 || copies_total >= 7;
 
                 let (loss_score, hard_locked, reason) = if is_denial {
@@ -739,6 +911,8 @@ impl EconomyEngine {
                     (18.0, true, "主C听牌对子")
                 } else if is_rare_high_cost && (is_in_playbook || cost >= 5) {
                     (12.0, true, "越级白嫖Key牌")
+                } else if is_dynamic_roster {
+                    (3.5, false, "本局随机羁绊核")
                 } else if is_in_playbook && is_pair {
                     (3.2, false, "体系听牌对子")
                 } else if is_in_playbook {

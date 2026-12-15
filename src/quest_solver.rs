@@ -327,15 +327,43 @@ impl QuestSolver {
                     .as_deref()
                     .is_some_and(|t| rule.traits.iter().any(|rt| rt == t));
             if wants_unlock && !board.unlocked_7_costs.contains(champ_name) {
-                let puzzle = kb.solve_non_unique_trait_puzzle(
+                let (holder_4c, bis_7, ranged_4c, tank_4c) = kb
+                    .recommend_lv8_stabilization_trio_for_7cost(champ_name)
+                    .unwrap_or_else(|| {
+                        (
+                            "永恩".into(),
+                            vec!["饮血剑".into(), "斯特拉克的挑战护手".into(), "泰坦的坚决".into()],
+                            "烬".into(),
+                            "锤石".into(),
+                        )
+                    });
+                let mut locked_pillars: Vec<String> = board
+                    .ally_units
+                    .iter()
+                    .filter(|u| {
+                        let c = kb.get_champion(&u.name).map(|x| x.cost).unwrap_or(1);
+                        (u.star >= 2 && c >= 3) || u.items.len() >= 2 || u.is_designated_carry
+                    })
+                    .map(|u| u.name.clone())
+                    .collect();
+                for seed in [&tank_4c, &ranged_4c, &holder_4c] {
+                    if locked_pillars.len() < 3 && !locked_pillars.contains(seed) {
+                        locked_pillars.push(seed.clone());
+                    }
+                }
+
+                let puzzle = kb.solve_combat_weighted_trait_puzzle(
+                    &locked_pillars,
                     &owned_names,
                     &board.active_traits,
                     &board.match_dynamic_traits,
                     (rule.min_level as usize).max(9),
+                    rule.non_unique_traits_required as usize,
                 );
                 let filler_str = puzzle
                     .missing_low_cost_fillers
                     .iter()
+                    .filter(|(_, c, _)| *c <= 3)
                     .take(4)
                     .map(|(n, c, tr)| format!("【{n}】({c}费·{})", tr.join("/")))
                     .collect::<Vec<_>>()
@@ -346,46 +374,77 @@ impl QuestSolver {
                     .map(|(n, c)| format!("{n}({c}G)"))
                     .collect::<Vec<_>>()
                     .join(" + ");
+
+                let critical_low_hp = board.level < rule.min_level && board.hp <= 26;
+                let weak_lv8_board = board.level < rule.min_level
+                    && (board.hp < 55 || matchup.win_probability_pct < 52.0);
+
+                let risk_msg = if critical_low_hp {
+                    Some(format!(
+                        "🔴 残血禁冲 Lv.{} 硬护栏：当前仅 {}HP（容错不足 2 波）！强冲 Lv.{} 摆拼图且次轮仅 1★【{champ_name}】(1300HP)必遭暴毙，严禁建议存钱冲 9！必须在 Lv.8 搜光金币追齐【2★{tank_4c} + 2★{ranged_4c} + 2★{holder_4c}】保命！",
+                        rule.min_level, board.hp, rule.min_level
+                    ))
+                } else if weak_lv8_board {
+                    Some(format!(
+                        "🟠 8人口防战力崩盘护栏：当前 {}HP / 推演胜率 {:.0}%，且 Lv.{} 未达标前【{champ_name}】刷新率为 0%！严禁一星烂阵贪利息硬冲 9，必须先在 Lv.8 搜出【2★{tank_4c} + 2★{ranged_4c}】并用【{holder_4c}】穿[{}]打工锁血后再上 9！",
+                        board.hp,
+                        matchup.win_probability_pct,
+                        rule.min_level,
+                        bis_7.join("+")
+                    ))
+                } else if board.level < rule.min_level {
+                    Some(format!(
+                        "当前 Lv.{} 商店【{champ_name}】刷新率为绝对 0%（需升至 Lv.{} 且凑齐 {} 非单人羁绊），严禁在 Lv.8 干搜【{champ_name}】！",
+                        board.level, rule.min_level, rule.non_unique_traits_required
+                    ))
+                } else {
+                    None
+                };
+
                 insights.push(SpecialQuestInsight {
                     quest_title: format!(
-                        "【特殊解锁拼图：{champ_name}】Lv.{} 凑 {} 非单人羁绊精确路径 (当前已激活 {} 个)",
-                        rule.min_level,
-                        rule.non_unique_traits_required,
-                        puzzle.current_active_non_unique.len()
+                        "【高战力防崩盘解锁：{champ_name}】Lv.8 双核+{holder_4c}打工 ➔ Lv.{} 保主坦主C凑 {} 羁绊",
+                        rule.min_level, rule.non_unique_traits_required
                     ),
-                    readiness_badge: format!(
-                        "🔒 当前 {}/{} 非单人羁绊 · Lv.{}/{}",
-                        puzzle.current_active_non_unique.len(),
-                        rule.non_unique_traits_required,
-                        board.level,
-                        rule.min_level
-                    ),
-                    blocker_or_risk: (board.level < rule.min_level).then(|| {
+                    readiness_badge: if critical_low_hp {
+                        format!("🔴 {}HP 残血禁冲9 · 留8级保命", board.hp)
+                    } else if weak_lv8_board {
+                        "🟠 需先在 Lv.8 搜 2★双核锁血".into()
+                    } else {
                         format!(
-                            "当前 Lv.{} 商店刷新率为绝对 0%（需先升至 Lv.{} 且凑齐 {} 非单人羁绊），严禁提前搜【{champ_name}】！",
-                            board.level, rule.min_level, rule.non_unique_traits_required
+                            "🟢 血量稳健 · 当前 {}/{} 非单人羁绊",
+                            puzzle.current_active_non_unique.len(),
+                            rule.non_unique_traits_required
                         )
-                    }),
+                    },
+                    blocker_or_risk: risk_msg,
                     solver_recommendations: vec![
                         format!(
-                            "Lv.6~Lv.8 升级途中提前留低费三羁绊工具卡：{}（切勿等 Lv.9 一费仅 5% 时现搜！）",
+                            "① 8人口锁血配置：用【{holder_4c}】穿【{}】打工，配【2★{tank_4c} + 2★{ranged_4c}】稳住4阶段战力（顺手留桥梁挂件：{}）",
+                            bis_7.join("+"),
                             if filler_str.is_empty() {
-                                "手头拼图已齐备".to_string()
+                                "已齐备".to_string()
                             } else {
                                 filler_str
                             }
                         ),
                         format!(
-                            "Lv.{} 一回合快闪摆法（共点亮 {} 个非单人羁绊 [{}]）：{}",
+                            "② Lv.{} 高战力保双核解锁盘（锁死场上 2★主力不下场，激活 {} 个非单人羁绊 [{}]）：{}（若 4-7 野怪钱够可无伤拉 9 零掉血解锁！）",
                             rule.min_level,
                             puzzle.solved_active_traits.len(),
                             puzzle.solved_active_traits.join("/"),
                             roster_str
                         ),
-                        rule.tips.clone(),
+                        format!(
+                            "③ 9人口 1★【{champ_name}】真空期防秒杀：首刷买下 1★【{champ_name}】换上【{holder_4c}】战士装后，务必置于 2★【{tank_4c}】侧后方第二排防开局集火，靠 2★【{ranged_4c}】托底清场，D到 2★【{champ_name}】再顶第一排！"
+                        ),
                     ],
                     action_kind: QuestActionKind::TraitUnlockPuzzle,
-                    short_badge: format!("补羁绊拼图 · 解锁{champ_name}"),
+                    short_badge: if critical_low_hp {
+                        "残血禁冲9 · 8级搜二星".into()
+                    } else {
+                        format!("双核锁血 · 解锁{champ_name}")
+                    },
                 });
             }
         }

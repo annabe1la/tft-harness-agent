@@ -1,4 +1,4 @@
-use crate::combat_sim::CombatMatchupReport;
+use crate::combat_sim::{CombatMatchupReport, SurvivalUrgencyTier};
 use crate::economy::{
     ChaseStatus, ContestedAction, ContestedPoolAlert, EconomicCurveReport, EconomyEngine,
     StabilizationCheckpoint, ThreeStarReport,
@@ -288,6 +288,7 @@ impl MetaAdvisor {
             highroll_pivot_tip.as_deref(),
             augment_flex_tip.as_deref(),
             &econ_curve,
+            matchup,
             next_opp,
         );
 
@@ -687,45 +688,101 @@ impl MetaAdvisor {
             }
         }
 
-        // 2.6 若本局拥有《羁绊天梯》或瞄准多羁绊解锁 7 费（如【史密奇】Lv.9 + 9 非单人羁绊），在升级途中自动预留 1~2 费三羁绊拼图工具卡！
+        // 2.6 若本局拥有《羁绊天梯》或瞄准多羁绊解锁 7 费（如【史密奇】Lv.9 + 9 非单人羁绊）：
+        // 既要预留 8 人口防战力崩盘的【4费战士装打工皇(永恩) + 托底双核】，也要顺手预留低费多羁绊桥梁挂件！
         let has_ladder = board
             .active_augments
             .iter()
             .any(|a| a.contains("羁绊天梯") || a.contains("羁绊追踪"))
             || board.active_special_quest.contains("羁绊天梯");
-        let wants_multi_trait_7 = kb.season_rules.seven_cost_unlocks.iter().any(|(cn, r)| {
-            r.non_unique_traits_required >= 7
-                && !board.unlocked_7_costs.contains(cn)
-                && (board.target_three_star == *cn
-                    || board.active_special_quest.contains(cn)
-                    || board.base_intent.target_carry.as_deref() == Some(cn.as_str())
-                    || board
-                        .base_intent
-                        .target_trait
-                        .as_deref()
-                        .is_some_and(|t| r.traits.iter().any(|rt| rt == t)))
-        });
-        if has_ladder || wants_multi_trait_7 {
+        let target_multi_7_name = kb
+            .season_rules
+            .seven_cost_unlocks
+            .iter()
+            .find(|(cn, r)| {
+                r.non_unique_traits_required >= 7
+                    && !board.unlocked_7_costs.contains(*cn)
+                    && (board.target_three_star == **cn
+                        || board.active_special_quest.contains(*cn)
+                        || board.base_intent.target_carry.as_deref() == Some(cn.as_str())
+                        || board
+                            .base_intent
+                            .target_trait
+                            .as_deref()
+                            .is_some_and(|t| r.traits.iter().any(|rt| rt == t)))
+            })
+            .map(|(cn, _)| cn.clone());
+
+        if let Some(ref u7_name) = target_multi_7_name
+            && let Some((holder_4c, bis_7, ranged_4c, tank_4c)) =
+                kb.recommend_lv8_stabilization_trio_for_7cost(u7_name)
+        {
+            if board.level <= 8 && seen.insert(holder_4c.clone()) {
+                list.push(PriorityHoldUnit {
+                    name: holder_4c,
+                    cost: 4,
+                    role_tag: format!("⚔️8级穿装打工(转{u7_name})"),
+                    recommended_items: bis_7,
+                });
+            }
+            if seen.insert(tank_4c.clone()) {
+                list.push(PriorityHoldUnit {
+                    name: tank_4c,
+                    cost: 4,
+                    role_tag: "🛡️8/9级锁血主坦".into(),
+                    recommended_items: vec![
+                        "石像鬼石板甲".into(),
+                        "振奋盔甲".into(),
+                        "狂徒铠甲".into(),
+                    ],
+                });
+            }
+            if seen.insert(ranged_4c.clone()) {
+                list.push(PriorityHoldUnit {
+                    name: ranged_4c,
+                    cost: 4,
+                    role_tag: "🎯8/9级托底主C".into(),
+                    recommended_items: vec![
+                        "无尽之刃".into(),
+                        "最后的轻语".into(),
+                        "死亡之刃".into(),
+                    ],
+                });
+            }
+        }
+
+        if has_ladder || target_multi_7_name.is_some() {
             let owned_names: Vec<String> = owned_copies.keys().cloned().collect();
-            let slots = if wants_multi_trait_7 {
+            let slots = if target_multi_7_name.is_some() {
                 9
             } else {
                 (board.level.max(7)) as usize
             };
-            let puzzle = kb.solve_non_unique_trait_puzzle(
+            let locked_pillars: Vec<String> = board
+                .ally_units
+                .iter()
+                .filter(|u| u.star >= 2 || u.items.len() >= 2)
+                .map(|u| u.name.clone())
+                .collect();
+            let puzzle = kb.solve_combat_weighted_trait_puzzle(
+                &locked_pillars,
                 &owned_names,
                 &board.active_traits,
                 &board.match_dynamic_traits,
                 slots,
+                if target_multi_7_name.is_some() { 9 } else { 8 },
             );
-            for (fname, fcost, ftraits) in puzzle.missing_low_cost_fillers.into_iter().take(3) {
-                if fcost <= 3 && seen.insert(fname.clone()) {
-                    list.push(PriorityHoldUnit {
-                        name: fname,
-                        cost: fcost,
-                        role_tag: format!("🧬拼图预留({})", ftraits.join("/")),
-                        recommended_items: Vec::new(),
-                    });
+            // 残血禁冲 9 时不再塞低费解锁挂件，全心留四费锁血牌！
+            if !(target_multi_7_name.is_some() && board.level < 9 && board.hp <= 26) {
+                for (fname, fcost, ftraits) in puzzle.missing_low_cost_fillers.into_iter().take(2) {
+                    if fcost <= 3 && seen.insert(fname.clone()) {
+                        list.push(PriorityHoldUnit {
+                            name: fname,
+                            cost: fcost,
+                            role_tag: format!("🧬拼图预留({})", ftraits.join("/")),
+                            recommended_items: Vec::new(),
+                        });
+                    }
                 }
             }
         }
@@ -1074,10 +1131,20 @@ impl MetaAdvisor {
         highroll_tip: Option<&str>,
         augment_flex_tip: Option<&str>,
         econ_curve: &EconomicCurveReport,
+        matchup: &CombatMatchupReport,
         next_opp: &NextOpponentPrediction,
     ) -> Vec<String> {
         let mut branches = Vec::new();
         let xp_dyn = EconomyEngine::resolve_xp_dynamics(kb, board);
+
+        // 分支 00：若已进入紧急锁血或绝境生死模式，置顶输出【换怪减伤 + 散件零保留】保命物理铁律！
+        if let Some(em_dir) = &matchup.survival.emergency_directive {
+            branches.push(em_dir.clone());
+            branches.push(format!(
+                "【⚔️换怪减伤铁律】当前阶段基础扣血 {} 点固定，敌方每少活 1 只棋子你就少掉 1 滴血！站位务必将主C与破甲源集中在敌方前排薄弱侧秒杀脆皮，绝不留散件过夜！",
+                matchup.survival.stage_base_dmg
+            ));
+        }
 
         // 分支 0：商店当场刷出了对手正在追三星四费/五费的目标牌 -> 首行立刻高亮拦截！
         for dt in &next_opp.denial_targets {
@@ -1343,6 +1410,32 @@ impl MetaAdvisor {
         quests: &[SpecialQuestInsight],
         next_opp: &NextOpponentPrediction,
     ) -> PrimaryGoalDecision {
+        // 0. 绝境生死线 (0容错一波满入即死，且非野怪喘息回合) -> 最高生存优先级接管！
+        if matchup.survival.tier == SurvivalUrgencyTier::LastStandAllIn
+            && !matchup.survival.is_pve_breather
+        {
+            return PrimaryGoalDecision {
+                kind: PrimaryGoalKind::RollSearch,
+                badge: format!(
+                    "🔥 绝境0容错 ALL-IN (防满入-{}HP出局)",
+                    matchup.survival.max_wipeout_dmg
+                ),
+                action_text: format!(
+                    "当前仅 {}HP ≤ 阶段满入线(-{}HP = 基础{}+敌{}只)！死人吃不到利息，立即花光全部 {}G 至 0G 搜齐二星【{}】、合光所有散件并同侧集火换怪保命！",
+                    board.hp,
+                    matchup.survival.max_wipeout_dmg,
+                    matchup.survival.stage_base_dmg,
+                    matchup.survival.est_enemy_board_size,
+                    board.gold,
+                    if stabilization.key_targets.is_empty() {
+                        "场上主力".to_string()
+                    } else {
+                        stabilization.key_targets.join(" + ")
+                    }
+                ),
+            };
+        }
+
         // 1. 运气差 D 不到核心牌 / 卡池已被抽空 -> 最高优触发及时止损平替变阵！
         if bailout.is_urgent {
             return PrimaryGoalDecision {
@@ -1426,16 +1519,19 @@ impl MetaAdvisor {
             }
         }
 
-        // 5. 残血锁血警报
-        let one_star_allies = board.ally_units.iter().filter(|u| u.star == 1).count();
-        if board.hp <= 36 && (one_star_allies >= 1 || matchup.win_probability_pct < 48.0) && board.gold >= 12 {
+        // 5. 动态容错紧急锁血警报（完全由阶段基础伤害 + 敌方剩余存活棋子扣血推算的真实容错波数驱动，告别死板固定35HP阈值！）
+        if matchup.survival.tier.is_emergency_or_worse() && !matchup.survival.is_pve_breather {
             return PrimaryGoalDecision {
                 kind: PrimaryGoalKind::RollSearch,
-                badge: "残血紧急搜二星锁血".into(),
+                badge: format!(
+                    "🚨 紧急锁血模式 · 余~{:.1}波容错",
+                    matchup.survival.expected_tolerance_lives
+                ),
                 action_text: format!(
-                    "当前仅 {}HP (预估胜算 {:.0}%)，放弃死卡50G利息！立即搜出【{}】锁血活命！",
+                    "当前 {}HP ({})，再输一场即跌入满入斩杀线！立即解除 50G 利息锁，破息下探至 {}G 大搜【{}】并合完散件锁血！",
                     board.hp,
-                    matchup.win_probability_pct,
+                    matchup.survival.formula_breakdown,
+                    matchup.survival.allowed_roll_gold_floor,
                     if stabilization.key_targets.is_empty() {
                         "场上主力二星".to_string()
                     } else {

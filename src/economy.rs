@@ -1,3 +1,4 @@
+use crate::combat_sim::{CombatSimulator, SurvivalToleranceReport, SurvivalUrgencyTier};
 use crate::kb::{BenchXpConstraint, KnowledgeBase, OpggMetaDeck};
 use crate::state::{BoardState, ScoutLedger};
 use crate::unit_compare::UnitCompareEngine;
@@ -147,6 +148,7 @@ pub enum CurrentTurnXpActionKind {
     HoldForAutoLevel,        // 🛑 禁按 F：下回合初自然涨 XP 免费自动升级，省 4G
     PreLevelPump,            // 🔵 无损利息垫 F：用不掉本轮及下轮利息档的余钱提前按 F
     LevelUpNow,              // 🟢 立即按 F 拉升人口：当场升级启动锁血 / 凑羁绊天梯 / 解锁 7 费
+    EmergencySurvivalRoll,   // 🚨/🔥 紧急生存模式：解除利息锁破息大搜或 0G ALL-IN 生死战
 }
 
 /// 本回合 F 键即时精确指令（0 心算照做）
@@ -213,6 +215,7 @@ pub struct RealtimeEconTimelineReport {
     pub factors: ActiveEconomyFactors,
     pub rows: Vec<StageEconProjectionRow>,
     pub auto_level_plan: AutoLevelPlanReport,
+    pub survival: SurvivalToleranceReport,
 }
 
 /// 整十利息阶梯 & 未来多回合经济曲线递推报告
@@ -2447,12 +2450,14 @@ impl EconomyEngine {
             }
         }
         let hud_compact_chain = chain_nodes.join(" ➔ ");
+        let survival = CombatSimulator::evaluate_survival_tolerance(kb, board, None);
         let auto_level_plan = Self::build_auto_level_plan(
             kb,
             board,
             &xp_dyn,
             &factors,
             &rows,
+            &survival,
             expected_stabilize_gold,
         );
 
@@ -2465,16 +2470,19 @@ impl EconomyEngine {
             factors,
             rows,
             auto_level_plan,
+            survival,
         }
     }
 
     /// 全自动求解本回合 F 键精确指令、后续三级上人口最优里程碑路线图及《羁绊天梯》/【史密奇】多羁绊解锁专项规划
+    #[allow(clippy::too_many_arguments)]
     pub fn build_auto_level_plan(
         kb: &KnowledgeBase,
         board: &BoardState,
         xp_dyn: &EffectiveXpDynamics,
         factors: &ActiveEconomyFactors,
         rows: &[StageEconProjectionRow],
+        survival: &SurvivalToleranceReport,
         expected_stabilize_gold: i32,
     ) -> AutoLevelPlanReport {
         let max_lvl = xp_dyn.max_level;
@@ -2555,13 +2563,63 @@ impl EconomyEngine {
             primary_carry_name = ch.name.clone();
         }
 
-        let is_fast9_econ = unlock_7_target.is_some()
+        // 2.5 针对 7 费高人口解锁路线（如【史密奇】Lv.9 + 9 非单人羁绊）执行 8/9 人口血量容错与场面战力门禁评估！
+        let mut locked_board_pillars: Vec<String> = board
+            .ally_units
+            .iter()
+            .filter(|u| {
+                let c = kb.get_champion(&u.name).map(|x| x.cost).unwrap_or(1);
+                (u.star >= 2 && c >= 3) || u.items.len() >= 2 || u.is_designated_carry
+            })
+            .map(|u| u.name.clone())
+            .collect();
+        locked_board_pillars.dedup();
+
+        let two_star_high_cost_cnt = board
+            .ally_units
+            .iter()
+            .filter(|u| u.star >= 2 && kb.get_champion(&u.name).map(|x| x.cost).unwrap_or(1) >= 4)
+            .count();
+
+        let (is_critical_abort_9, needs_deep_lv8_stabilize) =
+            if let Some((_, req_l, _)) = &unlock_7_target {
+                let cur_xp_in_lvl = (cur_req_xp - cur_rem_xp).max(0);
+                let direct_cost_to_9 =
+                    Self::cost_to_reach_target_level(kb, xp_dyn, cur_lvl, cur_xp_in_lvl, *req_l);
+                let abort = cur_lvl < *req_l
+                    && (survival.tier == SurvivalUrgencyTier::LastStandAllIn
+                        || (survival.tier == SurvivalUrgencyTier::Emergency && cur_lvl >= 8)
+                        || board.hp <= 26)
+                    && board.gold < direct_cost_to_9 + 20;
+                let need_deep_8 = !abort
+                    && cur_lvl < *req_l
+                    && (survival.tier != SurvivalUrgencyTier::Healthy
+                        || board.hp < 55
+                        || board.recent_hp_drop() >= 18
+                        || (two_star_high_cost_cnt < 2 && cur_stage >= "4-1"));
+                (abort, need_deep_8)
+            } else {
+                (false, false)
+            };
+
+        let is_fast9_econ = (unlock_7_target.is_some() && !is_critical_abort_9 && !needs_deep_lv8_stabilize)
             || xp_dyn.is_accelerated()
             || factors.max_interest >= 7
             || (board.streak_count >= 4 && board.gold >= 36);
 
         let pace_archetype_label = if let Some((ref u7_name, req_l, req_t)) = unlock_7_target {
-            format!("👑 速冲 Lv.{req_l} 凑 {req_t} 非单人羁绊解锁【{u7_name}】规划")
+            if is_critical_abort_9 {
+                format!(
+                    "🔴 残血禁冲Lv.{req_l}止损 (现{}HP容错不足2波 · 放弃强凑【{u7_name}】留Lv.8梭哈全二星保命)",
+                    board.hp
+                )
+            } else if needs_deep_lv8_stabilize {
+                format!(
+                    "🟠 【{u7_name}】稳血优先节奏 (Lv.8先花~30G搜2★双核+战士装打工锁血 ➔ 5阶段安全上Lv.{req_l})"
+                )
+            } else {
+                format!("🟢 顺风速冲 Lv.{req_l} 凑 {req_t} 非单人羁绊高战力解锁【{u7_name}】规划")
+            }
         } else if has_trait_ladder {
             "🧬《羁绊天梯》PVP 逐阶快闪兑奖 + 纹章转九五规划".to_string()
         } else if primary_carry_cost <= 2 {
@@ -2588,7 +2646,7 @@ impl EconomyEngine {
             factors.interest_cap_gold
         );
 
-        // 3. 构建《羁绊天梯》或【史密奇】多羁绊精确拼图与跨阶段提前留牌规划
+        // 3. 构建《羁绊天梯》或【史密奇】战力加权多羁绊拼图、8人口打工核 & 9人口 1★ 真空期护航规划
         let special_trait_unlock_plan = if unlock_7_target.is_some() || has_trait_ladder {
             let mut owned_names: Vec<String> = board.ally_units.iter().map(|u| u.name.clone()).collect();
             for b in &board.bench_units {
@@ -2603,11 +2661,35 @@ impl EconomyEngine {
             }
 
             if let Some((u7_name, req_lvl, req_traits)) = &unlock_7_target {
-                let puzzle = kb.solve_non_unique_trait_puzzle(
+                let trio = kb.recommend_lv8_stabilization_trio_for_7cost(u7_name);
+                let (holder_name, bis_items, ranged_4c, tank_4c) = trio.unwrap_or_else(|| {
+                    (
+                        "永恩".to_string(),
+                        vec![
+                            "饮血剑".to_string(),
+                            "斯特拉克的挑战护手".to_string(),
+                            "泰坦的坚决".to_string(),
+                        ],
+                        "烬".to_string(),
+                        "锤石".to_string(),
+                    )
+                });
+
+                // 硬锁场上已有带装/2★主力；若尚在过渡期则以 8 人口锁血三支柱作为高战力底盘种子，拒绝全 1 费空心脆皮阵！
+                let mut effective_pillars = locked_board_pillars.clone();
+                for seed in [&tank_4c, &ranged_4c, &holder_name] {
+                    if effective_pillars.len() < 3 && !effective_pillars.contains(seed) {
+                        effective_pillars.push(seed.clone());
+                    }
+                }
+
+                let puzzle = kb.solve_combat_weighted_trait_puzzle(
+                    &effective_pillars,
                     &owned_names,
                     &board.active_traits,
                     &board.match_dynamic_traits,
                     (*req_lvl as usize).max(9),
+                    *req_traits as usize,
                 );
                 let pre_hold_units: Vec<String> = puzzle
                     .missing_low_cost_fillers
@@ -2619,7 +2701,8 @@ impl EconomyEngine {
                 let pre_hold_badges: Vec<String> = puzzle
                     .missing_low_cost_fillers
                     .iter()
-                    .take(5)
+                    .filter(|(_, cost, _)| *cost <= 3)
+                    .take(4)
                     .map(|(n, cost, trs)| format!("{n}({cost}费·{})", trs.join("/")))
                     .collect();
                 let roster_str = puzzle
@@ -2628,59 +2711,91 @@ impl EconomyEngine {
                     .map(|(n, c)| format!("{n}({c}G)"))
                     .collect::<Vec<_>>()
                     .join(" + ");
+
+                // 优先探测 4-7 野怪回合能否无伤拉 9 解锁（0 掉血风险！），否则选取升后余钱充足的 5 阶段回合
+                let reserve_needed = if needs_deep_lv8_stabilize { 42 } else { 14 };
                 let trig_stage = rows
                     .iter()
                     .find(|r| {
-                        !r.is_pve
-                            && r.stage.as_str() >= "4-5"
+                        r.stage.as_str() >= "4-7"
                             && Self::cost_to_reach_target_level(
                                 kb,
                                 xp_dyn,
                                 r.natural_level,
                                 r.natural_cur_xp,
                                 *req_lvl,
-                            ) <= r.natural_gold - 10
+                            ) <= r.natural_gold - reserve_needed
                     })
                     .map(|r| r.stage.clone())
-                    .unwrap_or_else(|| "5-2".to_string());
+                    .unwrap_or_else(|| {
+                        if needs_deep_lv8_stabilize {
+                            "5-3".to_string()
+                        } else {
+                            "5-1".to_string()
+                        }
+                    });
 
                 let ladder_synergy_note = if has_trait_ladder {
-                    "（💡 天作之合：先在 Lv.7/Lv.8 用备战席拼图吃《羁绊天梯》纹章奖励，每多 1 枚非重复激活纹章，Lv.9 解锁史密奇就少占 1 人口！）"
+                    "（💡 天梯纹章红利：每多 1 枚非重复激活纹章，Lv.9 解锁即可少占 1 个挂件位、多上 1 张二星高费强卡！）"
                 } else {
                     ""
                 };
 
+                let mut steps = Vec::new();
+                if is_critical_abort_9 {
+                    steps.push(format!(
+                        "🚨【残血一票否决硬冲 Lv.{req_lvl}】：当前仅 {}HP（不足 2 波容错）！强行存钱拉 9 摆拼图且次轮仅 1★【{u7_name}】极易当场暴毙出局；请立即放弃解锁执念，留在 Lv.8 搜光金币把【{tank_4c} + {ranged_4c} + {holder_name}】全部追到 2★ 保前四！",
+                        board.hp
+                    ));
+                } else {
+                    steps.push(format!(
+                        "①【8人口防战力不足 · 双核托底+战士装打工】：4阶段严禁空留战士装或一星烂阵贪9！在 Lv.8 必须先用【{holder_name}】穿【{}】打工，搭配【2★{tank_4c}(主坦) + 2★{ranged_4c}(远程主C)】稳住场面战力（升级途顺手留 [{}] 放备战席）{ladder_synergy_note}",
+                        bis_items.join("+"),
+                        if pre_hold_badges.is_empty() {
+                            "体系低费桥梁已齐".to_string()
+                        } else {
+                            pre_hold_badges.join("、")
+                        }
+                    ));
+                    let pve_hint = if trig_stage == "4-7" {
+                        "（✨ 4-7 锋喙鸟野怪回合拉 9 摆齐 9 羁绊可实现 0 掉血风险无伤解锁，5-1 首刷直拿史密奇！）"
+                    } else {
+                        "（保留场上 2★ 主坦与 2★ 远程主 C 绝不下场，边保正面战力边解锁，拒绝全摆 1 费脆皮白给！）"
+                    };
+                    steps.push(format!(
+                        "②【预计 {trig_stage} 升 Lv.{req_lvl} 高战力不断崖解锁】{pve_hint} ➔ 次轮首刷保底必出 1★【{u7_name}】（预留 ≥7G 购买）。"
+                    ));
+                    steps.push(format!(
+                        "③【9人口 1★{u7_name} 战力真空期护航】：刚拿到的 1★【{u7_name}】(仅1300HP近战)单核扛不住 5 阶段正面集火！将【{holder_name}】装备扒给它后，务必把 1★【{u7_name}】放在 2★【{tank_4c}】侧后方第二排切入，靠后排 2★【{ranged_4c}】压血线掩护其叠满泰坦并放满 15 节拍爆新纹章，D 出 2★【{u7_name}】(2340HP)后再顶前排主宰比赛！"
+                    ));
+                }
+
                 Some(TraitLadderOrUnlockPlan {
-                    mode_title: format!(
-                        "👑 7费【{u7_name}】Lv.{req_lvl} 凑 {req_traits} 非单人羁绊全自动解锁规划"
-                    ),
+                    mode_title: if is_critical_abort_9 {
+                        format!("🚨 残血防暴毙拦截：暂停冲 Lv.{req_lvl}【{u7_name}】，优先 Lv.8 全二星保命")
+                    } else {
+                        format!(
+                            "👑 7费【{u7_name}】8/9人口防崩盘高战力解锁规划（Lv.8 双核+{holder_name}打工 ➔ Lv.{req_lvl} 凑 {req_traits} 羁绊）"
+                        )
+                    },
                     current_non_unique_count: puzzle.current_active_non_unique.len(),
                     current_non_unique_list: puzzle.current_active_non_unique.clone(),
                     target_level: *req_lvl,
                     target_trait_count: (*req_traits as usize).max(puzzle.solved_active_traits.len()),
-                    recommended_trigger_stage: trig_stage.clone(),
-                    pre_hold_low_cost_units: pre_hold_units,
-                    pre_hold_detail_badges: pre_hold_badges.clone(),
+                    recommended_trigger_stage: trig_stage,
+                    pre_hold_low_cost_units: if is_critical_abort_9 {
+                        Vec::new()
+                    } else {
+                        pre_hold_units
+                    },
+                    pre_hold_detail_badges: pre_hold_badges,
                     flash_roster_summary: format!(
-                        "Lv.{req_lvl} 一回合快闪解锁摆法（共激活 {} 个非单人羁绊 [{}]）：{}",
+                        "Lv.{req_lvl} 高战力保双核解锁底盘（共激活 {} 个非单人羁绊 [{}]）：{}",
                         puzzle.solved_active_traits.len(),
                         puzzle.solved_active_traits.join("/"),
                         roster_str
                     ),
-                    execution_steps: vec![
-                        format!(
-                            "①【Lv.6~Lv.8 升级途中必留低费拼图】：遇到 [{}] 顺手买下放备战席（仅占几G，HUD 商店已自动挂绿框提醒；切勿等 Lv.9 仅 5% 一费率时再花 30G 硬搜！）{ladder_synergy_note}",
-                            if pre_hold_badges.is_empty() {
-                                "已集齐所需低费拼图".to_string()
-                            } else {
-                                pre_hold_badges.join("、")
-                            }
-                        ),
-                        "②【Lv.8 严控搜牌预算】：4-2 升 Lv.8 后仅小 D 稳住二星前排与过渡主 C 即刻停手存回 50G，绝不在 Lv.8 赌未解锁的史密奇（当前商店刷新率绝对 0%）！".to_string(),
-                        format!(
-                            "③【预计 {trig_stage} 升 Lv.{req_lvl} 快闪解锁】：拉升 Lv.{req_lvl} 当回合把备战席拼图摆上凑满 ≥{req_traits} 非单人羁绊打 1 场 ➔ 次轮首刷保底必出【{u7_name}】（务必留 ≥7G 买下！），随后卖掉 1 费挂件换回五费强卡（史密奇每释放 15 节拍值还会再产新纹章）！"
-                        ),
-                    ],
+                    execution_steps: steps,
                 })
             } else {
                 // 纯《羁绊天梯》递进式 PVP 兑奖规划
@@ -2787,6 +2902,10 @@ impl EconomyEngine {
             if milestones.len() >= 3 || last_chosen_idx >= rows.len() {
                 break;
             }
+            // 残血防暴毙硬护栏：若当前已触发残血禁冲 9 止损（HP<=26 容错不足 2 波），在规划至 Lv.8 后直接截断，绝不诱导玩家存钱冲 Lv.9 送死！
+            if is_critical_abort_9 && target_lvl >= 9 {
+                break;
+            }
 
             // 计算在某一行 row 处（叠加上前序里程碑已购买的经验与已花费的金币后）升到 target_lvl 需要补多少 XP、花多少 G、剩多少 G
             let eval_row_at = |r: &StageEconProjectionRow, extra_xp: i32, spent_g: i32| -> (i32, i32, i32) {
@@ -2831,11 +2950,11 @@ impl EconomyEngine {
                     18
                 },
                 8 => if board.hp <= 36 {
-                    16
-                } else if unlock_7_target.is_some() {
+                    18
+                } else if unlock_7_target.is_some() && !needs_deep_lv8_stabilize {
                     20
                 } else {
-                    expected_stabilize_gold.clamp(24, 36)
+                    expected_stabilize_gold.clamp(26, 36)
                 },
                 9 => if unlock_7_target.is_some() { 14 } else { 22 },
                 _ => 25,
@@ -2847,7 +2966,7 @@ impl EconomyEngine {
                 6 => if reroll_peak_lvl == Some(5) { "4-1" } else { "3-1" },
                 7 => if reroll_peak_lvl == Some(6) { "4-2" } else { "3-5" },
                 8 => "4-1",
-                9 => "4-7",
+                9 => if needs_deep_lv8_stabilize { "5-1" } else { "4-7" },
                 _ => "5-5",
             };
 
@@ -2858,8 +2977,9 @@ impl EconomyEngine {
                 if r.stage.as_str() < earliest_preferred {
                     continue;
                 }
-                // 《羁绊天梯》或【史密奇】解锁关键级尽量选在 PVP 回合而非野怪回合
-                if (has_trait_ladder || unlock_7_target.as_ref().is_some_and(|(_, l, _)| *l == target_lvl))
+                // 仅《羁绊天梯》要求必须在 PVP 回合登场结算而跳过野怪回合；【史密奇】在顺风时反而优先利用 4-7 野怪回合 0 掉血风险无伤解锁！
+                if has_trait_ladder
+                    && !unlock_7_target.as_ref().is_some_and(|(_, l, _)| *l == target_lvl)
                     && r.is_pve
                     && idx + 1 < rows.len()
                 {
@@ -2917,10 +3037,15 @@ impl EconomyEngine {
                 .is_some_and(|(_, req_l, _)| *req_l == target_lvl)
             {
                 let (u7, _, req_t) = unlock_7_target.as_ref().unwrap();
+                let pve_tag = if chosen_row.is_pve {
+                    "✨ 野怪0掉血无伤解锁 · "
+                } else {
+                    "👑 高战力保双核解锁 · "
+                };
                 (
-                    format!("👑 终极解锁节点 · 升 Lv.{target_lvl}"),
+                    format!("{pve_tag}升 Lv.{target_lvl}"),
                     format!(
-                        "当回合摆上备战席预留低费三羁绊拼图凑满 ≥{req_t} 非单人羁绊打 1 场 ➔ 下轮留 ≥7G 买保底首张【{u7}】后换回高费强阵！"
+                        "锁死场上 2★主坦+2★远程主C 不下场凑满 ≥{req_t} 非单人羁绊 ➔ 次轮留 ≥7G 拿保底 1★【{u7}】(扒战士装给它并站主坦侧后第二排防秒杀，D到2★再顶前排)！"
                     ),
                 )
             } else if reroll_peak_lvl == Some(target_lvl) {
@@ -2939,11 +3064,41 @@ impl EconomyEngine {
                     ),
                 )
             } else if target_lvl == 8 && primary_carry_cost >= 4 {
-                if unlock_7_target.is_some() {
-                    (
-                        "② 稳血跳板级 · 升 Lv.8".to_string(),
-                        "小 D ~18G 补出二星前排与过渡核稳血即停手存回 50G，全力保经济直冲 Lv.9 解锁 7 费！".to_string(),
-                    )
+                if let Some((ref u7_n, _, _)) = unlock_7_target {
+                    let (holder_n, bis_n, rc_n, mt_n) = kb
+                        .recommend_lv8_stabilization_trio_for_7cost(u7_n)
+                        .unwrap_or_else(|| {
+                            (
+                                "永恩".into(),
+                                vec!["饮血剑".into(), "血手".into(), "泰坦".into()],
+                                "烬".into(),
+                                "锤石".into(),
+                            )
+                        });
+                    if is_critical_abort_9 {
+                        (
+                            "🔴 残血保命终极站 · 升 Lv.8".to_string(),
+                            format!(
+                                "当前血量危急禁冲 9！搜光金币追齐【2★{mt_n} + 2★{rc_n} + 2★{holder_n}】全力锁血保名次！"
+                            ),
+                        )
+                    } else if needs_deep_lv8_stabilize {
+                        (
+                            "🟠 强制深度锁血站 · 升 Lv.8".to_string(),
+                            format!(
+                                "防4阶段战力不足暴毙：先花 ~{}G 搜出【2★{mt_n} + 2★{rc_n}】并用【{holder_n}】穿[{}]打工锁住血线，再存回 50G 上 9！",
+                                expected_stabilize_gold.max(28),
+                                bis_n.join("+")
+                            ),
+                        )
+                    } else {
+                        (
+                            "🟢 顺风稳血跳板级 · 升 Lv.8".to_string(),
+                            format!(
+                                "血量健康！小 D ~18G 补二星前排并用【{holder_n}】穿战士装稳住压制力即存回 50G，速冲 Lv.9 解锁【{u7_n}】！"
+                            ),
+                        )
+                    }
                 } else {
                     let c_label = if primary_carry_name.is_empty() {
                         "4费主C + 主坦".to_string()
@@ -2997,10 +3152,10 @@ impl EconomyEngine {
             cumulative_spent_gold += spend_g;
             // 若在 Lv.8 属于核心大搜锁血站，把锁血搜牌开销也计入后续冲 Lv.9 的真实节奏评估！
             if target_lvl == 8 && primary_carry_cost >= 4 {
-                let roll_budget_used = if unlock_7_target.is_some() {
+                let roll_budget_used = if unlock_7_target.is_some() && !needs_deep_lv8_stabilize {
                     14.min(after_g.max(0))
                 } else {
-                    expected_stabilize_gold.min(after_g.max(0))
+                    expected_stabilize_gold.max(26).min(after_g.max(0))
                 };
                 cumulative_spent_gold += roll_budget_used;
             }
@@ -3011,10 +3166,111 @@ impl EconomyEngine {
             };
         }
 
-        // 5. 生成【本回合 F 键即时精确指令】（综合自动升级防呆、低费黄金概率窗、复利跨档损耗与无损余钱垫经验）
+        // 5. 生成【本回合 F 键即时精确指令】（紧急生存模式最高优接管 > 自动升级防呆 > 黄金概率窗 > 无损余钱垫经验）
         let passive_this_turn =
             xp_dyn.passive_xp_per_round + factors.expected_extra_xp_per_round.floor() as i32;
-        let current_turn = if cur_lvl >= max_lvl {
+        let direct_up_presses = if cur_rem_xp <= 0 {
+            0
+        } else {
+            (cur_rem_xp + xp_dyn.buy_xp_gain - 1) / xp_dyn.buy_xp_gain
+        };
+        let direct_up_cost = direct_up_presses * xp_dyn.buy_gold_cost;
+
+        let current_turn = if survival.tier == SurvivalUrgencyTier::LastStandAllIn {
+            if survival.is_pve_breather {
+                let hold_tier = ((board.gold / 10) * 10).clamp(0, factors.interest_cap_gold);
+                CurrentTurnXpDirective {
+                    kind: CurrentTurnXpActionKind::EmergencySurvivalRoll,
+                    headline: format!(
+                        "🛡️ 绝境野怪喘息窗（现{}HP ≤ 下轮满入-{}HP）：本轮野怪不掉血，暂保 {}G 吃息 ➔ 下轮开战前 0G ALL-IN！",
+                        board.hp, survival.max_wipeout_dmg, hold_tier
+                    ),
+                    press_f_count: 0,
+                    spend_gold: 0,
+                    after_action_badge: format!("现 Lv.{cur_lvl} + {}G ➔ 下轮 0G 梭哈", board.gold),
+                    reason_detail: format!(
+                        "{}；利用本轮野怪吃最后一波整十利息与法球后，下轮 PVP 备战期必须花光每一分钱并合完所有散件！",
+                        survival.formula_breakdown
+                    ),
+                }
+            } else if cur_lvl < max_lvl
+                && direct_up_presses > 0
+                && direct_up_cost <= 16
+                && board.gold >= direct_up_cost + 6
+            {
+                let rem_roll = board.gold - direct_up_cost;
+                CurrentTurnXpDirective {
+                    kind: CurrentTurnXpActionKind::EmergencySurvivalRoll,
+                    headline: format!(
+                        "🔥 绝境生死拉升+梭哈！立即按 {direct_up_presses} 下 F 升 Lv.{}，剩余 {rem_roll}G 全部搜光至 0G 死战！",
+                        cur_lvl + 1
+                    ),
+                    press_f_count: direct_up_presses,
+                    spend_gold: board.gold,
+                    after_action_badge: format!("Lv.{} + 0G (ALL-IN)", cur_lvl + 1),
+                    reason_detail: format!(
+                        "当前 {}HP ≤ 满入斩杀线(-{}HP)，死人吃不到利息！升人口多上一怪并把剩余 {rem_roll}G 全搜二星、散件全合、集火换怪保命！",
+                        board.hp, survival.max_wipeout_dmg
+                    ),
+                }
+            } else {
+                CurrentTurnXpDirective {
+                    kind: CurrentTurnXpActionKind::EmergencySurvivalRoll,
+                    headline: format!(
+                        "🔥 绝境 0 容错 ALL-IN！禁点散经验，立即把全部 {}G 搜光至 0G 提星级保命（满入-{}HP即死）！",
+                        board.gold, survival.max_wipeout_dmg
+                    ),
+                    press_f_count: 0,
+                    spend_gold: board.gold,
+                    after_action_badge: format!("Lv.{cur_lvl} + 0G (ALL-IN 死战)"),
+                    reason_detail: format!(
+                        "{}；本轮利息价值为 0！卖掉备战席无关散卡凑刷店次数，散件 100% 合出即战力装，同侧集火敌方薄弱前排多换怪！",
+                        survival.formula_breakdown
+                    ),
+                }
+            }
+        } else if survival.tier == SurvivalUrgencyTier::Emergency && !survival.is_pve_breather {
+            if cur_lvl < 8
+                && direct_up_presses > 0
+                && board.gold >= direct_up_cost + 16
+            {
+                let rem_roll = board.gold - direct_up_cost;
+                CurrentTurnXpDirective {
+                    kind: CurrentTurnXpActionKind::EmergencySurvivalRoll,
+                    headline: format!(
+                        "🚨 紧急模式破息拉升！按 {direct_up_presses} 下 F 升 Lv.{}，并破息下探用 {rem_roll}G 大搜锁血（余~{:.1}波容错）",
+                        cur_lvl + 1,
+                        survival.expected_tolerance_lives
+                    ),
+                    press_f_count: direct_up_presses,
+                    spend_gold: direct_up_cost,
+                    after_action_badge: format!("Lv.{} + {rem_roll}G ➔ 下探10G搜牌", cur_lvl + 1),
+                    reason_detail: format!(
+                        "{}；再输 1 场即跌入满入斩杀线！立即解除 50G 利息锁提前启动锁血，散件全部合完！",
+                        survival.formula_breakdown
+                    ),
+                }
+            } else {
+                let roll_budget = (board.gold - survival.allowed_roll_gold_floor).max(0);
+                CurrentTurnXpDirective {
+                    kind: CurrentTurnXpActionKind::EmergencySurvivalRoll,
+                    headline: format!(
+                        "🚨 紧急锁血模式（余~{:.1}波容错）：解除 50G 利息锁！禁按 F，破息花 ~{roll_budget}G 下探至 {}G 大搜二星锁血！",
+                        survival.expected_tolerance_lives, survival.allowed_roll_gold_floor
+                    ),
+                    press_f_count: 0,
+                    spend_gold: roll_budget,
+                    after_action_badge: format!(
+                        "Lv.{cur_lvl} ➔ 下探 {}G 底线锁血",
+                        survival.allowed_roll_gold_floor
+                    ),
+                    reason_detail: format!(
+                        "{}；暂停一切慢速存 50G / 贪上 9 计划！优先搜出二星主坦+主C并合光散件，多换敌军减伤稳血！",
+                        survival.formula_breakdown
+                    ),
+                }
+            }
+        } else if cur_lvl >= max_lvl {
             CurrentTurnXpDirective {
                 kind: CurrentTurnXpActionKind::HoldForInterestOrReroll,
                 headline: format!("🏆 已达满级 Lv.{cur_lvl} · 全部经济用于搜二星五费或追三星高费"),

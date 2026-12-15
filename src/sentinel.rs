@@ -1,3 +1,4 @@
+use crate::combat_sim::{CombatSimulator, SurvivalUrgencyTier};
 use crate::kb::KnowledgeBase;
 use crate::matchmaking::MatchmakingTracker;
 use crate::state::BoardState;
@@ -165,15 +166,46 @@ impl TacticalSentinel {
             }
         }
 
-        // 5. 生存红线破位（血量跌破 35HP 或距上次剧本狂掉 >= 18HP）
+        // 5. 动态容错与惨败血入紧急警报（结合阶段基础扣血 + 敌方剩余存活棋子数推算的真实容错波数）
+        let survival = CombatSimulator::evaluate_survival_tolerance(kb, board, None);
         let hp_drop = self.hp_at_last_plan - board.hp;
-        if (board.hp <= 34 && self.hp_at_last_plan > 34) || hp_drop >= 18 {
-            let key = format!("lowhp:{}", board.hp / 10);
+        let heavy_single_hit = survival
+            .last_measured_loss
+            .is_some_and(|(loss_hp, surv)| loss_hp >= 13 || surv >= 7);
+        if survival.tier.is_emergency_or_worse() || heavy_single_hit || hp_drop >= 18 {
+            let tier_tag = match survival.tier {
+                SurvivalUrgencyTier::LastStandAllIn => "allin",
+                SurvivalUrgencyTier::Emergency => "emerg",
+                _ => "bleed",
+            };
+            let key = format!("survival:{tier_tag}:{}:{}", board.stage.chars().next().unwrap_or('4'), board.hp / 10);
             if self.fired_keys.insert(key) {
+                let title = if survival.tier == SurvivalUrgencyTier::LastStandAllIn {
+                    format!(
+                        "🔥 绝境生死模式 · 仅{}HP (满入-{}HP即直接出局！)",
+                        board.hp, survival.max_wipeout_dmg
+                    )
+                } else if survival.tier == SurvivalUrgencyTier::Emergency {
+                    format!(
+                        "🚨 紧急锁血模式 · 仅余~{:.1}波容错 (现{}HP)",
+                        survival.expected_tolerance_lives, board.hp
+                    )
+                } else {
+                    format!(
+                        "🟡 惨败失血警报 · 现{}HP (容错缩至~{:.1}波)",
+                        board.hp, survival.expected_tolerance_lives
+                    )
+                };
+                let detail = survival.emergency_directive.unwrap_or_else(|| {
+                    format!(
+                        "{} · 原定慢存 50G 计划风险极高，请立即破息提质量换怪减伤！",
+                        survival.formula_breakdown
+                    )
+                });
                 let alert = PivotAlert {
                     kind: PivotTriggerKind::LowHpSurvivalLine,
-                    title: format!("生存红线警报 · 仅剩 {}HP (累计掉血 -{}HP)", board.hp, hp_drop.max(0)),
-                    detail: "原定存50G慢拉人口剧本已有出局风险！建议按 Alt+1 立即切换为提质量锁血保命剧本".into(),
+                    title,
+                    detail,
                     stage_tag: board.stage.clone(),
                 };
                 self.active_alert = Some(alert.clone());

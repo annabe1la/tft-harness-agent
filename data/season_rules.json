@@ -39,6 +39,19 @@
       "5-7": [4, 6, 16]
     }
   },
+  "player_damage_rules": {
+    "stage_base_damage": {
+      "1": 0,
+      "2": 2,
+      "3": 5,
+      "4": 7,
+      "5": 9,
+      "6": 11,
+      "7": 17,
+      "8": 150
+    },
+    "surviving_unit_weights": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  },
   "xp_rules": {
     "max_level": 10,
     "base_passive_xp_per_round": 2,

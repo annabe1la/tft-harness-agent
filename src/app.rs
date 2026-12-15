@@ -1,5 +1,5 @@
 use crate::auto_sync::{AutoSyncEngine, AutoSyncReport};
-use crate::combat_sim::CombatMatchupReport;
+use crate::combat_sim::{CombatMatchupReport, SurvivalUrgencyTier};
 use crate::config::{
     AI_HOTKEY_PRESETS, AppConfig, CaptureConfig, normalize_ai_trigger_hotkey, normalize_proxy_url,
 };
@@ -1595,8 +1595,12 @@ impl TftHarnessApp {
 
         let outer_bg = Color::hex(0x070c17).alpha(0.94);
         let section_bg = Color::hex(0x0d1627).alpha(0.92);
-        let has_pivot_alert = self.sentinel.active_alert.is_some();
-        let border_col = if has_pivot_alert {
+        let is_emergency_mode = (self.in_game_detected || self.has_active_playbook)
+            && self.matchup.survival.tier.is_emergency_or_worse();
+        let has_pivot_alert = self.sentinel.active_alert.is_some() || is_emergency_mode;
+        let border_col = if is_emergency_mode {
+            Color::hex(0xef4444)
+        } else if self.sentinel.active_alert.is_some() {
             Color::hex(0xf59e0b)
         } else if effective_lock {
             Color::hex(0x38bdf8).alpha(0.52)
@@ -1659,6 +1663,14 @@ impl TftHarnessApp {
                                     .text_color(Color::hex(0xe2e8f0));
                             });
                     } else {
+                        let surv_tier = self.matchup.survival.tier;
+                        let hp_fg = match surv_tier {
+                            SurvivalUrgencyTier::LastStandAllIn | SurvivalUrgencyTier::Emergency => {
+                                red_col
+                            }
+                            SurvivalUrgencyTier::Caution => amber_light,
+                            SurvivalUrgencyTier::Healthy => green_light,
+                        };
                         for (txt, fg, bg) in [
                             (
                                 format!("{} · {}", self.kb.season_id, self.board.stage),
@@ -1668,13 +1680,12 @@ impl TftHarnessApp {
                             (format!("Lv.{}", self.board.level), cyan_col, cyan_col.alpha(0.14)),
                             (format!("{}G", self.board.gold), amber_light, amber_col.alpha(0.15)),
                             (
-                                format!("{}HP", self.board.hp),
-                                if self.board.hp <= 35 { red_col } else { green_light },
-                                if self.board.hp <= 35 {
-                                    red_col.alpha(0.16)
-                                } else {
-                                    green_col.alpha(0.14)
-                                },
+                                format!(
+                                    "{}HP(~{:.1}波)",
+                                    self.board.hp, self.matchup.survival.expected_tolerance_lives
+                                ),
+                                hp_fg,
+                                hp_fg.alpha(0.16),
                             ),
                         ] {
                             ui.container(Style::row().px(8).py(2).bg(bg).rounded(99))
@@ -2251,6 +2262,7 @@ impl TftHarnessApp {
                         let et = &self.econ_timeline;
                         let alp = &et.auto_level_plan;
                         let f_col = match alp.current_turn.kind {
+                            CurrentTurnXpActionKind::EmergencySurvivalRoll => red_col,
                             CurrentTurnXpActionKind::LevelUpNow => green_light,
                             CurrentTurnXpActionKind::PreLevelPump => cyan_col,
                             CurrentTurnXpActionKind::HoldForAutoLevel => amber_light,
@@ -2279,6 +2291,20 @@ impl TftHarnessApp {
                             .text_size(11.0)
                             .font_bold()
                             .text_color(Color::hex(0xe0f2fe));
+
+                            ui.text(format_args!(
+                                "❤️ 真实容错：{} · {}",
+                                et.survival.badge_short, et.survival.formula_breakdown
+                            ))
+                            .w_fill()
+                            .text_size(10.8)
+                            .font_medium()
+                            .text_color(match et.survival.tier {
+                                SurvivalUrgencyTier::LastStandAllIn
+                                | SurvivalUrgencyTier::Emergency => red_col,
+                                SurvivalUrgencyTier::Caution => amber_light,
+                                SurvivalUrgencyTier::Healthy => Color::hex(0xa7f3d0),
+                            });
 
                             ui.text(&alp.current_turn.headline)
                                 .w_fill()
@@ -3762,6 +3788,7 @@ impl TftHarnessApp {
         let amber_light = Color::hex(0xfbbf24);
         let cyan_col = Color::hex(0x38bdf8);
         let purple_col = Color::hex(0xc084fc);
+        let red_col = Color::hex(0xf87171);
         let muted_col = Color::hex(0x94a3b8);
 
         let mut toggle_sandbox_drawer = false;
@@ -3771,6 +3798,7 @@ impl TftHarnessApp {
         let mut set_stage_manual: Option<&'static str> = None;
         let mut level_delta: i32 = 0;
         let mut gold_delta: i32 = 0;
+        let mut hp_delta: i32 = 0;
         let mut xp_rem_delta: i32 = 0;
         let mut toggle_aug: Option<String> = None;
         let mut toggle_enc: Option<String> = None;
@@ -3830,31 +3858,54 @@ impl TftHarnessApp {
                     .success();
                 });
 
-                // 自动感知参数一行式只读状态条
+                // 自动感知参数 & 真实扣血容错一行式只读状态条
+                let surv_col = match et.survival.tier {
+                    SurvivalUrgencyTier::LastStandAllIn | SurvivalUrgencyTier::Emergency => red_col,
+                    SurvivalUrgencyTier::Caution => amber_light,
+                    SurvivalUrgencyTier::Healthy => green_light,
+                };
                 ui.container(
-                    Style::row()
+                    Style::column()
                         .w_fill()
                         .px(12)
-                        .py(6)
-                        .gap(8)
-                        .items_center()
+                        .py(8)
+                        .gap(5)
                         .bg(Color::hex(0x080f1d))
-                        .border(1, Color::hex(0x1d3152))
+                        .border(1, surv_col.alpha(0.45))
                         .rounded(10),
                 )
                 .children(|ui| {
-                    ui.text(&alp.auto_sensing_summary)
-                        .text_size(11.6)
-                        .font_medium()
-                        .text_color(Color::hex(0xcbd5e1));
-                    ui.spacer();
-                    for tag in et.factors.active_tags.iter().take(4) {
-                        ui.badge(tag).success();
-                    }
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.text(format_args!("❤️ 生命 {}HP · {}", self.board.hp, et.survival.badge_short))
+                            .text_size(12.2)
+                            .font_bold()
+                            .text_color(surv_col);
+                        ui.text(format_args!("| {}", et.survival.formula_breakdown))
+                            .text_size(11.4)
+                            .text_color(Color::hex(0xe2e8f0));
+                        ui.spacer();
+                        ui.badge(format_args!(
+                            "允许搜牌底线: ≥{}G",
+                            et.survival.allowed_roll_gold_floor
+                        ))
+                        .warning();
+                    });
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.text(&alp.auto_sensing_summary)
+                            .text_size(11.4)
+                            .text_color(Color::hex(0x94a3b8));
+                        ui.spacer();
+                        for tag in et.factors.active_tags.iter().take(4) {
+                            ui.badge(tag).success();
+                        }
+                    });
                 });
 
-                // 【核心焦点横幅】本回合经验键 (F) 唯一精确操作指令
+                // 【核心焦点横幅】本回合经验键 (F) 唯一精确操作指令（紧急生存模式自动切换高危红灯）
                 let (dir_border, dir_bg, dir_fg) = match alp.current_turn.kind {
+                    CurrentTurnXpActionKind::EmergencySurvivalRoll => {
+                        (red_col, Color::hex(0x360b14), Color::hex(0xfecaca))
+                    }
                     CurrentTurnXpActionKind::LevelUpNow => {
                         (green_light, Color::hex(0x062e20), green_light)
                     }
@@ -4343,6 +4394,11 @@ impl TftHarnessApp {
                                 gold_delta = dg;
                             }
                         }
+                        for (hlbl, dh) in [("HP-15", -15), ("HP+15", 15)] {
+                            if ui.button(hlbl).outline().small().clicked() {
+                                hp_delta = dh;
+                            }
+                        }
                         if ui.button("❄️5败").outline().small().clicked() {
                             set_streak_exact = Some(-5);
                         }
@@ -4468,6 +4524,11 @@ impl TftHarnessApp {
         }
         if gold_delta != 0 {
             self.board.gold = (self.board.gold + gold_delta).clamp(0, 250);
+            need_recompute = true;
+        }
+        if hp_delta != 0 {
+            self.board.hp = (self.board.hp + hp_delta).clamp(1, 100);
+            self.board.record_current_stage_hp();
             need_recompute = true;
         }
         if let Some(aug) = toggle_aug {

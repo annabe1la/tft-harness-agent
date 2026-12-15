@@ -238,6 +238,134 @@ impl SeasonEconRules {
     }
 }
 
+/// 版本化玩家失败扣血规则（零硬编码：由 season_rules.json 的 player_damage_rules 驱动，兼容现代 1/1/1 与怀旧 2/2/2/1... 公式）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeasonPlayerDamageRules {
+    #[serde(default = "default_stage_base_damage")]
+    pub stage_base_damage: BTreeMap<String, i32>,
+    #[serde(default = "default_surviving_unit_weights")]
+    pub surviving_unit_weights: Vec<i32>,
+}
+
+impl Default for SeasonPlayerDamageRules {
+    fn default() -> Self {
+        Self {
+            stage_base_damage: default_stage_base_damage(),
+            surviving_unit_weights: default_surviving_unit_weights(),
+        }
+    }
+}
+
+impl SeasonPlayerDamageRules {
+    pub fn stage_major(stage: &str) -> u32 {
+        stage
+            .trim()
+            .chars()
+            .next()
+            .and_then(|c| c.to_digit(10))
+            .unwrap_or(2)
+            .clamp(1, 9)
+    }
+
+    pub fn stage_base_for(&self, stage: &str) -> i32 {
+        let major = Self::stage_major(stage);
+        let key = major.min(8).to_string();
+        self.stage_base_damage.get(&key).copied().unwrap_or(match major {
+            1 => 0,
+            2 => 2,
+            3 => 5,
+            4 => 7,
+            5 => 9,
+            6 => 11,
+            7 => 17,
+            _ => 150,
+        })
+    }
+
+    pub fn unit_damage_for(&self, surviving_units: i32) -> i32 {
+        if surviving_units <= 0 {
+            return 0;
+        }
+        let n = surviving_units as usize;
+        let mut dmg = 0;
+        for i in 0..n {
+            dmg += self.surviving_unit_weights.get(i).copied().unwrap_or(1);
+        }
+        dmg
+    }
+
+    /// 精确计算在指定阶段输给 `surviving_units` 只存活敌军时的总扣血量
+    pub fn loss_damage(&self, stage: &str, surviving_units: i32) -> i32 {
+        if surviving_units <= 0 {
+            return 0;
+        }
+        self.stage_base_for(stage) + self.unit_damage_for(surviving_units)
+    }
+
+    /// 从屏幕实测单轮 PVP 掉血量反推敌方场上剩余存活棋子数
+    pub fn invert_surviving_units(&self, stage: &str, hp_lost: i32) -> i32 {
+        if hp_lost <= 0 {
+            return 0;
+        }
+        let rem = (hp_lost - self.stage_base_for(stage)).max(1);
+        let mut acc = 0;
+        let mut units = 0;
+        while acc < rem && units < 14 {
+            acc += self
+                .surviving_unit_weights
+                .get(units as usize)
+                .copied()
+                .unwrap_or(1);
+            units += 1;
+        }
+        units.max(1)
+    }
+
+    /// 推算指定回合大厅对手的标准登场人口数（随阶段与小回合平滑递增）
+    pub fn expected_lobby_board_size(stage: &str) -> i32 {
+        let s = stage.trim();
+        let major = Self::stage_major(s);
+        let minor = s
+            .split_once('-')
+            .and_then(|(_, r)| r.chars().next())
+            .and_then(|c| c.to_digit(10))
+            .unwrap_or(2);
+        match (major, minor) {
+            (1, _) => 3,
+            (2, 1..=3) => 4,
+            (2, _) => 5,
+            (3, 1..=4) => 6,
+            (3, _) => 7,
+            (4, 1) => 7,
+            (4, _) => 8,
+            (5, 1) => 8,
+            (5, _) => 9,
+            (6, 1..=2) => 9,
+            _ => 10,
+        }
+    }
+}
+
+fn default_stage_base_damage() -> BTreeMap<String, i32> {
+    [
+        ("1", 0),
+        ("2", 2),
+        ("3", 5),
+        ("4", 7),
+        ("5", 9),
+        ("6", 11),
+        ("7", 17),
+        ("8", 150),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
+
+fn default_surviving_unit_weights() -> Vec<i32> {
+    vec![1; 12]
+}
+
 fn default_five_i32() -> i32 {
     5
 }
@@ -419,6 +547,8 @@ pub struct SeasonRules {
     pub shop_slots: usize,
     #[serde(default)]
     pub econ_rules: SeasonEconRules,
+    #[serde(default)]
+    pub player_damage_rules: SeasonPlayerDamageRules,
     #[serde(default)]
     pub xp_rules: SeasonXpRules,
     #[serde(default)]
@@ -1609,8 +1739,7 @@ impl KnowledgeBase {
         active
     }
 
-    /// 精确多羁绊拼图求解器：在 `team_slots` 人口限制下，保留核心锚点并选用最低费三羁绊/双羁绊桥梁卡最大化激活非单人羁绊数
-    /// （同时服务《羁绊天梯》Lv.6/7/8 冲阶兑奖 与 7 费【史密奇】Lv.9 九非单人羁绊一回合快闪解锁）
+    /// 精确多羁绊拼图求解器（默认入口：在保证目标羁绊门槛的同时自动提纯场面战力）
     pub fn solve_non_unique_trait_puzzle(
         &self,
         owned_or_ally_names: &[String],
@@ -1618,15 +1747,58 @@ impl KnowledgeBase {
         dynamic_rosters: &BTreeMap<String, Vec<String>>,
         team_slots: usize,
     ) -> TraitPuzzlePlan {
+        let default_target = if team_slots >= 9 {
+            9
+        } else {
+            team_slots.saturating_add(1)
+        };
+        self.solve_combat_weighted_trait_puzzle(
+            &[],
+            owned_or_ally_names,
+            active_traits_ocr,
+            dynamic_rosters,
+            team_slots,
+            default_target,
+        )
+    }
+
+    /// 战力加权多羁绊拼图求解器（防 8/9 人口空心脆皮阵暴毙）：
+    /// 1) 强制硬锁玩家场上已成型的带装/二星核心支柱 `locked_pillars` 绝不下场；
+    /// 2) 第一阶段凑满 `>= target_min_traits` 个真实非单人羁绊；
+    /// 3) 第二阶段在不跌破 `target_min_traits` 的前提下执行【战力提纯替换】，优先采用玩家已有强卡、OP.GG 体系内 3~4 费主坦/副C 淘汰 1 费白板脆皮！
+    pub fn solve_combat_weighted_trait_puzzle(
+        &self,
+        locked_pillars: &[String],
+        owned_or_ally_names: &[String],
+        active_traits_ocr: &BTreeMap<String, u8>,
+        dynamic_rosters: &BTreeMap<String, Vec<String>>,
+        team_slots: usize,
+        target_min_traits: usize,
+    ) -> TraitPuzzlePlan {
         let slots = team_slots.clamp(4, 10);
         let min_bps = self.non_unique_trait_min_breakpoints();
         let current_active_non_unique =
             self.count_active_non_unique_traits(active_traits_ocr, owned_or_ally_names, dynamic_rosters);
 
+        // 收集包含 7 费多羁绊卡的 OP.GG 高胜率原装骨架成员（用于战力提纯时优先贴合真实强阵底盘）
+        let mut meta_backbone_set: BTreeSet<&str> = BTreeSet::new();
+        for dk in &self.opgg_decks {
+            if dk.final_units.iter().any(|u| {
+                self.season_rules
+                    .seven_cost_unlocks
+                    .get(&u.name)
+                    .is_some_and(|r| r.non_unique_traits_required >= 7)
+            }) {
+                for fu in &dk.final_units {
+                    meta_backbone_set.insert(fu.name.as_str());
+                }
+            }
+        }
+
         // 计算玩家当前手头纹章带来的额外基底羁绊点数（OCR 羁绊数 > 场上弈子提供的羁绊数）
         let mut ally_tr_cnt: BTreeMap<String, u8> = BTreeMap::new();
         let mut unique_owned: Vec<String> = Vec::new();
-        for u in owned_or_ally_names {
+        for u in locked_pillars.iter().chain(owned_or_ally_names.iter()) {
             if !unique_owned.contains(u) && self.get_champion(u).is_some() {
                 unique_owned.push(u.clone());
                 for tr in self.effective_traits_of(u, dynamic_rosters) {
@@ -1644,7 +1816,6 @@ impl KnowledgeBase {
             }
         }
 
-        // 仅从常规商店可刷出的 1~4 费弈子（+ 玩家手头已有的 5 费弈子）中选拼图，杜绝推荐未解锁 7 费卡
         let owned_set: BTreeSet<&str> = unique_owned.iter().map(|s| s.as_str()).collect();
         let pool: Vec<&ChampionData> = self
             .champions
@@ -1674,24 +1845,56 @@ impl KnowledgeBase {
                 .collect()
         };
 
-        // 保留最多 min(3, slots-5) 张玩家已有且携带最多非单人羁绊的主力卡作为种子锚点
-        let max_anchors = unique_owned.len().min(3).min(slots.saturating_sub(5));
-        let mut anchor_cands: Vec<&ChampionData> = unique_owned
-            .iter()
-            .filter_map(|n| self.get_champion(n))
-            .collect();
-        anchor_cands.sort_by_key(|c| {
-            let nu = self
-                .effective_traits_of(&c.name, dynamic_rosters)
-                .into_iter()
-                .filter(|t| min_bps.contains_key(t))
-                .count();
-            std::cmp::Reverse((nu, c.cost))
-        });
+        let combat_val = |c: &ChampionData| -> i32 {
+            let owned_pts = if owned_set.contains(c.name.as_str()) { 30 } else { 0 };
+            let meta_pts = if meta_backbone_set.contains(c.name.as_str()) {
+                22
+            } else {
+                0
+            };
+            let tank_or_4cost_pts = (c.cost as i32) * 5 + if c.range <= 1 && c.cost >= 3 { 4 } else { 0 };
+            owned_pts + meta_pts + tank_or_4cost_pts
+        };
 
-        let mut team: Vec<&ChampionData> = anchor_cands.into_iter().take(max_anchors).collect();
+        // 1. 硬锁场上带装/二星核心支柱（最多锁 slots-4 张，Lv.9 最多锁 5 张主力绝不下场！）
+        let max_hard_locks = slots.saturating_sub(4).max(1);
+        let mut team: Vec<&ChampionData> = Vec::new();
+        for p in locked_pillars {
+            if team.len() >= max_hard_locks {
+                break;
+            }
+            if let Some(ch) = self.get_champion(p)
+                && (ch.cost <= 5 || owned_set.contains(ch.name.as_str()))
+                && !team.iter().any(|x| x.name == ch.name)
+            {
+                team.push(ch);
+            }
+        }
+        // 若未显式传入足够支柱，从玩家已有高费多羁绊主力中补足最多 3 张种子锚点
+        if team.len() < 3.min(max_hard_locks) {
+            let mut anchor_cands: Vec<&ChampionData> = unique_owned
+                .iter()
+                .filter_map(|n| self.get_champion(n))
+                .filter(|c| !team.iter().any(|x| x.name == c.name))
+                .collect();
+            anchor_cands.sort_by_key(|c| {
+                let nu = self
+                    .effective_traits_of(&c.name, dynamic_rosters)
+                    .into_iter()
+                    .filter(|t| min_bps.contains_key(t))
+                    .count();
+                std::cmp::Reverse((c.cost >= 4, nu, c.cost))
+            });
+            for ac in anchor_cands {
+                if team.len() >= 3.min(max_hard_locks) {
+                    break;
+                }
+                team.push(ac);
+            }
+        }
         let anchor_count = team.len();
 
+        // 2. 贪心填充至 slots 人口
         while team.len() < slots {
             let mut best_c: Option<&ChampionData> = None;
             let mut best_score = f32::MIN;
@@ -1724,14 +1927,8 @@ impl KnowledgeBase {
                         }
                     })
                     .sum();
-                let owned_pref = if owned_set.contains(c.name.as_str()) {
-                    0.12
-                } else {
-                    0.0
-                };
-                // 偏向 1~3 费低费卡以便在 Lv.6~Lv.8 升级途中低成本顺手留牌
-                let cost_penalty = (c.cost as f32) * 0.025;
-                let sc = act_cnt + partial + owned_pref - cost_penalty;
+                let c_bonus = (combat_val(c) as f32) * 0.004;
+                let sc = act_cnt + partial + c_bonus;
                 if sc > best_score {
                     best_score = sc;
                     best_c = Some(c);
@@ -1744,25 +1941,21 @@ impl KnowledgeBase {
             }
         }
 
-        // 局部 1-swap 精炼：在不破坏玩家核心锚点的前提下进一步冲高激活非单人羁绊数或替换为更低费拼图卡
-        for _ in 0..3 {
+        // 3. 第一阶段局部 1-swap：先把非单人羁绊数推上 >= target_min_traits
+        for _ in 0..4 {
             let mut improved = false;
             let cur_act = eval_active(&team).len();
+            if cur_act >= target_min_traits + 1 {
+                break;
+            }
             for i in anchor_count..team.len() {
-                let cur_cost = team[i].cost;
                 for &c in &pool {
                     if team.iter().any(|x| x.name == c.name) {
                         continue;
                     }
                     let mut cand = team.clone();
                     cand[i] = c;
-                    let new_act = eval_active(&cand).len();
-                    let better_owned =
-                        new_act == cur_act && owned_set.contains(c.name.as_str()) && !owned_set.contains(team[i].name.as_str());
-                    let cheaper_same = new_act == cur_act
-                        && !owned_set.contains(team[i].name.as_str())
-                        && c.cost < cur_cost;
-                    if new_act > cur_act || better_owned || cheaper_same {
+                    if eval_active(&cand).len() > cur_act {
                         team = cand;
                         improved = true;
                         break;
@@ -1773,6 +1966,39 @@ impl KnowledgeBase {
                 }
             }
             if !improved {
+                break;
+            }
+        }
+
+        // 4. 第二阶段【战力提纯 1-swap】：在不跌破 target_min_traits 的硬前提下，将低费临时白板升级为已有强卡或高费体系主坦/副C！
+        let safe_floor = eval_active(&team).len().min(target_min_traits);
+        for _ in 0..5 {
+            let mut upgraded = false;
+            for i in anchor_count..team.len() {
+                let cur_cv = combat_val(team[i]);
+                let mut best_rep: Option<(&ChampionData, i32)> = None;
+                for &c in &pool {
+                    if team.iter().any(|x| x.name == c.name) {
+                        continue;
+                    }
+                    let cv = combat_val(c);
+                    if cv <= cur_cv {
+                        continue;
+                    }
+                    let mut cand = team.clone();
+                    cand[i] = c;
+                    if eval_active(&cand).len() >= safe_floor
+                        && best_rep.as_ref().is_none_or(|(_, b_cv)| cv > *b_cv)
+                    {
+                        best_rep = Some((c, cv));
+                    }
+                }
+                if let Some((rep_c, _)) = best_rep {
+                    team[i] = rep_c;
+                    upgraded = true;
+                }
+            }
+            if !upgraded {
                 break;
             }
         }
@@ -1794,7 +2020,7 @@ impl KnowledgeBase {
                 (c.name.clone(), c.cost, contrib)
             })
             .collect();
-        // 优先把 1~2 费在 Lv.9 最难刷到的低费三羁绊拼图卡排在最前面提醒提前留牌！
+        // 把 Lv.9 最难刷到的 1~3 费体系桥梁卡排在最前，供 Lv.6~Lv.8 升级途中顺手预留
         missing_low_cost_fillers.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.len().cmp(&a.2.len())));
 
         TraitPuzzlePlan {
@@ -1804,6 +2030,101 @@ impl KnowledgeBase {
             missing_low_cost_fillers,
             solved_active_traits,
         }
+    }
+
+    /// 零硬编码：为需要高人口解锁的 7 费大核（如【史密奇】）自动推导 8 人口锁血三支柱：
+    /// 返回 `(4费装备打工皇名称, 7费神装三件套, 8人口托底4费远程主C, 8人口托底4费主坦)`
+    pub fn recommend_lv8_stabilization_trio_for_7cost(
+        &self,
+        target_7cost: &str,
+    ) -> Option<(String, Vec<String>, String, String)> {
+        let ch7 = self.get_champion(target_7cost)?;
+        let min_bps = self.non_unique_trait_min_breakpoints();
+
+        // 1. 从本地 OP.GG 高胜率阵容库动态提取该 7 费卡的神装、最佳搭档 4 费远程主 C 与 4 费主坦
+        let mut bis_items = Vec::new();
+        let mut ranged_carry = String::new();
+        let mut main_tank = String::new();
+
+        for dk in &self.opgg_decks {
+            if let Some(u7_build) = dk.final_units.iter().find(|u| u.name == target_7cost) {
+                if bis_items.is_empty() && !u7_build.items.is_empty() {
+                    bis_items = u7_build.items.clone();
+                }
+                for fu in &dk.final_units {
+                    if let Some(fc) = self.get_champion(&fu.name)
+                        && fc.cost == 4
+                    {
+                        if fc.range >= 3 && (fu.is_core || !fu.items.is_empty()) && ranged_carry.is_empty() {
+                            ranged_carry = fc.name.clone();
+                        } else if fc.range <= 1 && (fu.is_core || !fu.items.is_empty()) && main_tank.is_empty() {
+                            main_tank = fc.name.clone();
+                        }
+                    }
+                }
+                if !ranged_carry.is_empty() && !main_tank.is_empty() {
+                    break;
+                }
+            }
+        }
+        if bis_items.is_empty() {
+            bis_items = if ch7.range <= 2 && ch7.damage_type == "physical" {
+                vec![
+                    "饮血剑".to_string(),
+                    "斯特拉克的挑战护手".to_string(),
+                    "泰坦的坚决".to_string(),
+                ]
+            } else {
+                vec![
+                    "朔极之矛".to_string(),
+                    "珠光护手".to_string(),
+                    "纳什之牙".to_string(),
+                ]
+            };
+        }
+        if ranged_carry.is_empty()
+            && let Some(rc) = self
+                .champions
+                .iter()
+                .find(|c| c.cost == 4 && c.range >= 4)
+        {
+            ranged_carry = rc.name.clone();
+        }
+        if main_tank.is_empty()
+            && let Some(mt) = self
+                .champions
+                .iter()
+                .find(|c| c.cost == 4 && c.range <= 1 && c.role.contains("坦克"))
+        {
+            main_tank = mt.name.clone();
+        }
+
+        // 2. 自动检索最契合在 Lv.8 提前穿戴该 7 费神装锁血打工的 4 费同定位弈子（如史密奇 -> 同为 range=1 物理战士且共享【舞者】+白嫖1【心之钢】的【永恩】！）
+        let is_melee_7 = ch7.range <= 2;
+        let holder = self
+            .champions
+            .iter()
+            .filter(|c| {
+                c.cost == 4
+                    && c.name != ranged_carry
+                    && c.name != main_tank
+                    && (c.range <= 2) == is_melee_7
+                    && c.damage_type == ch7.damage_type
+            })
+            .max_by_key(|c| {
+                let shared_trait = c.traits.iter().filter(|t| ch7.traits.contains(t)).count() as i32;
+                let one_unit_trait_bonus = c
+                    .traits
+                    .iter()
+                    .filter(|t| min_bps.get(*t) == Some(&1))
+                    .count() as i32;
+                let fighter_bonus = i32::from(c.role.contains("战士") || c.role.contains("专家"));
+                (shared_trait * 10 + one_unit_trait_bonus * 6 + fighter_bonus * 4, c.hp_by_star[1] as i32)
+            })
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| ranged_carry.clone());
+
+        Some((holder, bis_items, ranged_carry, main_tank))
     }
 
     pub fn build_fact_context(&self, champ_names: &[String], trait_names: &[String]) -> String {

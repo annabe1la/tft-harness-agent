@@ -159,6 +159,7 @@ impl HarnessEngine {
         let guardrails = Self::build_pre_guardrails(
             board,
             bundle.three_star.as_ref(),
+            &bundle.matchup,
             &bundle.quests,
             &bundle.meta_report,
             &bundle.next_opponent,
@@ -250,7 +251,7 @@ impl HarnessEngine {
         let usr_prompt = format!(
             "{q_header}\
              【当前基本策略基调】{} {}\n\
-             【实时盘面】阶段 {} | {} | 直升需{}G | 当前连胜败: {} (+{}G/{}G息上限，无损余钱{}G) | 生命 {}HP\n\
+             【实时盘面 & 真实扣血容错】阶段 {} | {} | 直升需{}G | 连胜败: {} (+{}G/{}G息上限) | 生命 {}HP ({} · {})\n\
              【全自动上人口全景规划】节奏: {} | 本轮F键指令: {} | 三级路线: {}\n\
              【全源经济节点链 (Lv.人口+持有经济G)】{} | 连胜败铁律: {} | 活跃修正源: {:?}{special_unlock_str}\
              【左侧已激活羁绊】{:?} | 已选强化: {:?}\n\
@@ -270,8 +271,9 @@ impl HarnessEngine {
             et.streak_badge,
             ec.current_interest,
             et.factors.max_interest,
-            ec.free_modulo_gold,
             board.hp,
+            bundle.matchup.survival.badge_short,
+            bundle.matchup.survival.formula_breakdown,
             alp.pace_archetype_label,
             alp.current_turn.headline,
             alp.hud_level_plan_line,
@@ -352,6 +354,7 @@ impl HarnessEngine {
     pub fn build_pre_guardrails(
         board: &BoardState,
         report: Option<&ThreeStarReport>,
+        matchup: &CombatMatchupReport,
         quests: &[SpecialQuestInsight],
         meta_report: &DynamicMetaReport,
         next_opp: &NextOpponentPrediction,
@@ -359,6 +362,15 @@ impl HarnessEngine {
         let mut rules = vec![
             "【多回合剧本原则】必须输出管用未来 3~5 个回合的分步时间轴计划与 If-Then 应变分支（含运气差 D 不到 Key 牌时的装备兼容平替止损路线），不要只谈当前一屏商店。".into(),
         ];
+
+        if let Some(em_dir) = &matchup.survival.emergency_directive {
+            rules.insert(
+                0,
+                format!(
+                    "【🚨生死容错最高硬护栏】{em_dir}（严禁在当前容错状态下建议玩家卡 50G 利息慢 D 或留散件等选秀！）"
+                ),
+            );
+        }
 
         if meta_report.bailout_plan.is_urgent {
             rules.push(format!(

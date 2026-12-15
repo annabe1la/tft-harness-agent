@@ -24,6 +24,50 @@ pub struct SidePhysicsStats {
     pub weakest_front_side: i32, // -1 左, 0 中, 1 右
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SurvivalUrgencyTier {
+    #[default]
+    Healthy,        // 🟢 血量健康 (容错充裕，正常卡 50G 满息运营)
+    Caution,        // 🟡 警戒稳血 (容错 2.3~3.4 波或刚遭多怪血入，禁空城，可下探 30G 补质量换怪减伤)
+    Emergency,      // 🟠 紧急锁血模式 (输 1 场即跌入满入斩杀线 / 容错 ≤2.2 波：打破 50G 利息下探 10~20G 大搜锁血，散件全合)
+    LastStandAllIn, // 🔴 绝境生死线 (HP ≤ 单轮满入伤 D_max，一波满入即出局：非野怪回合立即花光至 0G ALL-IN 死战！)
+}
+
+impl SurvivalUrgencyTier {
+    pub fn is_emergency_or_worse(&self) -> bool {
+        matches!(self, Self::Emergency | Self::LastStandAllIn)
+    }
+}
+
+/// 基于《云顶之弈》阶段基础伤害 + 敌方场上剩余存活棋子数的真实动态容错与紧急模式报告
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SurvivalToleranceReport {
+    pub tier: SurvivalUrgencyTier,
+    /// 当前是否处于野怪回合喘息窗（野怪不扣玩家血，可多吃最后一轮整十利息到下轮 PVP 开战前再梭哈）
+    pub is_pve_breather: bool,
+    pub eval_stage: String,
+    pub stage_base_dmg: i32,
+    pub est_enemy_board_size: i32,
+    pub est_surviving_enemies: i32,
+    /// 最近一轮屏幕实测掉血 `(实测单轮扣血HP, 反推敌方场上剩余存活棋子数)`
+    pub last_measured_loss: Option<(i32, i32)>,
+    /// 保底惜败扣血（仅输 1 只怪）
+    pub min_close_loss_dmg: i32,
+    /// 期望败场扣血（按当前场面 TTC 换怪能力与近期实测掉血推算）
+    pub expected_loss_dmg: i32,
+    /// 最坏满入扣血（遭遇满编强敌 0 换怪被剃光头）
+    pub max_wipeout_dmg: i32,
+    /// 真实期望容错波数
+    pub expected_tolerance_lives: f32,
+    /// 最坏满入可承受次数（0 代表本场一旦被满入当场直接出局）
+    pub worst_case_lives: i32,
+    /// 当前容错状态下允许下探的搜牌/提质量金币底线（50 / 30 / 10 / 0）
+    pub allowed_roll_gold_floor: i32,
+    pub badge_short: String,
+    pub formula_breakdown: String,
+    pub emergency_directive: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CombatMatchupReport {
     pub ally_stats: SidePhysicsStats,
@@ -36,6 +80,7 @@ pub struct CombatMatchupReport {
     pub verdict: String,
     pub physics_reasons: Vec<String>,
     pub positioning_adjustments: Vec<String>,
+    pub survival: SurvivalToleranceReport,
 }
 
 pub struct CombatSimulator;
@@ -175,6 +220,12 @@ impl CombatSimulator {
             (raw_win, v)
         };
 
+        let rounded_win = (win_pct * 10.0).round() / 10.0;
+        let survival = Self::evaluate_survival_tolerance(kb, board, Some(rounded_win));
+        if let Some(em_dir) = &survival.emergency_directive {
+            physics_reasons.insert(0, em_dir.clone());
+        }
+
         CombatMatchupReport {
             ally_stats: ally,
             enemy_stats: enemy,
@@ -182,10 +233,186 @@ impl CombatSimulator {
             enemy_effective_dps: enemy_eff_dps.round(),
             ally_frontline_ttc_sec: (ally_ttc * 10.0).round() / 10.0,
             enemy_frontline_ttc_sec: (enemy_ttc * 10.0).round() / 10.0,
-            win_probability_pct: (win_pct * 10.0).round() / 10.0,
+            win_probability_pct: rounded_win,
             verdict,
             physics_reasons,
             positioning_adjustments,
+            survival,
+        }
+    }
+
+    /// 精确计算当前阶段玩家失败扣血（阶段基础伤 + 敌方剩余存活棋子伤）、真实容错波数与四级紧急生存模式
+    pub fn evaluate_survival_tolerance(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        win_prob_hint: Option<f32>,
+    ) -> SurvivalToleranceReport {
+        use crate::economy::EconomyEngine;
+        use crate::kb::SeasonPlayerDamageRules;
+
+        let raw_stage = if board.stage.trim().is_empty() || board.stage == "1-1" {
+            "2-1"
+        } else {
+            board.stage.trim()
+        };
+        let is_pve_breather = EconomyEngine::is_pve_stage(raw_stage);
+        // 若当前为 X-7 野怪回合，当轮不扣玩家血，但生死容错标尺必须前瞻紧接而来的 (X+1)-1 PVP 回合！
+        let eval_stage = if is_pve_breather && raw_stage.ends_with("-7") {
+            let major = SeasonPlayerDamageRules::stage_major(raw_stage);
+            format!("{}-1", major + 1)
+        } else if is_pve_breather {
+            "2-1".to_string()
+        } else {
+            raw_stage.to_string()
+        };
+
+        let dmg_rules = &kb.season_rules.player_damage_rules;
+        let eval_major = SeasonPlayerDamageRules::stage_major(&eval_stage);
+        let stage_base_dmg = dmg_rules.stage_base_for(&eval_stage);
+        let lobby_std_size = SeasonPlayerDamageRules::expected_lobby_board_size(&eval_stage);
+        let est_enemy_board_size = if !board.enemy_units.is_empty() {
+            (board.enemy_units.len() as i32).max(lobby_std_size)
+        } else {
+            lobby_std_size
+        };
+
+        // 1. 由场面战力胜率/换怪能力推算若败北时敌方预计剩余存活棋子数
+        let wp = win_prob_hint.unwrap_or_else(|| {
+            let lvl_diff = board.level as i32 - lobby_std_size;
+            (52.0 + lvl_diff as f32 * 10.0 - board.recent_hp_drop() as f32 * 0.7).clamp(15.0, 82.0)
+        });
+        let surv_ratio = (0.90 - (wp / 100.0) * 0.68).clamp(0.22, 0.92);
+        let mut est_surviving = ((est_enemy_board_size as f32 * surv_ratio).round() as i32)
+            .clamp(1, est_enemy_board_size);
+
+        // 2. 融合屏幕 hp_history 最近一轮实测单败扣血，精确反推真实被几只棋子入血
+        let mut last_measured_loss: Option<(i32, i32)> = None;
+        if let Some((loss_st, loss_hp)) = board.last_single_round_hp_loss() {
+            let surv_measured = dmg_rules.invert_surviving_units(&loss_st, loss_hp);
+            last_measured_loss = Some((loss_hp, surv_measured));
+            let loss_major = SeasonPlayerDamageRules::stage_major(&loss_st);
+            if loss_major + 1 >= eval_major {
+                est_surviving = ((est_surviving + surv_measured.min(est_enemy_board_size) + 1) / 2)
+                    .clamp(1, est_enemy_board_size);
+            }
+        }
+
+        let min_close_loss_dmg = dmg_rules.loss_damage(&eval_stage, 1).max(1);
+        let expected_loss_dmg = dmg_rules.loss_damage(&eval_stage, est_surviving).max(min_close_loss_dmg);
+        let max_wipeout_dmg = dmg_rules
+            .loss_damage(&eval_stage, est_enemy_board_size)
+            .max(expected_loss_dmg);
+
+        let hp = board.hp.clamp(1, 100);
+        let worst_case_lives = (hp - 1) / max_wipeout_dmg.max(1);
+        let expected_tolerance_lives =
+            ((hp as f32 / expected_loss_dmg.max(1) as f32) * 10.0).round() / 10.0;
+
+        // 3. 四级动态容错状态机裁决（零固定血量硬编码，完全由阶段伤害与剩余棋子满入线驱动）
+        let heavy_recent_bleed = last_measured_loss.is_some_and(|(_, surv)| surv >= 6) && eval_major >= 3;
+        let tier = if hp <= max_wipeout_dmg || expected_tolerance_lives <= 1.25 {
+            SurvivalUrgencyTier::LastStandAllIn
+        } else if hp <= expected_loss_dmg + max_wipeout_dmg || expected_tolerance_lives <= 2.2 {
+            SurvivalUrgencyTier::Emergency
+        } else if expected_tolerance_lives <= 3.4 || heavy_recent_bleed {
+            SurvivalUrgencyTier::Caution
+        } else {
+            SurvivalUrgencyTier::Healthy
+        };
+
+        let allowed_roll_gold_floor = if is_pve_breather {
+            // 野怪回合不扣玩家血，可保留当前整十档多吃最后一轮利息，下轮 PVP 开战前再探底
+            ((board.gold / 10) * 10).clamp(0, 50)
+        } else {
+            match tier {
+                SurvivalUrgencyTier::Healthy => 50,
+                SurvivalUrgencyTier::Caution => 30,
+                SurvivalUrgencyTier::Emergency => 10,
+                SurvivalUrgencyTier::LastStandAllIn => 0,
+            }
+        };
+
+        let measured_note = if let Some((l_hp, l_surv)) = last_measured_loss {
+            format!(" · 上败实测-{l_hp}HP(被入{l_surv}只)")
+        } else {
+            String::new()
+        };
+        let formula_breakdown = format!(
+            "阶段{}基础伤 {} + 预估敌存 {}/{}只 = 期望败扣 -{}HP (惜败1只-{} ~ 满入-{}HP){measured_note}",
+            eval_major,
+            stage_base_dmg,
+            est_surviving,
+            est_enemy_board_size,
+            expected_loss_dmg,
+            min_close_loss_dmg,
+            max_wipeout_dmg
+        );
+
+        let badge_short = match tier {
+            SurvivalUrgencyTier::LastStandAllIn => {
+                if is_pve_breather {
+                    format!("🛡️野怪喘息·下轮0容错(满入-{max_wipeout_dmg}即死)")
+                } else if hp <= min_close_loss_dmg {
+                    format!("🔥绝境必死线·输1只-{min_close_loss_dmg}即死(ALL-IN 0G)")
+                } else {
+                    format!("🔥绝境生死线·满入-{max_wipeout_dmg}即死(ALL-IN 0G)")
+                }
+            }
+            SurvivalUrgencyTier::Emergency => {
+                format!(
+                    "🚨紧急模式·容错~{expected_tolerance_lives:.1}波(败-{expected_loss_dmg}~-{max_wipeout_dmg})"
+                )
+            }
+            SurvivalUrgencyTier::Caution => {
+                format!(
+                    "🟡警戒稳血·容错~{expected_tolerance_lives:.1}波(败-{expected_loss_dmg}~-{max_wipeout_dmg})"
+                )
+            }
+            SurvivalUrgencyTier::Healthy => {
+                format!("🟢容错~{expected_tolerance_lives:.1}波(败-{expected_loss_dmg}~-{max_wipeout_dmg})")
+            }
+        };
+
+        let emergency_directive = match tier {
+            SurvivalUrgencyTier::LastStandAllIn => {
+                if is_pve_breather {
+                    Some(format!(
+                        "🛡️【绝境野怪喘息窗 ({raw_stage})】：当前仅 {hp}HP，下轮 {eval_stage} 一旦被满入(-{max_wipeout_dmg}HP)即直接出局！因本轮野怪不掉玩家血，请暂保整十吃最后一轮利息+野怪法球，进 {eval_stage} 开战前必须花光至 0G 梭哈全部质量并合完所有散件！"
+                    ))
+                } else {
+                    Some(format!(
+                        "🔥【绝境生死模式 · 0容错 ALL-IN】：当前 {hp}HP ≤ 本阶段满入线(-{max_wipeout_dmg}HP = 基础{stage_base_dmg}+敌{est_enemy_board_size}只)，输一场惨败即当场出局，死人吃不到下轮利息！立即花光全部 {}G 至 0G 提星级/强拉人口、卖掉备战席非核心杂牌凑最后几刷、散件 100% 全合即战力装，并集中集火敌方薄弱侧多换怪保命！",
+                        board.gold
+                    ))
+                }
+            }
+            SurvivalUrgencyTier::Emergency => Some(format!(
+                "🚨【紧急锁血模式 · 仅余 ~{expected_tolerance_lives:.1} 波容错】：当前 {hp}HP 面对阶段 {eval_major} 单败 -{expected_loss_dmg}~-{max_wipeout_dmg}HP，再输一场即跌入一击必死线！立即解除 50G 利息锁，允许破息下探至 10~20G 大搜二星主坦/主C（或直接拉人口稳血），暂停一切慢速冲 9 贪婪计划，散件即刻全合，站位同侧集火多杀敌军（每多换 1 只怪少扣 1 滴血）！"
+            )),
+            SurvivalUrgencyTier::Caution if heavy_recent_bleed => Some(format!(
+                "🟡【惨败止血预警】：上轮被敌方剩余 {} 只棋子血入（0换怪重伤）！当前容错已缩至 ~{expected_tolerance_lives:.1} 波，严禁继续空城贪息，建议下探至 30G 补二星前排与破甲/日炎，确保败场也能换掉 4+ 只怪减半掉血。",
+                last_measured_loss.map(|(_, s)| s).unwrap_or(6)
+            )),
+            _ => None,
+        };
+
+        SurvivalToleranceReport {
+            tier,
+            is_pve_breather,
+            eval_stage,
+            stage_base_dmg,
+            est_enemy_board_size,
+            est_surviving_enemies: est_surviving,
+            last_measured_loss,
+            min_close_loss_dmg,
+            expected_loss_dmg,
+            max_wipeout_dmg,
+            expected_tolerance_lives,
+            worst_case_lives,
+            allowed_roll_gold_floor,
+            badge_short,
+            formula_breakdown,
+            emergency_directive,
         }
     }
 

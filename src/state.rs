@@ -230,6 +230,21 @@ impl BoardState {
         (past_hp - self.hp).max(0)
     }
 
+    /// 提取最近一次真实单轮 PVP 掉血记录 `(发生掉血的阶段, 掉血点数)`，用于精准反推被对手剩余几只棋子入血
+    pub fn last_single_round_hp_loss(&self) -> Option<(String, i32)> {
+        if self.hp_history.len() < 2 {
+            return None;
+        }
+        let n = self.hp_history.len();
+        let (prev_st, prev_hp) = &self.hp_history[n - 2];
+        let (_cur_st, cur_hp) = &self.hp_history[n - 1];
+        if prev_hp > cur_hp {
+            Some((prev_st.clone(), prev_hp - cur_hp))
+        } else {
+            None
+        }
+    }
+
     /// 新对局开始或切换赛季时一键清空本局临时感知与策略缓存
     pub fn clear_match_ephemeral_state(&mut self) {
         self.active_xp_encounters.clear();

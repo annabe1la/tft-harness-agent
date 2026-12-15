@@ -1442,3 +1442,268 @@ fn test_auto_screen_delta_inference_level_plan_trait_ladder_and_smeech_unlock() 
         "3-7 野怪回合必须明确阻断提醒《羁绊天梯》仅在 PVP 回合生效！"
     );
 }
+
+#[test]
+fn test_smeech_lv8_lv9_combat_power_guard_yone_item_bearer_and_low_hp_abort() {
+    let kb = KnowledgeBase::load_season(&project_dir(), "2026.S19");
+
+    // 1. 验证 8 人口锁血三支柱自动推导：物理近战战士打工皇【永恩】+ 托底【烬】+ 主坦【锤石】
+    let (holder, bis, ranged_c, tank_c) = kb
+        .recommend_lv8_stabilization_trio_for_7cost("史密奇")
+        .expect("应从知识库自动推导出史密奇的 8 人口锁血三支柱");
+    assert_eq!(
+        holder, "永恩",
+        "同为4费近战物理战士且共享【舞者】+白嫖1【心之钢】的永恩应被选为史密奇最佳打工载体"
+    );
+    assert!(bis.iter().any(|i| i.contains("饮血")) && bis.iter().any(|i| i.contains("泰坦")));
+    assert_eq!(ranged_c, "烬");
+    assert_eq!(tank_c, "锤石");
+
+    // 2. 验证战力加权高强度 9 羁绊解锁盘：强制锁死主力双核与打工皇不下场，且高费主力卡>=5张拒绝全1费脆皮阵
+    let locked = vec!["锤石".to_string(), "烬".to_string(), "永恩".to_string()];
+    let weighted_puzzle = kb.solve_combat_weighted_trait_puzzle(
+        &locked,
+        &locked,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        9,
+        9,
+    );
+    assert!(
+        weighted_puzzle.solved_active_traits.len() >= 9,
+        "保留双核与永恩不下场的前提下仍须稳定激活 >=9 非单人羁绊，实际: {:?}",
+        weighted_puzzle.solved_active_traits
+    );
+    for p in &locked {
+        assert!(
+            weighted_puzzle.solved_roster.iter().any(|(n, _)| n == p),
+            "硬锁主力支柱【{p}】绝不可在 Lv.9 解锁盘中被换下场！"
+        );
+    }
+    let high_cost_count = weighted_puzzle
+        .solved_roster
+        .iter()
+        .filter(|(_, c)| *c >= 3)
+        .count();
+    assert!(
+        high_cost_count >= 5,
+        "战力提纯后的 9 人口解锁盘应至少包含 5 张 >=3 费体系强卡以防解锁回合暴毙，实际: {:?}",
+        weighted_puzzle.solved_roster
+    );
+
+    // 3. 验证 42HP 中低血量且缺 2★ 四费双核时：自动取消“小D 18G贪9”，强制切换为 Lv.8 深度锁血 + 1★史密奇第二排防秒杀护航
+    let mut mid_hp_board = BoardState::default();
+    mid_hp_board.stage = "3-6".into();
+    mid_hp_board.level = 7;
+    mid_hp_board.gold = 38;
+    mid_hp_board.hp = 42;
+    mid_hp_board.xp_to_next_level_gold = 36;
+    mid_hp_board.active_special_quest = "史密奇".into();
+
+    let bundle_mid = HarnessEngine::build_instant_bundle(
+        &kb,
+        &mid_hp_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    let alp_mid = &bundle_mid.econ_timeline.auto_level_plan;
+    assert!(
+        alp_mid.pace_archetype_label.contains("稳血优先"),
+        "42HP 未锁血时必须切入稳血优先节奏而非盲目速 9: {}",
+        alp_mid.pace_archetype_label
+    );
+    let lv8_ms = alp_mid
+        .milestones
+        .iter()
+        .find(|m| m.target_level == 8)
+        .expect("应包含 Lv.8 锁血站");
+    assert!(
+        lv8_ms.step_tag.contains("强制深度锁血") && lv8_ms.post_level_tactic.contains("永恩"),
+        "Lv.8 里程碑必须要求深度搜二星双核并用永恩穿战士装打工: {} | {}",
+        lv8_ms.step_tag,
+        lv8_ms.post_level_tactic
+    );
+    assert!(
+        bundle_mid
+            .meta_report
+            .priority_hold_units
+            .iter()
+            .any(|u| u.name == "永恩" && u.role_tag.contains("穿装打工")),
+        "优先留牌清单应自动纳入永恩作为 8 级战士装打工锁血核"
+    );
+    let sp_mid = alp_mid.special_trait_unlock_plan.as_ref().unwrap();
+    assert!(
+        sp_mid
+            .execution_steps
+            .iter()
+            .any(|s| s.contains("第二排") && s.contains("1300HP")),
+        "必须明确给出 9 人口 1★ 史密奇真空期站主坦侧后第二排防秒杀护航指引"
+    );
+
+    // 4. 验证 22HP 危急残血（容错不足 2 波）时：一票否决硬冲 Lv.9，截断 Lv.9 里程碑并注入 AI 残血禁冲 9 硬护栏！
+    let mut low_hp_board = BoardState::default();
+    low_hp_board.stage = "4-3".into();
+    low_hp_board.level = 8;
+    low_hp_board.gold = 18;
+    low_hp_board.hp = 22;
+    low_hp_board.xp_to_next_level_gold = 68;
+    low_hp_board.active_special_quest = "史密奇".into();
+
+    let bundle_abort = HarnessEngine::build_instant_bundle(
+        &kb,
+        &low_hp_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    let alp_abort = &bundle_abort.econ_timeline.auto_level_plan;
+    assert!(
+        alp_abort.pace_archetype_label.contains("残血禁冲"),
+        "22HP 残血且缺钱拉 9 时必须一票否决强冲 Lv.9: {}",
+        alp_abort.pace_archetype_label
+    );
+    assert!(
+        alp_abort.milestones.iter().all(|m| m.target_level < 9),
+        "残血禁冲 9 状态下里程碑必须截断 Lv.9，绝不诱导玩家存钱送死"
+    );
+    assert!(
+        bundle_abort
+            .quests
+            .iter()
+            .any(|q| q
+                .blocker_or_risk
+                .as_deref()
+                .is_some_and(|r| r.contains("残血禁冲"))),
+        "QuestSolver 必须输出残血禁冲 9 硬护栏供大模型严格遵守"
+    );
+}
+
+#[test]
+fn test_player_damage_formula_dynamic_tolerance_lives_and_emergency_mode() {
+    use crate::combat_sim::SurvivalUrgencyTier;
+    use crate::economy::CurrentTurnXpActionKind;
+
+    let kb = KnowledgeBase::load_season(&project_dir(), "2026.S19");
+    let kb_revival = KnowledgeBase::load_season(&project_dir(), "Revival.Standard");
+
+    // 1. 验证版本化玩家失败扣血公式（阶段基础伤 + 敌方剩余存活棋子数）与 ΔHP 反推
+    let dmg_s19 = &kb.season_rules.player_damage_rules;
+    assert_eq!(dmg_s19.loss_damage("2-5", 4), 2 + 4, "现代2阶段4只存活应扣6HP");
+    assert_eq!(dmg_s19.loss_damage("4-2", 8), 7 + 8, "现代4阶段8人满入应扣15HP");
+    assert_eq!(dmg_s19.loss_damage("5-2", 9), 9 + 9, "现代5阶段9人满入应扣18HP");
+    assert_eq!(
+        dmg_s19.invert_surviving_units("4-2", 15),
+        8,
+        "4-2 实测单轮掉 15HP 应精准反推被敌方 8 只存活棋子满入"
+    );
+
+    let dmg_rev = &kb_revival.season_rules.player_damage_rules;
+    assert_eq!(
+        dmg_rev.loss_damage("4-2", 5),
+        5 + (2 + 2 + 2 + 1 + 1),
+        "怀旧赛季4阶段5只存活应按 5 + 2/2/2/1/1 = 13HP 计算"
+    );
+
+    // 2. 验证同为 32HP 在不同阶段的巨大容错差异：2-5 的 32HP 安全运营 vs 5-2 的 32HP 自动触发紧急锁血破息模式！
+    let mut stage2_32hp = BoardState::default();
+    stage2_32hp.stage = "2-5".into();
+    stage2_32hp.level = 5;
+    stage2_32hp.gold = 24;
+    stage2_32hp.hp = 32;
+    let surv_2_5 = CombatSimulator::evaluate_survival_tolerance(&kb, &stage2_32hp, Some(52.0));
+    assert_eq!(
+        surv_2_5.tier,
+        SurvivalUrgencyTier::Healthy,
+        "2-5 剩 32HP 满入最多仅扣 7HP，容错 >4.5 波，绝不应误报紧急模式"
+    );
+    assert_eq!(surv_2_5.allowed_roll_gold_floor, 50);
+
+    let mut stage5_32hp = BoardState::default();
+    stage5_32hp.stage = "5-2".into();
+    stage5_32hp.level = 8;
+    stage5_32hp.gold = 44;
+    stage5_32hp.hp = 32;
+    stage5_32hp.xp_to_next_level_gold = 56;
+    let bundle_5_2 = HarnessEngine::build_instant_bundle(
+        &kb,
+        &stage5_32hp,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        bundle_5_2.matchup.survival.tier,
+        SurvivalUrgencyTier::Emergency,
+        "5-2 剩 32HP 面对基础9+9只满入(-18HP)，输1场即进必死线，必须自动切入紧急锁血模式！"
+    );
+    assert_eq!(bundle_5_2.matchup.survival.allowed_roll_gold_floor, 10);
+    assert_eq!(
+        bundle_5_2.econ_timeline.auto_level_plan.current_turn.kind,
+        CurrentTurnXpActionKind::EmergencySurvivalRoll,
+        "紧急模式下本轮指令必须解除 50G 利息锁破息大搜"
+    );
+
+    // 3. 验证 4-5 仅剩 14HP (<= 4阶段满入线 15HP) 触发绝境 0 容错 ALL-IN 0G vs 4-7 野怪回合喘息窗特判！
+    let mut allin_board = BoardState::default();
+    allin_board.stage = "4-5".into();
+    allin_board.level = 8;
+    allin_board.gold = 36;
+    allin_board.hp = 14;
+    allin_board.xp_to_next_level_gold = 60;
+    let bundle_allin = HarnessEngine::build_instant_bundle(
+        &kb,
+        &allin_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        bundle_allin.matchup.survival.tier,
+        SurvivalUrgencyTier::LastStandAllIn
+    );
+    assert_eq!(bundle_allin.matchup.survival.worst_case_lives, 0);
+    assert_eq!(bundle_allin.matchup.survival.allowed_roll_gold_floor, 0);
+    assert!(
+        bundle_allin
+            .meta_report
+            .primary_goal
+            .badge
+            .contains("ALL-IN"),
+        "绝境 0 容错时 HUD 首要目标必须切为 ALL-IN 死战: {}",
+        bundle_allin.meta_report.primary_goal.badge
+    );
+
+    // 同一 14HP 在 4-7 锋喙鸟野怪回合 -> 识别野怪不扣玩家血喘息窗，暂保 30G 吃最后一轮利息到 5-1 再 0G ALL-IN！
+    allin_board.stage = "4-7".into();
+    let surv_pve = CombatSimulator::evaluate_survival_tolerance(&kb, &allin_board, None);
+    assert_eq!(surv_pve.tier, SurvivalUrgencyTier::LastStandAllIn);
+    assert!(surv_pve.is_pve_breather);
+    assert_eq!(
+        surv_pve.allowed_roll_gold_floor, 30,
+        "野怪回合不扣玩家血，应允许暂保当前 30G 整十档吃最后一轮利息"
+    );
+
+    // 4. 验证屏幕 hp_history 实测单轮从 54HP -> 39HP (-15HP) 时自动反推 8 只满入并触发后台哨兵警报
+    let mut bleed_board = BoardState::default();
+    bleed_board.stage = "4-3".into();
+    bleed_board.level = 7;
+    bleed_board.gold = 50;
+    bleed_board.hp = 39;
+    bleed_board.record_stage_hp("4-2", 54);
+    bleed_board.record_stage_hp("4-3", 39);
+    let mut sentinel = TacticalSentinel::default();
+    sentinel.hp_at_last_plan = 54;
+    let alert = sentinel
+        .evaluate_triggers(&kb, &bleed_board, &MatchmakingTracker::default(), &[])
+        .expect("单轮被 8 只棋子满入 -15HP 应立即拉响生存警报");
+    assert_eq!(alert.kind, PivotTriggerKind::LowHpSurvivalLine);
+}

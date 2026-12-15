@@ -68,6 +68,39 @@ impl UnitInstance {
     }
 }
 
+/// 前期确立、中期支持随海克斯/卡池弹性摇摆的【基本策略基调】
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaseStrategyIntent {
+    /// 目标主线羁绊名（如 "真实伤害"、"五杀乐队"、"护卫"）
+    pub target_trait: Option<String>,
+    /// 目标核心主 C 弈子名（如 "亚索"、"赛娜"、"阿卡丽"）
+    pub target_carry: Option<String>,
+    /// 基调确立来源（如 "玩家指定路线" / "开局羁绊与海克斯定调"）
+    pub source_note: String,
+    /// 是否由玩家明确口头/手动锁定
+    pub user_explicit: bool,
+}
+
+impl BaseStrategyIntent {
+    pub fn is_active(&self) -> bool {
+        self.target_trait.as_ref().is_some_and(|s| !s.is_empty())
+            || self.target_carry.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
+    pub fn summary_label(&self) -> String {
+        match (&self.target_trait, &self.target_carry) {
+            (Some(tr), Some(ca)) if !tr.is_empty() && !ca.is_empty() => format!("{tr} · {ca}"),
+            (Some(tr), _) if !tr.is_empty() => tr.clone(),
+            (_, Some(ca)) if !ca.is_empty() => format!("{ca} 主C体系"),
+            _ => "未锁定固定路线（按来牌动态定调）".to_string(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// 玩家当前盘面全维快照
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoardState {
@@ -75,7 +108,8 @@ pub struct BoardState {
     pub level: u8,
     pub gold: i32,
     pub hp: i32,
-    pub xp_to_next_level_gold: i32, // 距离升下一级还需花多少金币买经验
+    /// 距离升下一级还差的剩余经验值点数（如 12/36 时为 24 XP）
+    pub xp_to_next_level_gold: i32,
     pub sellable_board_gold: i32,
     pub duplicators: i32,
     pub bench_compressed_copies: i32,
@@ -103,10 +137,46 @@ pub struct BoardState {
     /// 当前对局累计触发的动态羁绊层数估算（如 PVP【灵光一闪】已触发次数，用于追踪复制体掉落与娑娜 20 层解锁）
     #[serde(default)]
     pub dynamic_trait_proc_counts: BTreeMap<String, u32>,
+    /// 本局持久化的基本策略基调（前期定阵容、中期可随海克斯弹性切换，绝不被 1.5s 抓屏冲掉）
+    #[serde(default)]
+    pub base_intent: BaseStrategyIntent,
+    /// 本局各阶段真实生命值历史轨迹 `[(stage, hp)]`（用于精准判定连胜/连败斜率与容错波数）
+    #[serde(default)]
+    pub hp_history: Vec<(String, i32)>,
+    /// 通过商店前后帧消费差追踪到的本局已购入卡牌计数
+    #[serde(default)]
+    pub tracked_purchased_units: BTreeMap<String, i32>,
+    /// 当前连胜 / 连败计数：正数 `+k` 为 k 连胜，负数 `-k` 为 k 连败，`0` 为起始无连胜败
+    #[serde(default)]
+    pub streak_count: i32,
+    /// 本局场上携带的金鳞龙 / 生财神器 / 产经验专属装备名称列表（如《投机者之刃》《大亨之铠》《金币收集者》《巴德的旅者号角》《异兽绘卷》）
+    #[serde(default)]
+    pub active_econ_items: Vec<String>,
+    /// 本局在场持续打钱 / 产经验的特殊弈子名称列表（如 巴德 / 奇亚娜 / 俄洛伊 / 崔斯特）
+    #[serde(default)]
+    pub active_econ_units: Vec<String>,
+    /// 跨回合帧间实测观测到的额外超额产钱速率补偿（G/回合）
+    #[serde(default)]
+    pub measured_extra_gold_per_round: f32,
+    /// 同回合按 F 帧间差分自动反推的买经验汇率 `(每次花费G, 每次获得XP)`（如 `(4, 6)` 为《升级咯！》，`(3, 4)` 为《上进心》）
+    #[serde(default)]
+    pub inferred_buy_xp_rate: Option<(i32, i32)>,
+    /// 跨回合帧间实测观测到的每回合额外被动涨经验速率（超出基础 +2XP 的部分，如风女奇遇/巴德/清晰头脑等自动感知）
+    #[serde(default)]
+    pub measured_extra_xp_per_round: f32,
+    /// 跨回合高存款结算自动反推的本局真实最大利息上限（如实测突破 50G 封顶自动锁定 7 或 10）
+    #[serde(default)]
+    pub inferred_max_interest: Option<i32>,
+    /// 跨回合结算自动反推本局是否处于禁利息固定补给状态（如《花到上头》）
+    #[serde(default)]
+    pub inferred_disable_interest: bool,
+    /// 海克斯三选一界面暂存的候选词条（用于在选定弹窗关闭后的首帧根据金币/经验/羁绊跳变自动归档已选海克斯）
+    #[serde(default)]
+    pub pending_augment_choices: Vec<String>,
 }
 
 impl BoardState {
-    /// 统一聚合我方场上单位星级折算张数 + 备战席散牌 + 记牌账本中的全费级持有张数
+    /// 统一聚合我方场上单位星级折算张数 + 备战席散牌 + 商店购牌追踪 + 记牌账本中的全费级持有张数
     pub fn owned_unit_copies(&self) -> BTreeMap<String, i32> {
         let mut counts: BTreeMap<String, i32> = BTreeMap::new();
         for u in &self.ally_units {
@@ -115,11 +185,73 @@ impl BoardState {
         for b in &self.bench_units {
             *counts.entry(b.clone()).or_insert(0) += 1;
         }
+        for (k, &v) in &self.tracked_purchased_units {
+            let entry = counts.entry(k.clone()).or_insert(0);
+            *entry = (*entry).max(v);
+        }
         for (k, &v) in &self.self_high_cost_counts {
             let entry = counts.entry(k.clone()).or_insert(0);
             *entry = (*entry).max(v);
         }
         counts
+    }
+
+    /// 记录当前自身阶段与生命值（无外部借用冲突）
+    pub fn record_current_stage_hp(&mut self) {
+        let st = self.stage.clone();
+        let hp = self.hp;
+        self.record_stage_hp(&st, hp);
+    }
+
+    /// 记录当前阶段的真实生命值并维护最近 10 个阶段节点，用于推算连胜/连败与掉血烈度
+    pub fn record_stage_hp(&mut self, stage: &str, hp: i32) {
+        if stage.is_empty() || stage == "1-1" || !(1..=100).contains(&hp) {
+            return;
+        }
+        if let Some(last) = self.hp_history.last_mut()
+            && last.0 == stage
+        {
+            last.1 = hp;
+            return;
+        }
+        self.hp_history.push((stage.to_string(), hp));
+        if self.hp_history.len() > 10 {
+            self.hp_history.remove(0);
+        }
+    }
+
+    /// 计算最近 2~3 个记录节点的累计掉血量与预估连胜/连败态势（>0 表示近期掉血量，0 表示近期满血连胜）
+    pub fn recent_hp_drop(&self) -> i32 {
+        if self.hp_history.len() < 2 {
+            return (100 - self.hp).max(0).min(12);
+        }
+        let lookback_idx = self.hp_history.len().saturating_sub(3);
+        let past_hp = self.hp_history[lookback_idx].1;
+        (past_hp - self.hp).max(0)
+    }
+
+    /// 新对局开始或切换赛季时一键清空本局临时感知与策略缓存
+    pub fn clear_match_ephemeral_state(&mut self) {
+        self.active_xp_encounters.clear();
+        self.match_dynamic_traits.clear();
+        self.dynamic_trait_proc_counts.clear();
+        self.unlocked_7_costs.clear();
+        self.active_augments.clear();
+        self.base_intent.clear();
+        self.hp_history.clear();
+        self.tracked_purchased_units.clear();
+        self.active_traits.clear();
+        self.streak_count = 0;
+        self.active_econ_items.clear();
+        self.active_econ_units.clear();
+        self.measured_extra_gold_per_round = 0.0;
+        self.inferred_buy_xp_rate = None;
+        self.measured_extra_xp_per_round = 0.0;
+        self.inferred_max_interest = None;
+        self.inferred_disable_interest = false;
+        self.pending_augment_choices.clear();
+        self.active_special_quest.clear();
+        self.target_three_star.clear();
     }
 }
 
@@ -148,6 +280,18 @@ impl Default for BoardState {
             active_xp_encounters: Vec::new(),
             match_dynamic_traits: BTreeMap::new(),
             dynamic_trait_proc_counts: BTreeMap::new(),
+            base_intent: BaseStrategyIntent::default(),
+            hp_history: Vec::new(),
+            tracked_purchased_units: BTreeMap::new(),
+            streak_count: 0,
+            active_econ_items: Vec::new(),
+            active_econ_units: Vec::new(),
+            measured_extra_gold_per_round: 0.0,
+            inferred_buy_xp_rate: None,
+            measured_extra_xp_per_round: 0.0,
+            inferred_max_interest: None,
+            inferred_disable_interest: false,
+            pending_augment_choices: Vec::new(),
         }
     }
 }

@@ -300,45 +300,161 @@ impl QuestSolver {
             }
         }
 
-        // 2. 通用多羁绊二分图高费解锁拼图求解（由 season_rules.seven_cost_unlocks[x].non_unique_traits_required > 0 动态驱动）
+        // 2. 通用多羁绊精确拼图高费解锁求解（如【史密奇】Lv.9 + 9 非单人羁绊，由 season_rules 动态驱动）
+        let mut owned_names: Vec<String> = board.ally_units.iter().map(|u| u.name.clone()).collect();
+        for b in &board.bench_units {
+            if !owned_names.contains(b) {
+                owned_names.push(b.clone());
+            }
+        }
+        for k in board.tracked_purchased_units.keys() {
+            if !owned_names.contains(k) {
+                owned_names.push(k.clone());
+            }
+        }
+
         for (champ_name, rule) in &kb.season_rules.seven_cost_unlocks {
             if rule.non_unique_traits_required == 0 {
                 continue;
             }
             let wants_unlock = board.target_three_star == *champ_name
                 || (!board.active_special_quest.trim().is_empty()
-                    && board.active_special_quest.contains(champ_name));
+                    && board.active_special_quest.contains(champ_name))
+                || board.base_intent.target_carry.as_deref() == Some(champ_name.as_str())
+                || board
+                    .base_intent
+                    .target_trait
+                    .as_deref()
+                    .is_some_and(|t| rule.traits.iter().any(|rt| rt == t));
             if wants_unlock && !board.unlocked_7_costs.contains(champ_name) {
-                let cur_names: Vec<String> = board.ally_units.iter().map(|u| u.name.clone()).collect();
-                let fillers = kb.recommend_trait_puzzle_fillers_with_dynamic(
-                    &cur_names,
+                let puzzle = kb.solve_non_unique_trait_puzzle(
+                    &owned_names,
+                    &board.active_traits,
                     &board.match_dynamic_traits,
-                    3,
+                    (rule.min_level as usize).max(9),
                 );
-                let filler_str = fillers
-                    .into_iter()
-                    .map(|(n, tr)| format!("【{n}】(+{})", tr.join("/")))
+                let filler_str = puzzle
+                    .missing_low_cost_fillers
+                    .iter()
+                    .take(4)
+                    .map(|(n, c, tr)| format!("【{n}】({c}费·{})", tr.join("/")))
                     .collect::<Vec<_>>()
                     .join("、");
+                let roster_str = puzzle
+                    .solved_roster
+                    .iter()
+                    .map(|(n, c)| format!("{n}({c}G)"))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
                 insights.push(SpecialQuestInsight {
                     quest_title: format!(
-                        "【特殊解锁拼图：{champ_name}】Lv.{} 凑 {} 非独占羁绊最短路径",
-                        rule.min_level, rule.non_unique_traits_required
+                        "【特殊解锁拼图：{champ_name}】Lv.{} 凑 {} 非单人羁绊精确路径 (当前已激活 {} 个)",
+                        rule.min_level,
+                        rule.non_unique_traits_required,
+                        puzzle.current_active_non_unique.len()
                     ),
                     readiness_badge: format!(
-                        "🔒 待凑满 {} 非独占羁绊解锁",
-                        rule.non_unique_traits_required
+                        "🔒 当前 {}/{} 非单人羁绊 · Lv.{}/{}",
+                        puzzle.current_active_non_unique.len(),
+                        rule.non_unique_traits_required,
+                        board.level,
+                        rule.min_level
                     ),
-                    blocker_or_risk: (board.level < rule.min_level)
-                        .then(|| format!("当前 Lv.{}，需先升至 Lv.{}", board.level, rule.min_level)),
+                    blocker_or_risk: (board.level < rule.min_level).then(|| {
+                        format!(
+                            "当前 Lv.{} 商店刷新率为绝对 0%（需先升至 Lv.{} 且凑齐 {} 非单人羁绊），严禁提前搜【{champ_name}】！",
+                            board.level, rule.min_level, rule.non_unique_traits_required
+                        )
+                    }),
                     solver_recommendations: vec![
-                        format!("二分图最优补羁绊挂件推荐：{filler_str}"),
+                        format!(
+                            "Lv.6~Lv.8 升级途中提前留低费三羁绊工具卡：{}（切勿等 Lv.9 一费仅 5% 时现搜！）",
+                            if filler_str.is_empty() {
+                                "手头拼图已齐备".to_string()
+                            } else {
+                                filler_str
+                            }
+                        ),
+                        format!(
+                            "Lv.{} 一回合快闪摆法（共点亮 {} 个非单人羁绊 [{}]）：{}",
+                            rule.min_level,
+                            puzzle.solved_active_traits.len(),
+                            puzzle.solved_active_traits.join("/"),
+                            roster_str
+                        ),
                         rule.tips.clone(),
                     ],
                     action_kind: QuestActionKind::TraitUnlockPuzzle,
                     short_badge: format!("补羁绊拼图 · 解锁{champ_name}"),
                 });
             }
+        }
+
+        // 2.5 《羁绊天梯》PVP 逐阶非单人羁绊兑奖专项求解
+        let has_trait_ladder = board
+            .active_augments
+            .iter()
+            .any(|a| a.contains("羁绊天梯") || a.contains("羁绊追踪"))
+            || board.active_special_quest.contains("羁绊天梯");
+        if has_trait_ladder {
+            let solve_slots = (board.level.max(7)) as usize;
+            let puzzle = kb.solve_non_unique_trait_puzzle(
+                &owned_names,
+                &board.active_traits,
+                &board.match_dynamic_traits,
+                solve_slots,
+            );
+            let cur_cnt = puzzle.current_active_non_unique.len();
+            let is_pve_now = EconomyEngine::is_pve_stage(&board.stage);
+            let filler_str = puzzle
+                .missing_low_cost_fillers
+                .iter()
+                .take(4)
+                .map(|(n, c, tr)| format!("【{n}】({c}费·{})", tr.join("/")))
+                .collect::<Vec<_>>()
+                .join("、");
+            let roster_str = puzzle
+                .solved_roster
+                .iter()
+                .map(|(n, c)| format!("{n}({c}G)"))
+                .collect::<Vec<_>>()
+                .join(" + ");
+            insights.push(SpecialQuestInsight {
+                quest_title: format!(
+                    "【海克斯专项：羁绊天梯】PVP 逐阶非单人羁绊快闪兑奖 (当前 {cur_cnt} ➔ Lv.{solve_slots} 可冲 {} 羁绊)",
+                    puzzle.solved_active_traits.len()
+                ),
+                readiness_badge: if is_pve_now {
+                    "🛑 当前为野怪回合(不计入天梯)".into()
+                } else {
+                    format!("🧬 当前 {cur_cnt} 非单人羁绊 · 可快闪冲 {}", puzzle.solved_active_traits.len())
+                },
+                blocker_or_risk: is_pve_now.then(|| {
+                    format!(
+                        "当前 {} 为野怪回合！《羁绊天梯》仅在玩家对战 (PVP) 回合结算，本轮严禁拆主阵或卖利息凑羁绊，留到下轮 PVP 再摆！",
+                        board.stage
+                    )
+                }),
+                solver_recommendations: vec![
+                    format!(
+                        "顺手留低费三羁绊工具卡：{}；在刚升人口的 PVP 回合摆上 1 场领完纹章大奖，次轮立即换回二星主力锁血！",
+                        if filler_str.is_empty() {
+                            "手头拼图已齐备".to_string()
+                        } else {
+                            filler_str
+                        }
+                    ),
+                    format!(
+                        "Lv.{solve_slots} 快闪满羁绊摆法（点亮 {} 非单人羁绊 [{}]）：{}",
+                        puzzle.solved_active_traits.len(),
+                        puzzle.solved_active_traits.join("/"),
+                        roster_str
+                    ),
+                    "纹章联动上限：天梯奖励的多枚随机纹章在 Lv.9 可大幅降低 9 非单人羁绊门槛，顺势解锁 7 费【史密奇】！".into(),
+                ],
+                action_kind: QuestActionKind::TraitUnlockPuzzle,
+                short_badge: "PVP快闪兑奖 · 羁绊天梯".into(),
+            });
         }
 
         // 3. 每局动态随机名单羁绊求解（如本赛季【合奏】：本局随机成员无公式最优拼阵 + 灵光一闪高频叠层 + 娑娜解锁联动）

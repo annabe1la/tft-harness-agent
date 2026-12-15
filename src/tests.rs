@@ -864,6 +864,581 @@ fn test_v08_tft_window_match_ocr_atlas_sse_stream_and_game_over_clear() {
         "玩家主动提问",
         Some("现在该搜牌还是拉9人口？"),
     );
-    assert!(sys_p.contains("130 字以内"));
+    assert!(sys_p.contains("160 字以内"));
     assert!(usr_p.contains("现在该搜牌还是拉9人口？"));
+}
+
+#[test]
+fn test_v09_true_damage_intent_econ_curve_stabilization_ev_3star_4cost_and_window_crop() {
+    use crate::kb::IntentUpdateAction;
+    use crate::vision::VisionPipeline;
+    use image::{DynamicImage, Rgba, RgbaImage};
+
+    let kb = KnowledgeBase::load_season(&project_dir(), "2026.S19");
+    let ledger = ScoutLedger::default();
+    let tracker = MatchmakingTracker::default();
+    let offsets = BTreeMap::new();
+
+    // 1. 验证玩家明确提出“想玩真实伤害阵容”后：准确提取持久化意图，即使 OP.GG 10 套榜未收录也现场动态构筑置顶，且绝不推无关废卡！
+    assert_eq!(
+        kb.parse_user_strategy_intent("对面玩护卫贾克斯怎么克制？"),
+        IntentUpdateAction::NoChange,
+        "讨论敌方阵容时绝不可误锁为己方想玩的路线"
+    );
+
+    let parsed_intent = match kb.parse_user_strategy_intent("这把我想玩真实伤害阵容，前期怎么留牌和锁血？") {
+        IntentUpdateAction::Set(it) => it,
+        other => panic!("应精准识别出玩家想玩【真实伤害】的战略意图，实际得到: {other:?}"),
+    };
+    assert_eq!(parsed_intent.target_trait.as_deref(), Some("真实伤害"));
+    assert!(parsed_intent.user_explicit);
+
+    let mut board = BoardState::default();
+    board.stage = "2-5".into();
+    board.level = 5;
+    board.gold = 24;
+    board.hp = 92;
+    board.xp_to_next_level_gold = 12;
+    board.shop_cards = vec!["艾克".into(), "贾克斯".into()];
+    board.base_intent = parsed_intent;
+
+    // 模拟 1.5s 后后台无提问刷新 (user_question = None)，验证持久化意图依然牢牢锁死【真实伤害】，绝不被冲回贾克斯/烬！
+    let bundle_td = HarnessEngine::build_instant_bundle(
+        &kb,
+        &board,
+        &ledger,
+        &tracker,
+        &offsets,
+        None,
+        None,
+    );
+    assert!(
+        bundle_td
+            .meta_report
+            .top_recommendations
+            .first()
+            .is_some_and(|r| r.deck.name_cn.contains("真实伤害")),
+        "置顶主线必须为玩家指定的【真实伤害】体系"
+    );
+    let hold_names: Vec<&str> = bundle_td
+        .meta_report
+        .priority_hold_units
+        .iter()
+        .map(|u| u.name.as_str())
+        .collect();
+    assert!(
+        hold_names.contains(&"亚索") || hold_names.contains(&"艾克") || hold_names.contains(&"阿卡丽"),
+        "推荐留牌必须包含真实伤害核心弈子，实际: {hold_names:?}"
+    );
+    assert!(
+        !hold_names.contains(&"贾克斯") && !hold_names.contains(&"烬") && !hold_names.contains(&"艾希"),
+        "锁定真实伤害主线期间，严禁推荐贾克斯/烬/艾希等无关体系卡！实际: {hold_names:?}"
+    );
+
+    // 2. 验证整十利息阶梯、无损余钱与锁血双核数学期望 × 装备合成物理效果
+    // 当前 24G (+2G利息，无损余钱 4G)，商店命中主线卡【艾克(3G)】，买下剩 21G 不破 20G 利息档！
+    let ec = &bundle_td.meta_report.econ_curve;
+    assert_eq!(ec.current_interest, 2);
+    assert_eq!(ec.free_modulo_gold, 4);
+    assert_eq!(ec.gap_to_next_tier, 6);
+    assert!(
+        ec.shop_buy_interest_note.contains("无损利息拿牌") && ec.shop_buy_interest_note.contains("艾克"),
+        "买3费艾克(24G->21G)不破20G利息线，且应忽略商店里的无关贾克斯！实际: {}",
+        ec.shop_buy_interest_note
+    );
+
+    let st = &bundle_td.meta_report.stabilization;
+    assert!(st.expected_stabilize_gold >= 15);
+    assert!(st.primary_carry_roll_hit_pct > 2.0);
+    assert!(
+        st.item_synergy_effect.contains("DPS") && st.item_synergy_effect.contains("EHP"),
+        "锁血报告应量化输出 Key 牌升星 × 核心装备合成的 DPS 与前排 EHP 物理协同效果: {}",
+        st.item_synergy_effect
+    );
+
+    // 3. 验证中期 3-2 / 4-2 拿到其他羁绊海克斯时触发弹性变阵窗口提示
+    board.stage = "3-2".into();
+    board.active_augments = vec!["五杀乐队之徽".into()];
+    let bundle_flex = HarnessEngine::build_instant_bundle(&kb, &board, &ledger, &tracker, &offsets, None, None);
+    assert!(
+        bundle_flex
+            .meta_report
+            .augment_flex_tip
+            .as_deref()
+            .is_some_and(|t| t.contains("五杀乐队")),
+        "拿到其他大羁绊纹章海克斯时应主动提示弹性摇摆窗口"
+    );
+
+    // 4. 验证后期富裕经济下「卖非核心卡抽三星 4 费（10张池）」全覆盖评估
+    let mut late_board = BoardState::default();
+    late_board.stage = "5-5".into();
+    late_board.level = 9;
+    late_board.gold = 54;
+    late_board.hp = 68;
+    // 场上已有 2★ 亚索(3张) + 备战席 3 张亚索(共6张，还差3张) + 其他可卖 2★ 挂件可套现
+    let mut yasuo_2 = UnitInstance::new("亚索", 2, BoardCellZone::FrontLeft);
+    yasuo_2.is_designated_carry = true;
+    late_board.ally_units = vec![
+        yasuo_2,
+        UnitInstance::new("锤石", 2, BoardCellZone::FrontRight),
+        UnitInstance::new("烬", 2, BoardCellZone::BackRight),
+        UnitInstance::new("加里奥", 2, BoardCellZone::FrontCenter),
+    ];
+    late_board.bench_units = vec!["亚索".into(), "亚索".into(), "亚索".into()];
+
+    let ts_4cost = EconomyEngine::evaluate_three_star(&kb, &late_board, &ledger)
+        .expect("后期富裕经济持有 6 张无同行 4 费亚索时应自动激活三星 4 费评估");
+    assert_eq!(ts_4cost.target_name, "亚索");
+    assert_eq!(ts_4cost.cost, 4);
+    assert_eq!(ts_4cost.pool_size, 10);
+    assert_eq!(ts_4cost.copies_needed_from_shop, 3);
+    assert!(
+        ts_4cost.total_available_gold > late_board.gold + 20,
+        "应自动计入决胜回合卖非核心挂件可套现的金币总额"
+    );
+
+    // 5. 验证国服窗口模式自动剥离 Windows 标题栏、强容错阶段解析与真实阶段掉血劣势判断
+    // 构造 1616x938 窗口截图 (内部 1600x900 客户区 + 左右各 8px 边框 + 顶部 30px 标题栏 + 底部 8px 边框)
+    let raw_win = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1616, 938, Rgba([32, 42, 58, 255])));
+    let stripped = VisionPipeline::strip_window_decorations(raw_win);
+    assert_eq!(
+        (stripped.width(), stripped.height()),
+        (1600, 900),
+        "应精准切除 Windows 窗口模式顶部标题栏与左右边框，还原 1600x900 纯净客户区"
+    );
+
+    assert_eq!(VisionPipeline::parse_stage_robust("阶段 3—2"), Some("3-2".into()));
+    assert_eq!(VisionPipeline::parse_stage_robust("4-I"), Some("4-1".into()));
+    assert_eq!(VisionPipeline::parse_stage_robust("Z·S"), Some("2-5".into()));
+    assert_eq!(VisionPipeline::parse_stage_robust("5 1"), Some("5-1".into()));
+    assert_eq!(VisionPipeline::parse_stage_robust("1-7"), None, "1阶段最多到1-4，1-7非法应拦截");
+    assert!(!VisionPipeline::accept_stage_transition("4-2", "2-3"), "同局内单帧误读倒退回2-3应被时序状态机拦截");
+    assert!(VisionPipeline::accept_stage_transition("4-2", "4-3"));
+    assert!(VisionPipeline::accept_stage_transition("5-3", "2-1"), "新开一局回到2-1应放行");
+
+    let ocr_traits = kb.match_active_traits_from_ocr("3 真实伤害\n2 护卫\n2 舞者");
+    assert_eq!(ocr_traits.get("真实伤害"), Some(&3));
+    assert_eq!(ocr_traits.get("护卫"), Some(&2));
+
+    // 验证 4-2 仅 Lv.6 且近期连续掉血 24HP 时，局势评估精准报劣势失血预警 (<45%)，彻底告别假 65% 稳血
+    let mut weak_board = BoardState::default();
+    weak_board.stage = "4-2".into();
+    weak_board.level = 6;
+    weak_board.hp = 48;
+    weak_board.record_stage_hp("3-5", 72);
+    weak_board.record_stage_hp("4-1", 58);
+    weak_board.record_stage_hp("4-2", 48);
+    let weak_sim = CombatSimulator::simulate_matchup(&kb, &weak_board);
+    assert!(
+        weak_sim.win_probability_pct < 42.0 && weak_sim.verdict.contains("低于"),
+        "人口落后且连续掉血时必须准确报出场面劣势预警，实际: {} ({}%)",
+        weak_sim.verdict,
+        weak_sim.win_probability_pct
+    );
+}
+
+#[test]
+fn test_realtime_economy_timeline_streaks_pvp_win_cross_tier_and_zero_hardcode_modifiers() {
+    use crate::economy::StreakScenario;
+
+    let kb = KnowledgeBase::load_season(&project_dir(), "2026.S19");
+    let kb_revival = KnowledgeBase::load_season(&project_dir(), "Revival.Standard");
+
+    // 1. 版本化连胜/连败阶梯校验（零硬编码由 season_rules.json 驱动）
+    assert_eq!(kb.season_rules.econ_rules.streak_bonus_for(2), 0);
+    assert_eq!(kb.season_rules.econ_rules.streak_bonus_for(3), 1);
+    assert_eq!(kb.season_rules.econ_rules.streak_bonus_for(-5), 2);
+    assert_eq!(kb.season_rules.econ_rules.streak_bonus_for(6), 3);
+
+    assert_eq!(kb_revival.season_rules.econ_rules.streak_bonus_for(2), 1);
+    assert_eq!(kb_revival.season_rules.econ_rules.streak_bonus_for(4), 2);
+    assert_eq!(kb_revival.season_rules.econ_rules.streak_bonus_for(5), 3);
+
+    // 2. 零硬编码全源经济/经验修饰符自动编译校验
+    let hedge = kb
+        .augment_econ_modifiers
+        .get("对冲基金")
+        .expect("应自动编译《对冲基金》10息上限");
+    assert_eq!(hedge.override_max_interest, Some(10));
+
+    let spend = kb
+        .augment_econ_modifiers
+        .get("花到上头")
+        .expect("应自动编译《花到上头》禁息+每轮补给");
+    assert!(spend.disable_interest);
+    assert_eq!(spend.per_round_gold, 3);
+
+    let calc_loss = kb
+        .augment_econ_modifiers
+        .get("存心失利")
+        .expect("应自动编译《存心失利》输战斗+2G+1免费刷新");
+    assert_eq!(calc_loss.per_loss_gold, 2);
+    assert_eq!(calc_loss.free_rerolls_per_round, 1);
+
+    let gambler = kb
+        .item_econ_modifiers
+        .get("投机者之刃")
+        .expect("应自动编译金鳞龙神器《投机者之刃》锁30G底线与普攻掉钱");
+    assert_eq!(gambler.recommended_gold_floor, 30);
+    assert!(gambler.expected_gold_per_round > 1.0);
+    assert!(kb.item_econ_modifiers.contains_key("金币收集者"));
+    assert!(kb.item_econ_modifiers.contains_key("大亨之铠"));
+    assert!(
+        kb.item_econ_modifiers
+            .get("巴德的旅者号角")
+            .is_some_and(|m| m.expected_xp_per_round > 1.0)
+    );
+    assert!(
+        kb.item_econ_modifiers
+            .get("异兽绘卷")
+            .is_some_and(|m| m.win_only_xp == 4)
+    );
+
+    assert!(kb.unit_econ_modifiers.contains_key("巴德"));
+    assert!(kb.unit_econ_modifiers.contains_key("奇亚娜"));
+    assert!(kb.unit_econ_modifiers.contains_key("俄洛伊"));
+    assert!(kb.unit_econ_modifiers.contains_key("崔斯特"));
+    assert!(kb.trait_econ_modifiers.contains_key("真实伤害"));
+
+    // 3. PVP 赢球当场 +1G 先于整十利息结算（29G 赢球跨 30G 吃 3 息 vs 输球 29G 仅吃 2 息）
+    let mut cross_board = BoardState::default();
+    cross_board.stage = "3-1".into();
+    cross_board.level = 6;
+    cross_board.gold = 29;
+    cross_board.xp_to_next_level_gold = 20;
+    cross_board.streak_count = 0;
+
+    let rep_win = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &cross_board,
+        StreakScenario::PreserveWinStreak,
+        30,
+    );
+    let rep_loss = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &cross_board,
+        StreakScenario::PreserveLossStreak,
+        30,
+    );
+    assert_eq!(
+        rep_win.rows[1].stage, "3-2",
+        "3-1 的下一战斗回合必须为 3-2"
+    );
+    assert_eq!(
+        rep_win.rows[1].natural_gold, 38,
+        "29G 赢下 PVP 先得+1G凑满30G吃+3G利息，加基础+5G，3-2 必须精准为 38G"
+    );
+    assert_eq!(
+        rep_loss.rows[1].natural_gold, 36,
+        "29G 输掉 PVP 无胜场金仅吃+2G利息，加基础+5G，3-2 必须精准为 36G"
+    );
+    assert!(
+        rep_win
+            .streak_tactical_alert
+            .as_deref()
+            .is_some_and(|a| a.contains("29G") || a.contains("30G")),
+        "29G/39G/49G 临界位必须触发赢球跨整十利息档提醒"
+    );
+    assert!(
+        rep_win.ping_pong_loss_by_4_2 >= 6,
+        "一胜一负断连到 4-2 应计算出显著的断连经济损失: {}G",
+        rep_win.ping_pong_loss_by_4_2
+    );
+
+    // 4. 野怪回合 (2-7) 冻结连胜/连败层数不断连且照常发放连败赏金 + 选秀 X-4 跳过校验
+    let mut loss_board = BoardState::default();
+    loss_board.stage = "2-6".into();
+    loss_board.level = 4;
+    loss_board.gold = 22;
+    loss_board.xp_to_next_level_gold = 6;
+    loss_board.streak_count = -4; // 当前 4 连败
+
+    let rep_pve = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &loss_board,
+        StreakScenario::PreserveLossStreak,
+        32,
+    );
+    assert_eq!(rep_pve.rows[0].stage, "2-6");
+    assert_eq!(rep_pve.rows[1].stage, "2-7");
+    assert!(rep_pve.rows[1].is_pve);
+    assert_eq!(
+        rep_pve.rows[1].streak_at_turn, -5,
+        "2-6 控败后进入 2-7 野怪时应推进为 5 连败"
+    );
+    assert_eq!(rep_pve.rows[2].stage, "3-1");
+    assert_eq!(
+        rep_pve.rows[2].streak_at_turn, -5,
+        "2-7 野怪打完进 3-1 时必须冻结保持 5 连败层数不变！"
+    );
+    assert!(
+        rep_pve.rows[1].next_income_breakdown.contains("连败+2G")
+            || rep_pve.rows[1].next_income_breakdown.contains("5连"),
+        "2-7 野怪回合必须照常发放 5 连败的 +2G 赏金: {}",
+        rep_pve.rows[1].next_income_breakdown
+    );
+    let idx_3_3 = rep_pve
+        .rows
+        .iter()
+        .position(|r| r.stage == "3-3")
+        .expect("应包含 3-3");
+    assert_eq!(
+        rep_pve.rows[idx_3_3 + 1].stage, "3-5",
+        "3-4 为选秀非独立发薪回合，3-3 后必须紧接 3-5"
+    );
+    assert!(rep_pve.rows[idx_3_3 + 1].passes_carousel);
+
+    // 5. 全源复杂叠加（《对冲基金》10息 + 风女奇遇 + 巴德 + 投机者之刃）与 `Lv.人口 + 持有经济G` 双维坐标校验
+    let mut rich_board = BoardState::default();
+    rich_board.stage = "3-5".into();
+    rich_board.level = 7;
+    rich_board.gold = 68; // 突破 50G，在对冲基金下应吃 +6G 利息
+    rich_board.xp_to_next_level_gold = 12;
+    rich_board.streak_count = 5;
+    rich_board.active_augments = vec!["对冲基金".into()];
+    rich_board.active_xp_encounters = vec!["janna_tailwind".into()];
+    rich_board.active_econ_items = vec!["投机者之刃".into(), "巴德的旅者号角".into()];
+    rich_board.active_econ_units = vec!["巴德".into(), "奇亚娜".into()];
+
+    let rep_rich = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &rich_board,
+        StreakScenario::CurrentMomentum,
+        35,
+    );
+    assert_eq!(rep_rich.factors.max_interest, 10);
+    assert_eq!(rep_rich.factors.interest_cap_gold, 100);
+    assert_eq!(rep_rich.factors.recommended_gold_floor, 30);
+    assert!(rep_rich.current_snapshot_badge.contains("Lv.7") && rep_rich.current_snapshot_badge.contains("68G"));
+    assert!(
+        rep_rich.rows[2].natural_level >= 8 && rep_rich.rows[2].natural_gold >= 95,
+        "风女奇遇+巴德免费经验应自动跨升 Lv.8，且对冲基金+5连胜+打钱神器应快速滚上 95G+，实际: {}",
+        rep_rich.rows[2].natural_badge
+    );
+}
+
+#[test]
+fn test_auto_screen_delta_inference_level_plan_trait_ladder_and_smeech_unlock() {
+    use crate::economy::{CurrentTurnXpActionKind, StreakScenario};
+    use crate::kb::IntentUpdateAction;
+    use crate::vision::VisionPipeline;
+
+    let kb = KnowledgeBase::load_season(&project_dir(), "2026.S19");
+
+    // 1. 验证屏幕跨帧差分全自动反推（零手动勾选：自动识别 4G=6XP 汇率、额外被动涨XP、三选一自动归档《羁绊天梯》）
+    let mut auto_board = BoardState::default();
+    auto_board.stage = "3-1".into();
+    auto_board.level = 6;
+    auto_board.gold = 28;
+    auto_board.xp_to_next_level_gold = 14;
+    let empty_tr = BTreeMap::new();
+
+    // 模拟上一帧同在 3-1，金币 32G，差 20XP -> 本帧花 4G 涨了 6XP（自动感知《升级咯！》汇率）
+    VisionPipeline::infer_screen_economy_deltas(
+        &kb,
+        &mut auto_board,
+        "3-1",
+        6,
+        20,
+        32,
+        &empty_tr,
+        &[],
+    );
+    assert_eq!(
+        auto_board.inferred_buy_xp_rate,
+        Some((4, 6)),
+        "同回合 -4G/+6XP 应全自动锁定 4G=6XP 买经验汇率"
+    );
+    let dyn_xp = EconomyEngine::resolve_xp_dynamics(&kb, &auto_board);
+    assert_eq!((dyn_xp.buy_gold_cost, dyn_xp.buy_xp_gain), (4, 6));
+
+    // 模拟跨单回合推进 3-1 -> 3-2，未花钱买经验 (28G -> 36G)，差 XP 从 14 缩至 9（自然涨 5XP，超出基础 2XP 共 +3XP）
+    // 同时模拟 3-2 弹出海克斯三选一候选含《羁绊天梯》
+    auto_board.stage = "3-2".into();
+    auto_board.gold = 36;
+    auto_board.xp_to_next_level_gold = 9;
+    let aug_choices = vec![
+        "羁绊天梯".to_string(),
+        "潘朵拉的装备".to_string(),
+        "白银门票".to_string(),
+    ];
+    VisionPipeline::infer_screen_economy_deltas(
+        &kb,
+        &mut auto_board,
+        "3-1",
+        6,
+        14,
+        28,
+        &empty_tr,
+        &aug_choices,
+    );
+    assert!(
+        auto_board.measured_extra_xp_per_round >= 2.8,
+        "跨回合自然涨 5XP 应自动感知 +3XP/轮额外斜率"
+    );
+    assert_eq!(auto_board.pending_augment_choices.len(), 3);
+
+    // 下一帧玩家选完《羁绊天梯》关闭弹窗，左侧羁绊栏多出 1 枚随机纹章计数
+    auto_board.active_traits.insert("护卫".into(), 1);
+    VisionPipeline::infer_screen_economy_deltas(
+        &kb,
+        &mut auto_board,
+        "3-2",
+        6,
+        9,
+        36,
+        &empty_tr,
+        &[],
+    );
+    assert!(
+        auto_board.active_augments.contains(&"羁绊天梯".to_string()),
+        "选定关闭三选一并获随机纹章后应全自动归档《羁绊天梯》"
+    );
+
+    // 2. 验证全自动上人口规划：3-3 超满息无损余钱垫 F -> 3-5 到点立即升 Lv.7 + 4-1 vs 4-2 跨回合余钱对比择优拉 Lv.8
+    let mut pump_board = BoardState::default();
+    pump_board.stage = "3-3".into();
+    pump_board.level = 6;
+    pump_board.gold = 56; // 3-3 超出 50G 满息封顶线 6G（目标 3-5 拉 7），应无损按 1 下 F 垫 4XP 剩 52G！
+    pump_board.xp_to_next_level_gold = 16;
+    let rep_pump = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &pump_board,
+        StreakScenario::CurrentMomentum,
+        30,
+    );
+    assert_eq!(
+        rep_pump.auto_level_plan.current_turn.kind,
+        CurrentTurnXpActionKind::PreLevelPump,
+        "3-3 56G 超满息封顶且差 16XP 时应自动提示按 1 下 F 无损垫经验"
+    );
+    assert_eq!(rep_pump.auto_level_plan.current_turn.press_f_count, 1);
+
+    pump_board.stage = "3-5".into();
+    let rep_lv7_now = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &pump_board,
+        StreakScenario::CurrentMomentum,
+        30,
+    );
+    assert_eq!(
+        rep_lv7_now.auto_level_plan.current_turn.kind,
+        CurrentTurnXpActionKind::LevelUpNow,
+        "抵达 3-5 拉 7 节点且资金充裕时应直接切换为本回合立即按 F 升 Lv.7"
+    );
+
+    let mut std_4cost = BoardState::default();
+    std_4cost.stage = "3-6".into();
+    std_4cost.level = 7;
+    std_4cost.gold = 34; // 4-1 强拉 Lv.8 余钱不够 30G 锁血线，应自动推迟至 4-2 拉 Lv.8！
+    std_4cost.xp_to_next_level_gold = 40;
+    let rep_lv8 = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &std_4cost,
+        StreakScenario::CurrentMomentum,
+        30,
+    );
+    let m_lv8 = rep_lv8
+        .auto_level_plan
+        .milestones
+        .iter()
+        .find(|m| m.target_level == 8)
+        .expect("应自动生成升 Lv.8 核心锁血里程碑");
+    assert_eq!(
+        m_lv8.recommended_stage, "4-2",
+        "4-1 余钱不足锁血期望时应自动拍板 4-2 升 Lv.8"
+    );
+    assert!(
+        m_lv8.window_comparison_note.contains("4-1") && m_lv8.after_level_gold >= 30,
+        "里程碑应附带清晰的 4-1 vs 4-2 余钱对比说明: {}",
+        m_lv8.window_comparison_note
+    );
+
+    // 3. 验证【史密奇 (Lv.9 + 9 非单人羁绊)】与《羁绊天梯》精确拼图及跨阶段低费工具卡预留联动
+    let non_unique_bps = kb.non_unique_trait_min_breakpoints();
+    assert!(
+        !non_unique_bps.contains_key("说唱女王")
+            && !non_unique_bps.contains_key("乐风仙子")
+            && !non_unique_bps.contains_key("一只怪乐团")
+            && !non_unique_bps.contains_key("EMO"),
+        "单人独占唯一羁绊必须被严格剔除，绝不虚增非单人羁绊计数！"
+    );
+    assert_eq!(
+        non_unique_bps.get("爵士乐"),
+        Some(&2),
+        "爵士乐为 2 人激活非单人羁绊"
+    );
+
+    let puzzle_9 = kb.solve_non_unique_trait_puzzle(
+        &["厄运小姐".to_string(), "巴德".to_string()],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        9,
+    );
+    assert!(
+        puzzle_9.solved_active_traits.len() >= 9,
+        "Lv.9 无纹章拼图求解必须稳定凑出 >=9 个真实非单人羁绊以解锁史密奇，实际激活 {} 个: {:?}",
+        puzzle_9.solved_active_traits.len(),
+        puzzle_9.solved_active_traits
+    );
+    assert!(
+        puzzle_9
+            .missing_low_cost_fillers
+            .first()
+            .is_some_and(|(_, cost, _)| *cost <= 2),
+        "应优先把 Lv.9 最难刷到的 1~2 费三羁绊工具卡排在最前供升级途中顺手预留"
+    );
+
+    // 玩家口头询问“想办法解锁史密奇” -> 自动锁定史密奇+爵士乐意图，自动生成速 9 解锁路线并将低费拼图推入留牌清单
+    match kb.parse_user_strategy_intent("这把我想办法解锁史密奇怎么运营？") {
+        IntentUpdateAction::Set(intent) => {
+            assert_eq!(intent.target_carry.as_deref(), Some("史密奇"));
+            assert_eq!(intent.target_trait.as_deref(), Some("爵士乐"));
+        }
+        other => panic!("应自动识别解锁史密奇意图，实际: {other:?}"),
+    }
+
+    let mut smeech_board = BoardState::default();
+    smeech_board.stage = "3-7".into(); // 野怪回合同时测试《羁绊天梯》野怪防拆阵警告
+    smeech_board.level = 7;
+    smeech_board.gold = 42;
+    smeech_board.xp_to_next_level_gold = 24;
+    smeech_board.active_augments = vec!["羁绊天梯".into()];
+    smeech_board.active_special_quest = "史密奇".into();
+
+    let bundle_sm = HarnessEngine::build_instant_bundle(
+        &kb,
+        &smeech_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        Some("遇到羁绊天梯想解锁史密奇怎么规划？"),
+    );
+    let sp = bundle_sm
+        .econ_timeline
+        .auto_level_plan
+        .special_trait_unlock_plan
+        .as_ref()
+        .expect("应自动生成史密奇+羁绊天梯专项解锁规划");
+    assert!(sp.mode_title.contains("史密奇") && sp.target_level == 9);
+    assert!(!sp.pre_hold_low_cost_units.is_empty());
+    assert!(
+        bundle_sm
+            .meta_report
+            .priority_hold_units
+            .iter()
+            .any(|u| u.role_tag.contains("拼图预留")),
+        "升级途中必留的 1~2 费三羁绊拼图工具卡应自动接入 HUD 优先留牌与商店绿框提醒！"
+    );
+    assert!(
+        bundle_sm
+            .quests
+            .iter()
+            .any(|q| q.quest_title.contains("羁绊天梯")
+                && q.blocker_or_risk
+                    .as_deref()
+                    .is_some_and(|r| r.contains("野怪回合"))),
+        "3-7 野怪回合必须明确阻断提醒《羁绊天梯》仅在 PVP 回合生效！"
+    );
 }

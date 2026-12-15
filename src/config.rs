@@ -29,7 +29,7 @@ impl Default for LlmConfig {
             base_url: "https://api.openai.com/v1".to_string(),
             api_key: String::new(),
             model: "gpt-4o-mini".to_string(),
-            vision_enabled: false,
+            vision_enabled: true,
             timeout_seconds: 28,
             temperature: 0.2,
         }

@@ -1,9 +1,12 @@
 use crate::combat_sim::CombatMatchupReport;
-use crate::economy::{ChaseStatus, ContestedAction, ContestedPoolAlert, EconomyEngine, ThreeStarReport};
-use crate::kb::{BenchXpConstraint, KnowledgeBase, OpggMetaDeck};
+use crate::economy::{
+    ChaseStatus, ContestedAction, ContestedPoolAlert, EconomicCurveReport, EconomyEngine,
+    StabilizationCheckpoint, ThreeStarReport,
+};
+use crate::kb::{BenchXpConstraint, IntentUpdateAction, KnowledgeBase, OpggMetaDeck};
 use crate::matchmaking::NextOpponentPrediction;
 use crate::quest_solver::{QuestActionKind, SpecialQuestInsight};
-use crate::state::{BoardState, ScoutLedger};
+use crate::state::{BaseStrategyIntent, BoardState, ScoutLedger};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,6 +84,14 @@ pub struct RankedDeckRecommendation {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DynamicMetaReport {
+    /// 当前生效的全周期基本策略基调标签（如 "真实伤害 · 亚索/阿卡丽 (玩家主动定调)"）
+    pub active_strategy_label: String,
+    /// 3-2 / 4-2 海克斯与卡池弹性摇摆变阵提示（当海克斯或卡池出现更优路线时动态触发）
+    pub augment_flex_tip: Option<String>,
+    /// 整十利息阶梯 & 未来 3 回合经济曲线报告
+    pub econ_curve: EconomicCurveReport,
+    /// Key 牌 2★/3★ 锁血数学期望 & 配合装备合成的实战物理协同报告
+    pub stabilization: StabilizationCheckpoint,
     pub primary_goal: PrimaryGoalDecision,
     /// 未来 3~5 回合分步时间轴剧本（无需每回合按键，抬头对照执行）
     pub timeline_playbook: Vec<TurnMilestone>,
@@ -98,6 +109,48 @@ pub struct DynamicMetaReport {
 pub struct MetaAdvisor;
 
 impl MetaAdvisor {
+    /// 解析当前局面的有效基本策略基调（综合 1.本次玩家提问指令 > 2.本局持久化意图 > 3.场上真实激活的主羁绊自然定阵）
+    pub fn resolve_effective_intent(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        user_question: Option<&str>,
+    ) -> BaseStrategyIntent {
+        if let Some(q) = user_question {
+            match kb.parse_user_strategy_intent(q) {
+                IntentUpdateAction::Set(intent) => return intent,
+                IntentUpdateAction::Clear => return BaseStrategyIntent::default(),
+                IntentUpdateAction::NoChange => {}
+            }
+        }
+        if board.base_intent.is_active() {
+            return board.base_intent.clone();
+        }
+        // 前期自然定阵：若左侧羁绊栏已激活 >=2 人的核心特质（非单人独有羁绊），自动将其作为弹性基本路线
+        let mut best_auto_trait: Option<(u8, String)> = None;
+        for (tname, &cnt) in &board.active_traits {
+            if cnt >= 2
+                && kb
+                    .champions
+                    .iter()
+                    .filter(|c| c.traits.contains(tname))
+                    .count()
+                    >= 4
+                && best_auto_trait.as_ref().is_none_or(|(bc, _)| cnt > *bc)
+            {
+                best_auto_trait = Some((cnt, tname.clone()));
+            }
+        }
+        if let Some((cnt, tr)) = best_auto_trait {
+            return BaseStrategyIntent {
+                target_trait: Some(tr),
+                target_carry: None,
+                source_note: format!("场上已激活({cnt})羁绊自动定调"),
+                user_explicit: false,
+            };
+        }
+        BaseStrategyIntent::default()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn evaluate_dynamic(
         kb: &KnowledgeBase,
@@ -112,17 +165,49 @@ impl MetaAdvisor {
         user_question: Option<&str>,
     ) -> DynamicMetaReport {
         let owned_copies = board.owned_unit_copies();
+        let effective_intent = Self::resolve_effective_intent(kb, board, user_question);
 
-        // 1. 计算 OP.GG 参考体系契合度（仅作构筑底座，计入同行惩罚与本机自进化修正）
-        let top_recommendations = Self::rank_reference_decks(kb, board, &owned_copies, ledger, learned_offsets);
+        // 1. 计算主线构筑与参考体系（若玩家指定或前期定了任意羁绊如【真实伤害】，即使不在 OP.GG 10套榜内也通过第一性原理现场构建置顶！）
+        let top_recommendations = Self::rank_reference_decks(
+            kb,
+            board,
+            &owned_copies,
+            ledger,
+            learned_offsets,
+            &effective_intent,
+        );
+
+        let active_strategy_label = if effective_intent.is_active() {
+            format!(
+                "{} ({})",
+                effective_intent.summary_label(),
+                effective_intent.source_note
+            )
+        } else if let Some(top) = top_recommendations.first() {
+            format!("{} (按来牌动态契合)", top.deck.name_cn)
+        } else {
+            "灵活连胜/连败蓄息待定阵".to_string()
+        };
 
         // 2. 评估共享卡池同行抢牌压力与低费概率峰值窗口
         let pool_alert = EconomyEngine::evaluate_dynamic_pool_pressure(kb, board, ledger);
 
-        // 3. 检测是否提前白嫖高费核心 Key 牌
-        let highroll_pivot_tip = Self::detect_highroll_key_card(kb, board, ledger);
+        // 3. 检测 3-2 / 4-2 海克斯强化弹性摇摆窗口 & 越级白嫖高费核心 Key 牌
+        let augment_flex_tip = Self::evaluate_augment_flex_pivot(
+            kb,
+            board,
+            ledger,
+            &effective_intent,
+            pool_alert.as_ref(),
+        );
+        let highroll_pivot_tip = if effective_intent.user_explicit {
+            // 玩家已明确指定本局路线时，仅提示与主线羁绊契合的白嫖高费卡，绝不乱劝转无关体系
+            Self::detect_highroll_key_card_filtered(kb, board, ledger, &effective_intent)
+        } else {
+            Self::detect_highroll_key_card(kb, board, ledger)
+        };
 
-        // 4. 计算「运气不好 D 不到 Key 牌」装备兼容平替止损方案（无论是否已陷入非酋，均提前备好 B 计划！）
+        // 4. 计算「运气不好 D 不到 Key 牌」装备兼容平替止损方案（仅在真正 D 牌受阻或玩家主动询问止损/变阵时才升为紧急态！）
         let user_asking_bailout = user_question.is_some_and(|q| {
             ["D不到", "d不到", "搜不到", "不来牌", "止损", "变阵", "转什么", "转型"]
                 .iter()
@@ -139,7 +224,7 @@ impl MetaAdvisor {
             user_asking_bailout,
         );
 
-        // 5. 构建跨回合持续留牌头像与目标装备清单（含置顶拦截对手三星四费/五费的必扣牌）
+        // 5. 构建 100% 纯净的跨回合持续留牌头像与目标装备清单（绝不混入无关体系废卡！）
         let priority_hold_units = Self::build_priority_hold_list(
             kb,
             board,
@@ -150,27 +235,48 @@ impl MetaAdvisor {
             next_opp,
         );
 
-        // 6. 裁决核心解惑结论 / 首要战略方向
+        // 6. 精确计算整十利息阶梯、未来 3 回合经济曲线、以及 Key 牌 2★/3★ 锁血数学期望 × 装备合成实战物理效果！
+        let shop_hits: Vec<String> = board
+            .shop_cards
+            .iter()
+            .filter(|s| priority_hold_units.iter().any(|h| &h.name == *s))
+            .cloned()
+            .collect();
+        let econ_curve = EconomyEngine::evaluate_economic_curve(kb, board, &shop_hits);
+        let stabilization = EconomyEngine::evaluate_stabilization_checkpoint(
+            kb,
+            board,
+            ledger,
+            &econ_curve,
+            top_recommendations.first().map(|r| &r.deck),
+        );
+
+        // 7. 裁决核心解惑结论 / 首要战略方向
         let primary_goal = Self::decide_primary_goal(
             kb,
             board,
-            &owned_copies,
             three_star,
             pool_alert.as_ref(),
             &bailout_plan,
             highroll_pivot_tip.as_deref(),
+            augment_flex_tip.as_deref(),
+            &econ_curve,
+            &stabilization,
             matchup,
             quests,
             next_opp,
         );
 
-        // 7. 生成未来 3~5 回合分步时间轴剧本 + If-Then 动态应变分支
+        // 8. 生成全周期 3 段时间轴剧本（前期定阵蓄息 → 中期期望锁血×装备效果 → 后期富裕卖卡抽三星4/5/7费）+ If-Then 动态应变分支
         let timeline_playbook = Self::build_multi_turn_timeline(
             kb,
             board,
+            &effective_intent,
             three_star,
             pool_alert.as_ref(),
             &bailout_plan,
+            &econ_curve,
+            &stabilization,
             &top_recommendations,
         );
         let if_then_branches = Self::build_if_then_branches(
@@ -180,10 +286,16 @@ impl MetaAdvisor {
             pool_alert.as_ref(),
             &bailout_plan,
             highroll_pivot_tip.as_deref(),
+            augment_flex_tip.as_deref(),
+            &econ_curve,
             next_opp,
         );
 
         DynamicMetaReport {
+            active_strategy_label,
+            augment_flex_tip,
+            econ_curve,
+            stabilization,
             primary_goal,
             timeline_playbook,
             priority_hold_units,
@@ -385,6 +497,92 @@ impl MetaAdvisor {
         }
     }
 
+    /// 3-2 / 4-2 海克斯与卡池弹性摇摆评估器：
+    /// 前期定下的基本策略并非死锁一局！当选到了新羁绊纹章/专属海克斯/强力拉人口经济海克斯，或原路线被同行严重抽干时，主动给出装备无缝平移的弹性变阵建议！
+    fn evaluate_augment_flex_pivot(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        _ledger: &ScoutLedger,
+        intent: &BaseStrategyIntent,
+        pool_alert: Option<&ContestedPoolAlert>,
+    ) -> Option<String> {
+        // 1. 检查已选海克斯中是否出现了与当前基本路线不同的其他大羁绊转职纹章 / 之冕 / 专属词条
+        for aug_name in &board.active_augments {
+            for tr in &kb.traits {
+                if tr.name.chars().count() >= 2
+                    && aug_name.contains(&tr.name)
+                    && intent.target_trait.as_deref() != Some(tr.name.as_str())
+                {
+                    if let Some(alt_deck) = kb.build_dynamic_trait_deck(Some(&tr.name), None) {
+                        let cores: Vec<String> = alt_deck
+                            .final_units
+                            .iter()
+                            .filter(|u| u.is_core)
+                            .map(|u| u.name.clone())
+                            .collect();
+                        return Some(format!(
+                            "🔄 海克斯弹性变阵窗口：检测到你拥有【{aug_name}】！可从原基调平滑摇摆至高上限【{}】（核心：{}），复用现有通用装备吃满纹章/专属红利！",
+                            alt_deck.name_cn,
+                            cores.join("/")
+                        ));
+                    }
+                }
+            }
+        }
+
+        // 2. 若前期定了低费赌狗路线，但在 3-2 / 4-2 拿到了强力高人口经验海克斯（如《升级咯！》《上进心》《清晰头脑》），建议弹性切入高人口 4/5 费主C上限！
+        let xp_dyn = EconomyEngine::resolve_xp_dynamics(kb, board);
+        if xp_dyn.is_accelerated()
+            && let Some(tc) = &intent.target_carry
+            && let Some(ch) = kb.get_champion(tc)
+            && ch.cost <= 2
+        {
+            return Some(format!(
+                "🔄 经验海克斯弹性升维：当前本局拥有经验加速（+{}XP/轮, {}G={}XP），继续卡低级赌{}费【{tc}】会被快速挤出概率窗！建议不赌3★，直接借经验优势速拉 Lv.8/9 转同羁绊 4/5 费主 C 冲顶！",
+                xp_dyn.passive_xp_per_round, xp_dyn.buy_gold_cost, xp_dyn.buy_xp_gain, ch.cost
+            ));
+        }
+
+        // 3. 若前期定下的主 C 已被同行抽浅卡池
+        if let Some(alert) = pool_alert
+            && alert.action == ContestedAction::PivotAway
+        {
+            return Some(format!(
+                "🔄 同行撞车弹性变阵：原定核心【{}】已被同行抢占 {} 张(池仅余 {})，建议不再死磕原路线，启用下方装备兼容平替 C 摇摆锁血！",
+                alert.unit_name, alert.enemy_copies, alert.pool_remaining
+            ));
+        }
+
+        None
+    }
+
+    fn detect_highroll_key_card_filtered(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        ledger: &ScoutLedger,
+        intent: &BaseStrategyIntent,
+    ) -> Option<String> {
+        let target_tr = intent.target_trait.as_deref()?;
+        for cname in &board.shop_cards {
+            let Some(ch) = kb.get_champion(cname) else {
+                continue;
+            };
+            if !ch.traits.iter().any(|t| t == target_tr) {
+                continue;
+            }
+            let enemy_held = ledger.get_count(cname);
+            if ((board.level <= 6 && ch.cost >= 4) || (board.level == 7 && ch.cost >= 5) || ch.cost == 7)
+                && enemy_held <= 2
+            {
+                return Some(format!(
+                    "Lv.{} 提前白嫖到本家 {}费 Key 牌【{}】！立即拿下锁死【{target_tr}】高阶强度并加速存钱拉级！",
+                    board.level, ch.cost, cname
+                ));
+            }
+        }
+        None
+    }
+
     fn detect_highroll_key_card(kb: &KnowledgeBase, board: &BoardState, ledger: &ScoutLedger) -> Option<String> {
         for cname in &board.shop_cards {
             let Some(ch) = kb.get_champion(cname) else {
@@ -489,13 +687,58 @@ impl MetaAdvisor {
             }
         }
 
-        // 3. 契合参考体系中的核心带装备 C 位与主坦 + 已购未满星主力
+        // 2.6 若本局拥有《羁绊天梯》或瞄准多羁绊解锁 7 费（如【史密奇】Lv.9 + 9 非单人羁绊），在升级途中自动预留 1~2 费三羁绊拼图工具卡！
+        let has_ladder = board
+            .active_augments
+            .iter()
+            .any(|a| a.contains("羁绊天梯") || a.contains("羁绊追踪"))
+            || board.active_special_quest.contains("羁绊天梯");
+        let wants_multi_trait_7 = kb.season_rules.seven_cost_unlocks.iter().any(|(cn, r)| {
+            r.non_unique_traits_required >= 7
+                && !board.unlocked_7_costs.contains(cn)
+                && (board.target_three_star == *cn
+                    || board.active_special_quest.contains(cn)
+                    || board.base_intent.target_carry.as_deref() == Some(cn.as_str())
+                    || board
+                        .base_intent
+                        .target_trait
+                        .as_deref()
+                        .is_some_and(|t| r.traits.iter().any(|rt| rt == t)))
+        });
+        if has_ladder || wants_multi_trait_7 {
+            let owned_names: Vec<String> = owned_copies.keys().cloned().collect();
+            let slots = if wants_multi_trait_7 {
+                9
+            } else {
+                (board.level.max(7)) as usize
+            };
+            let puzzle = kb.solve_non_unique_trait_puzzle(
+                &owned_names,
+                &board.active_traits,
+                &board.match_dynamic_traits,
+                slots,
+            );
+            for (fname, fcost, ftraits) in puzzle.missing_low_cost_fillers.into_iter().take(3) {
+                if fcost <= 3 && seen.insert(fname.clone()) {
+                    list.push(PriorityHoldUnit {
+                        name: fname,
+                        cost: fcost,
+                        role_tag: format!("🧬拼图预留({})", ftraits.join("/")),
+                        recommended_items: Vec::new(),
+                    });
+                }
+            }
+        }
+
+        // 3. 严格围绕当前选定主线体系（含玩家指定的任意羁绊动态构筑如【真实伤害】）提取核心 C 位、主坦与本家拼图卡（绝不混入无关废卡！）
         if let Some(best_ref) = top_refs.first() {
             for fu in &best_ref.deck.final_units {
                 if (fu.is_core || !fu.items.is_empty()) && seen.insert(fu.name.clone()) {
                     let cost = kb.get_champion(&fu.name).map(|c| c.cost).unwrap_or(4);
-                    let r_tag = if kb.get_champion(&fu.name).map(|c| c.range <= 2).unwrap_or(false) && !fu.is_core {
-                        "前排主坦".into()
+                    let r_tag = if kb.get_champion(&fu.name).map(|c| c.range <= 2).unwrap_or(false)
+                        && (!fu.is_core || fu.items.iter().any(|it| it.contains("甲") || it.contains("板") || it.contains("冕") || it.contains("离子") || it.contains("狂徒")))
+                    {
+                        "锁血主坦".into()
                     } else {
                         "核心Key牌".into()
                     };
@@ -507,75 +750,89 @@ impl MetaAdvisor {
                     });
                 }
             }
-            for fu in &best_ref.deck.final_units {
+            // 前中期优先把该主线的低费本家过渡牌排在前面，后期优先高费闭环拼图
+            let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(3);
+            let mut support_units: Vec<&crate::kb::OpggUnitBuild> = best_ref
+                .deck
+                .final_units
+                .iter()
+                .filter(|fu| !seen.contains(&fu.name))
+                .collect();
+            support_units.sort_by_key(|fu| {
+                let c = kb.get_champion(&fu.name).map(|x| x.cost as i32).unwrap_or(3);
+                let is_intent_tr = i32::from(
+                    board
+                        .base_intent
+                        .target_trait
+                        .as_ref()
+                        .is_some_and(|tr| kb.get_champion(&fu.name).is_some_and(|ch| ch.traits.contains(tr))),
+                );
+                // 本家羁绊卡永远最优先；前中期低费过渡优先，4阶段后高费上限优先
+                (-is_intent_tr, if stage_major <= 3 { c } else { -c })
+            });
+
+            for fu in support_units {
                 if list.len() >= 6 {
                     break;
                 }
                 if seen.insert(fu.name.clone()) {
                     let cost = kb.get_champion(&fu.name).map(|c| c.cost).unwrap_or(3);
+                    let is_native = board
+                        .base_intent
+                        .target_trait
+                        .as_ref()
+                        .is_some_and(|tr| kb.get_champion(&fu.name).is_some_and(|ch| ch.traits.contains(tr)));
                     list.push(PriorityHoldUnit {
                         name: fu.name.clone(),
                         cost,
-                        role_tag: "羁绊拼图".into(),
+                        role_tag: if is_native { "本家必留".into() } else { "羁绊闭环".into() },
                         recommended_items: Vec::new(),
                     });
                 }
             }
         }
 
-        for (uname, &cnt) in owned_copies {
-            if list.len() >= 6 {
-                break;
-            }
-            if cnt >= 3 && cnt < 9 && seen.insert(uname.clone()) {
-                let cost = kb.get_champion(uname).map(|c| c.cost).unwrap_or(2);
-                list.push(PriorityHoldUnit {
-                    name: uname.clone(),
-                    cost,
-                    role_tag: "已购提星".into(),
-                    recommended_items: Vec::new(),
-                });
+        if !board.base_intent.user_explicit {
+            for (uname, &cnt) in owned_copies {
+                if list.len() >= 6 {
+                    break;
+                }
+                if cnt >= 3 && cnt < 9 && seen.insert(uname.clone()) {
+                    let cost = kb.get_champion(uname).map(|c| c.cost).unwrap_or(2);
+                    list.push(PriorityHoldUnit {
+                        name: uname.clone(),
+                        cost,
+                        role_tag: "已购提星".into(),
+                        recommended_items: Vec::new(),
+                    });
+                }
             }
         }
 
-        // 顺手附上 1 名非紧急状态下的备选止损平替 C 位，方便玩家心里有底
-        if !bailout.is_urgent
-            && list.len() < 7
-            && let Some(sc) = bailout.salvage_carries.first()
-            && seen.insert(sc.clone())
-        {
-            let cost = kb.get_champion(sc).map(|c| c.cost).unwrap_or(4);
-            list.push(PriorityHoldUnit {
-                name: sc.clone(),
-                cost,
-                role_tag: "备选平替".into(),
-                recommended_items: Vec::new(),
-            });
-        }
-
-        let _ = board;
         list.truncate(6);
         list
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_multi_turn_timeline(
         kb: &KnowledgeBase,
         board: &BoardState,
+        intent: &BaseStrategyIntent,
         three_star: Option<&ThreeStarReport>,
         pool_alert: Option<&ContestedPoolAlert>,
         bailout: &BailoutPivotPlan,
+        econ_curve: &EconomicCurveReport,
+        stabilization: &StabilizationCheckpoint,
         top_refs: &[RankedDeckRecommendation],
     ) -> Vec<TurnMilestone> {
         let mut steps = Vec::with_capacity(3);
-        let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(4);
+        let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(3);
         let xp_dyn = EconomyEngine::resolve_xp_dynamics(kb, board);
         let max_lvl = xp_dyn.max_level;
         let xp_accel_tag = if xp_dyn.is_accelerated() {
-            format!(" [经验加速:{}+{}XP/轮, {}G={}XP]",
-                if xp_dyn.active_sources.is_empty() { "标准".to_string() } else { xp_dyn.active_sources.join("+") },
-                xp_dyn.passive_xp_per_round,
-                xp_dyn.buy_gold_cost,
-                xp_dyn.buy_xp_gain
+            format!(
+                " [经验加速:+{}XP/轮, {}G={}XP]",
+                xp_dyn.passive_xp_per_round, xp_dyn.buy_gold_cost, xp_dyn.buy_xp_gain
             )
         } else {
             String::new()
@@ -595,7 +852,12 @@ impl MetaAdvisor {
             });
             steps.push(TurnMilestone {
                 stage_window: "未来 2~3 回合 (回血攒息)".into(),
-                action_plan: "不再刷新商店，连续 2~3 回合纯吃利息回升至 30~50G，选秀优先补前排肉装与破甲/重伤".into(),
+                action_plan: format!(
+                    "不再刷新商店，沿经济曲线连续攒息（预计未来3轮回升至 {}/{}/{}G），选秀补前排肉装与破甲/重伤",
+                    econ_curve.projected_gold_1_3[0],
+                    econ_curve.projected_gold_1_3[1],
+                    econ_curve.projected_gold_1_3[2]
+                ),
             });
             steps.push(TurnMilestone {
                 stage_window: format!("后续拉 Lv.{} (吃分封顶)", (board.level + 1).min(max_lvl)),
@@ -617,15 +879,16 @@ impl MetaAdvisor {
                     .collect::<Vec<_>>()
                     .join("/");
                 steps.push(TurnMilestone {
-                    stage_window: format!("当前 {} (本局随机{tname}过渡)", board.stage),
+                    stage_window: format!("当前 {} (本局随机{tname}定阵蓄息)", board.stage),
                     action_plan: format!(
-                        "脱离固定棋谱！用【{}】+ 桥梁【{}】开 {tname}，高频装给【{}】狂刷叠层白嫖复制体",
+                        "脱离固定棋谱！用【{}】+ 桥梁【{}】开 {tname}，高频装给【{}】狂刷叠层白嫖复制体（{}）",
                         plan.best_core_units.join("/"),
                         if bridges.is_empty() { "前排坦位" } else { &bridges },
                         plan.best_backline_driver
                             .as_deref()
                             .or(plan.best_frontline_driver.as_deref())
-                            .unwrap_or("高频合奏C")
+                            .unwrap_or("高频合奏C"),
+                        econ_curve.shop_buy_interest_note
                     ),
                 });
                 steps.push(TurnMilestone {
@@ -638,12 +901,12 @@ impl MetaAdvisor {
                 });
                 let unlock_lvl = rule.unlock_min_level.max(9).min(max_lvl);
                 steps.push(TurnMilestone {
-                    stage_window: format!("冲顶 Lv.{unlock_lvl} (终极核心封顶)"),
+                    stage_window: format!("冲顶 Lv.{unlock_lvl} (富裕经济追三星7费)"),
                     action_plan: if rule.unlocks_champion.is_empty() {
                         format!("拉升 Lv.{unlock_lvl} 补齐 5 {tname} 与二星高费传说卡封顶吃鸡")
                     } else {
                         format!(
-                            "升至 Lv.{unlock_lvl} 且满 {} 层即解锁【{}】(首次刷新保底必出)！留足本金冲二星/三星封顶",
+                            "升至 Lv.{unlock_lvl} 且满 {} 层即解锁【{}】(首刷必出)！后期经济富裕时可卖过渡挂件冲三星7费终结比赛",
                             rule.unlock_proc_target, rule.unlocks_champion
                         )
                     },
@@ -652,7 +915,27 @@ impl MetaAdvisor {
             }
         }
 
-        // 情形 2：低费赌狗体系的多回合剧本
+        // 提取主线名称与羁绊专属特殊运营机制提示（例如【真实伤害】A/B面攒闪耀值、【心之钢】控血收菜等）
+        let ref_deck_opt = top_refs.first().map(|r| &r.deck);
+        let ref_name = ref_deck_opt
+            .map(|d| d.name_cn.as_str())
+            .unwrap_or("主线核心阵容");
+        let trait_special_hint = intent
+            .target_trait
+            .as_deref()
+            .and_then(|tname| kb.traits.iter().find(|t| t.name == tname))
+            .map(|td| {
+                if td.desc.contains("A面") && td.desc.contains("B面") {
+                    "（💡机制重点：A面全力保连胜、B面精致控败赚闪耀值，每4回合根据血量抉择兑奖或继续打榜！）"
+                } else if td.desc.contains("热度") || td.desc.contains("热力") {
+                    "（💡机制重点：早开高层级高能流行并提星刷参与击杀，速叠热度领阶段大奖！）"
+                } else {
+                    ""
+                }
+            })
+            .unwrap_or("");
+
+        // 情形 2：低费赌狗体系的多回合剧本（融合真实数学期望与装备物理效果）
         if let Some(alert) = pool_alert
             && alert.cost <= 3
             && matches!(alert.action, ContestedAction::LowCostPeakWindow | ContestedAction::PreemptRollNow)
@@ -660,110 +943,121 @@ impl MetaAdvisor {
             let opt_lvl = EconomyEngine::optimal_roll_level(kb, alert.cost);
             let odd_pct = kb.get_shop_odd(opt_lvl, alert.cost) * 100.0;
             steps.push(TurnMilestone {
-                stage_window: format!("当前 ~ Lv.{opt_lvl} 峰值期 ({odd_pct:.0}%出率)"),
-                action_plan: alert.advice.clone(),
+                stage_window: format!("1️⃣ 当前 ~ Lv.{opt_lvl} 峰值搜牌窗 ({odd_pct:.0}%出率)"),
+                action_plan: format!(
+                    "{}（搜满期望需 ~{}G，单D命中 {:.1}%）",
+                    alert.advice,
+                    stabilization.expected_stabilize_gold.max(12),
+                    stabilization.primary_carry_roll_hit_pct
+                ),
             });
             steps.push(TurnMilestone {
-                stage_window: format!("【{}】成 3★ 当回合", alert.unit_name),
-                action_plan: "核心三星达成后立刻停D存钱！一分钱不再刷低费池，吃满 50G 利息追赶人口差".into(),
+                stage_window: format!("2️⃣ 【{}】成型 × 装备锁血质变", alert.unit_name),
+                action_plan: if !stabilization.item_synergy_effect.is_empty() {
+                    format!("{}；三星达成后立刻停D回存 50G 利息！", stabilization.item_synergy_effect)
+                } else {
+                    "核心三星达成后立刻停D存钱，吃满 50G 利息追赶人口差".into()
+                },
             });
             steps.push(TurnMilestone {
-                stage_window: "阶段 4-5 ~ 5-3 (补高费上限)".into(),
-                action_plan: "连拉 Lv.8 / Lv.9 补齐高阶羁绊与二星 5 费橙卡副 C，防止大后期单核乏力".into(),
+                stage_window: "3️⃣ 后期上人口 & 富裕经济追三星4/5费".into(),
+                action_plan: "连拉 Lv.8/9 补齐高阶羁绊；若决赛圈经济极度富裕且同行未卡死，可留无同行4/5费冲三星上限".into(),
             });
             return steps;
         }
 
-        // 情形 3：大后期追三星 5费/7费剧本
-        if stage_major >= 5 || board.level >= 9 {
-            if let Some(rep) = three_star {
-                steps.push(TurnMilestone {
-                    stage_window: format!("当前 {} (Lv.{})", board.stage, board.level),
-                    action_plan: rep
-                        .tactical_actions
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| rep.level_vs_roll_advice.clone()),
-                });
-                steps.push(TurnMilestone {
-                    stage_window: "启动前准备 (卡池压缩)".into(),
-                    action_plan: format!(
-                        "{}；大妮蔻务必捏到只差最后 {} 张再拍！",
-                        rep.level_vs_roll_advice,
-                        board.duplicators.max(1)
-                    ),
-                });
-                steps.push(TurnMilestone {
-                    stage_window: "决胜梭哈回合 (阶段 6+)".into(),
-                    action_plan: format!(
-                        "确认同行未卡死(当前池余{}/{})且总资金达 P80({}G)时卖非核心挂件一波D穿；否则保二星全员对位吃鸡",
-                        rep.pool_remaining_target, rep.pool_size, rep.p80_total_gold
-                    ),
-                });
-                return steps;
-            }
-        }
-
-        // 情形 4：标准前中期 -> 4阶段启动 -> 5阶段上九的跨阶段全局运营剧本
-        let ref_name = top_refs
-            .first()
-            .map(|r| r.deck.name_cn.as_str())
-            .unwrap_or("高契合四费主C体系");
-        let has_peer_rush = pool_alert.is_some_and(|a| a.action == ContestedAction::PreemptRollNow);
-
-        if stage_major <= 3 {
-            let now_lvl_gold = xp_dyn.gold_to_buy_xp(board.xp_to_next_level_gold);
-            let after_2_gold = xp_dyn.net_gold_after_rounds(board.xp_to_next_level_gold, 2, 0);
-            let wait_xp_hint = if board.xp_to_next_level_gold > 0 && now_lvl_gold > after_2_gold {
-                format!("（当前直升需{now_lvl_gold}G，等2轮自然增长后仅需{after_2_gold}G）")
-            } else {
-                String::new()
-            };
+        // 情形 3：大后期（5阶段+ 或 Lv.9+）富裕经济冲三星 4费 / 5费 / 7费 决胜剧本
+        if (stage_major >= 5 || board.level >= 9)
+            && let Some(rep) = three_star
+        {
             steps.push(TurnMilestone {
-                stage_window: format!("当前 {} ~ 3-7 (过渡蓄力期)", board.stage),
+                stage_window: format!("1️⃣ 当前 {} (Lv.{} 富裕经济上限博弈)", board.stage, board.level),
+                action_plan: rep
+                    .tactical_actions
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| rep.level_vs_roll_advice.clone()),
+            });
+            steps.push(TurnMilestone {
+                stage_window: format!("2️⃣ 垫牌压缩分母 (目标: 三星{}费【{}】)", rep.cost, rep.target_name),
                 action_plan: format!(
-                    "围绕【{ref_name}】留体系散牌，优先合通用前排装/破甲装保血，不刷商店速攒 50G 利息{wait_xp_hint}"
+                    "{}；顺手扣住商店同费其他牌垫池，大妮蔻捏到最后 {} 张再拍！",
+                    rep.level_vs_roll_advice,
+                    board.duplicators.max(1)
                 ),
             });
             steps.push(TurnMilestone {
-                stage_window: if has_peer_rush {
-                    "4-1 (同行抢池 · 提前1回合启动!)".into()
+                stage_window: "3️⃣ 决胜回合卖卡梭哈窗口".into(),
+                action_plan: format!(
+                    "确认同行未卡死(当前池余{}/{})且【现金+卖非核心挂件】≥ P80稳妥线({}G)时，果断卖非核心卡一波D出三星【{}】一锤定音！",
+                    rep.pool_remaining_target, rep.pool_size, rep.p80_total_gold, rep.target_name
+                ),
+            });
+            return steps;
+        }
+
+        // 情形 4：全周期三段标准弹性剧本（1.前期定基调与利息曲线 → 2.中期数学期望锁血×装备效果 → 3.后期海克斯升维与富裕经济追三星4/5/7费）
+        let early_skeleton = ref_deck_opt
+            .map(|d| {
+                if !d.early_units.is_empty() {
+                    d.early_units.join("/")
                 } else {
-                    "4-1 ~ 4-2 (拉 Lv.8 核心启动窗)".into()
-                },
-                action_plan: if has_peer_rush {
-                    "检测到同行竞争！4-1 提前拉 Lv.8 并打破50G下探至 20G 抢先搜出核心二星锁卡池".into()
-                } else {
-                    "升 Lv.8 大搜下探至 20~30G，找齐主力前排与主 C 二星稳血（若D不到主C立即启用下方平替止损C）".into()
-                },
+                    d.middle_units.iter().take(4).cloned().collect::<Vec<_>>().join("/")
+                }
+            })
+            .unwrap_or_default();
+
+        if stage_major <= 3 {
+            steps.push(TurnMilestone {
+                stage_window: format!("1️⃣ 前期定阵 & 利息曲线 (当前 {} ~ 3-6)", board.stage),
+                action_plan: format!(
+                    "主线围绕【{ref_name}】只留低费骨架【{}】并先合高泛用核心装{trait_special_hint}；{}（3-2/4-2视新海克斯可弹性微调）",
+                    if early_skeleton.is_empty() { "本家1~3费过渡卡" } else { &early_skeleton },
+                    econ_curve.discipline_headline
+                ),
             });
             steps.push(TurnMilestone {
-                stage_window: format!("4-5 ~ 5-2 (锁血回存上 Lv.9){xp_accel_tag}"),
-                action_plan: if xp_dyn.is_accelerated() {
-                    format!(
-                        "本局经验加速生效（每轮+{}XP，{}G={}XP）：二星锁血后迅速提前拉 Lv.9/Lv.{max_lvl} 用高费传说卡碾压全场！",
-                        xp_dyn.passive_xp_per_round, xp_dyn.buy_gold_cost, xp_dyn.buy_xp_gain
-                    )
-                } else {
-                    "主力二星锁血后停搜回存 50G，在 5-2 前后拉 Lv.9 补高费传说卡封顶上限".into()
-                },
+                stage_window: format!("2️⃣ 数学期望锁血节点：{}", stabilization.launch_window),
+                action_plan: format!(
+                    "{} ➔ 锁血质变：{}",
+                    stabilization.budget_verdict, stabilization.item_synergy_effect
+                ),
+            });
+            steps.push(TurnMilestone {
+                stage_window: format!("3️⃣ 后期上限 & 富裕追三星4/5/7费 (5阶段+{xp_accel_tag})"),
+                action_plan: format!(
+                    "锁血后立刻停D回蓄50G上 Lv.9 补高费副C封顶【{ref_name}】；若大后期经济富裕，扫描0同行4费(10张池)/5费/已解锁7费，资金达P80线时可卖非核心卡抽三星终结比赛！"
+                ),
             });
         } else {
             steps.push(TurnMilestone {
-                stage_window: format!("当前 {} (Lv.{} 稳血定型)", board.stage, board.level),
-                action_plan: if has_peer_rush {
-                    pool_alert.unwrap().advice.clone()
+                stage_window: format!("1️⃣ 当前锁血期望校验 ({} · Lv.{})", board.stage, board.level),
+                action_plan: format!(
+                    "围绕【{ref_name}】{} {trait_special_hint}",
+                    stabilization.budget_verdict,
+                ),
+            });
+            steps.push(TurnMilestone {
+                stage_window: "2️⃣ Key 牌升星 × 装备合成锁血效果".into(),
+                action_plan: if !stabilization.item_synergy_effect.is_empty() {
+                    stabilization.item_synergy_effect.clone()
                 } else {
-                    format!("补齐【{ref_name}】核心二星质量，确保前排与主C穿透装到位稳住血量")
+                    format!("补齐【{ref_name}】双核二星与破甲/重伤装稳住血线后立即停D回存利息")
                 },
             });
+            let late_chase_note = if let Some(rep) = three_star
+                && rep.is_mathematically_possible
+            {
+                format!(
+                    "二星锁血后存钱拉 Lv.9；同时重点关注零同行【{}】({}费，池余{}/{})，若后期经济富裕(现金+卖挂件≥{}G)可卖卡博三星上限！",
+                    rep.target_name, rep.cost, rep.pool_remaining_target, rep.pool_size, rep.p80_total_gold
+                )
+            } else {
+                "锁血后存利息拉 Lv.9 补二星5费封顶；决赛圈若经济富裕(≥50G+高额场上资产)，可盯住无同行4费/5费/7费卖挂件追三星终结比赛！".into()
+            };
             steps.push(TurnMilestone {
-                stage_window: "4-6 ~ 5-2 (经济回蓄拉九)".into(),
-                action_plan: "场面能赢过半数对手后立即停D，存利息拉升 Lv.9 解锁高费传说上限".into(),
-            });
-            steps.push(TurnMilestone {
-                stage_window: "阶段 5-5+ (决赛对位与追三)".into(),
-                action_plan: "紧盯下轮 3 人候选池的行为习惯针对换位，富余经济冲核心三星或卡死对手高费".into(),
+                stage_window: format!("3️⃣ 决赛上限 & 卖卡追三星博弈{xp_accel_tag}"),
+                action_plan: late_chase_note,
             });
         }
 
@@ -778,6 +1072,8 @@ impl MetaAdvisor {
         pool_alert: Option<&ContestedPoolAlert>,
         bailout: &BailoutPivotPlan,
         highroll_tip: Option<&str>,
+        augment_flex_tip: Option<&str>,
+        econ_curve: &EconomicCurveReport,
         next_opp: &NextOpponentPrediction,
     ) -> Vec<String> {
         let mut branches = Vec::new();
@@ -791,6 +1087,14 @@ impl MetaAdvisor {
                     dt.unit_name, dt.copies_you_must_hold, dt.opponent_name, dt.cost
                 ));
             }
+        }
+
+        // 分支 0.5：当前商店拿牌 vs 整十利息阶梯算账提示
+        branches.push(format!("【💰利息与拿牌算账】{}", econ_curve.shop_buy_interest_note));
+
+        // 分支 0.8：3-2 / 4-2 海克斯弹性变阵窗口提示
+        if let Some(flex) = augment_flex_tip {
+            branches.push(flex.to_string());
         }
 
         // 动态经验法则硬约束（禁买溢出经验 / 无损利息预升级 / 备战席经验海克斯纪律）
@@ -826,21 +1130,21 @@ impl MetaAdvisor {
             }
         }
 
-        // 分支 1：运气不好 D 不到 Key 牌的平替止损预案（永远保底给出！）
-        branches.push(format!("【非酋D不到牌预案】{}", bailout.advice));
+        // 分支 1：运气不好 D 不到 Key 牌的平替止损预案（永远保底备好 B 计划）
+        branches.push(format!("【非酋D不到牌B计划】{}", bailout.advice));
 
         // 分支 2：天胡白嫖或对手卡牌预警
         if let Some(denial) = next_opp.denial_hold_alerts.first() {
             branches.push(format!("【🚨紧急卡牌防守】{denial}"));
         }
         if let Some(hr) = highroll_tip {
-            branches.push(format!("【天胡变阵机会】{hr}"));
+            branches.push(format!("【天胡提上限机会】{hr}"));
         }
 
         // 分支 3：掉血容错或同行/追三应变
         if board.hp > 38 {
             branches.push(
-                "【掉血应急红线】若后续连败跌破 35HP，立即作废存钱拉级计划，当回合搜干保二星活命".into(),
+                "【掉血应急红线】若后续连败跌破 35HP，立即作废存钱计划，提前在当前最高概率等级搜出二星核心保命".into(),
             );
         } else if let Some(rep) = three_star
             && !rep.is_mathematically_possible
@@ -855,12 +1159,28 @@ impl MetaAdvisor {
             && alert.enemy_copies > 0
         {
             branches.push(format!(
-                "【同行动态】当前同行已占 {} 张【{}】(池余{}/{})，若其先成三星请直接转高人口二星橙卡",
+                "【同行动态】当前同行已占 {} 张【{}】(池余{}/{})，若其先成三星请直接拉高人口转二星高费C",
                 alert.enemy_copies, alert.unit_name, alert.pool_remaining, alert.pool_size
             ));
         }
 
         branches
+    }
+
+    fn summarize_deck_cores(dk: &OpggMetaDeck) -> String {
+        dk.final_units
+            .iter()
+            .filter(|u| u.is_core || !u.items.is_empty())
+            .take(3)
+            .map(|u| {
+                if u.items.is_empty() {
+                    format!("{}({}★)", u.name, u.tier)
+                } else {
+                    format!("{}({}★:{})", u.name, u.tier, u.items.join("+"))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" | ")
     }
 
     fn rank_reference_decks(
@@ -869,6 +1189,7 @@ impl MetaAdvisor {
         owned_copies: &BTreeMap<String, i32>,
         ledger: &ScoutLedger,
         learned_offsets: &BTreeMap<String, f32>,
+        intent: &BaseStrategyIntent,
     ) -> Vec<RankedDeckRecommendation> {
         let mut present_names: BTreeSet<String> = owned_copies.keys().cloned().collect();
         for s in &board.shop_cards {
@@ -882,18 +1203,31 @@ impl MetaAdvisor {
                 let mut matched = Vec::new();
                 let mut overlap_score = 0.0f32;
                 let mut contested_penalty = 0.0f32;
+                let mut intent_trait_count = 0usize;
+                let mut has_intent_carry = false;
 
                 for fu in &dk.final_units {
                     let owned_cnt = owned_copies.get(&fu.name).copied().unwrap_or(0);
                     if owned_cnt > 0 || present_names.contains(&fu.name) {
                         matched.push(fu.name.clone());
                         let base_w = if fu.is_core || !fu.items.is_empty() { 14.0 } else { 6.5 };
-                        let copy_bonus = (owned_cnt.min(6) as f32) * 2.2;
+                        let copy_bonus = (owned_cnt.min(6) as f32) * 2.5;
                         overlap_score += base_w + copy_bonus;
                     }
                     let enemy_held = ledger.get_count(&fu.name);
                     if enemy_held > 0 && (fu.is_core || !fu.items.is_empty()) {
                         contested_penalty += (enemy_held as f32) * 5.5;
+                    }
+                    if let Some(t_tr) = &intent.target_trait
+                        && kb.get_champion(&fu.name).is_some_and(|c| c.traits.contains(t_tr))
+                    {
+                        intent_trait_count += 1;
+                    }
+                    if let Some(t_ca) = &intent.target_carry
+                        && &fu.name == t_ca
+                        && (fu.is_core || !fu.items.is_empty())
+                    {
+                        has_intent_carry = true;
                     }
                 }
                 for mu in &dk.middle_units {
@@ -903,34 +1237,91 @@ impl MetaAdvisor {
                     }
                 }
 
+                // 左侧真实激活羁绊与该套阵容的羁绊重合度加分（取代旧的小小英雄假头像匹配！）
+                let mut deck_trait_counts: BTreeMap<String, u8> = BTreeMap::new();
+                for fu in &dk.final_units {
+                    if let Some(ch) = kb.get_champion(&fu.name) {
+                        for t in &ch.traits {
+                            *deck_trait_counts.entry(t.clone()).or_insert(0) += 1;
+                        }
+                    }
+                }
+                for (act_tr, &act_cnt) in &board.active_traits {
+                    if let Some(&dk_cnt) = deck_trait_counts.get(act_tr)
+                        && dk_cnt >= 2
+                    {
+                        overlap_score += (act_cnt.min(dk_cnt) as f32) * 8.5;
+                    }
+                }
+
+                // 玩家意图锚定奖励
+                let mut intent_bonus = 0.0f32;
+                if intent.target_trait.as_ref().is_some_and(|t| dk.name_cn.contains(t) || intent_trait_count >= 3) {
+                    intent_bonus += 165.0 + (intent_trait_count as f32) * 12.0;
+                }
+                if has_intent_carry {
+                    intent_bonus += 140.0;
+                }
+
                 let tier_bonus = if dk.op_tier == "OP" { 9.0 } else { 4.0 };
                 let stat_score = ((4.6 - dk.avg_placement).max(0.0) * 16.0) + tier_bonus;
                 let learned_adj = learned_offsets.get(&dk.id).copied().unwrap_or(0.0);
-                let total_score = overlap_score + stat_score - contested_penalty + learned_adj;
-
-                let cores: Vec<String> = dk
-                    .final_units
-                    .iter()
-                    .filter(|u| u.is_core || !u.items.is_empty())
-                    .take(3)
-                    .map(|u| {
-                        if u.items.is_empty() {
-                            format!("{}({}★)", u.name, u.tier)
-                        } else {
-                            format!("{}({}★:{})", u.name, u.tier, u.items.join("+"))
-                        }
-                    })
-                    .collect();
+                let total_score = overlap_score + stat_score + intent_bonus - contested_penalty + learned_adj;
 
                 RankedDeckRecommendation {
                     deck: dk.clone(),
                     fit_score: (total_score * 10.0).round() / 10.0,
                     matched_units: matched,
-                    core_build_summary: cores.join(" | "),
+                    core_build_summary: Self::summarize_deck_cores(dk),
                     learned_weight_offset: learned_adj,
                 }
             })
             .collect();
+
+        // 若当前存在基本策略基调（如玩家明确说“想玩真实伤害阵容”或场上已开3真实伤害），而 OP.GG 固定榜中没有对应主羁绊/主C套路，
+        // 立即注入第一性原理动态构筑并置顶为第 1 主线，100% 杜绝推荐无关阵容！
+        if intent.is_active() {
+            let opgg_has_exact_intent = ranked.iter().any(|r| {
+                let trait_ok = intent.target_trait.as_ref().is_none_or(|tr| {
+                    r.deck.name_cn.contains(tr)
+                        || r.deck
+                            .final_units
+                            .iter()
+                            .filter(|u| kb.get_champion(&u.name).is_some_and(|c| c.traits.contains(tr)))
+                            .count()
+                            >= 4
+                });
+                let carry_ok = intent.target_carry.as_ref().is_none_or(|ca| {
+                    r.deck
+                        .final_units
+                        .iter()
+                        .any(|u| &u.name == ca && (u.is_core || !u.items.is_empty()))
+                });
+                trait_ok && carry_ok
+            });
+
+            if !opgg_has_exact_intent
+                && let Some(dyn_deck) = kb.build_dynamic_trait_deck(
+                    intent.target_trait.as_deref(),
+                    intent.target_carry.as_deref(),
+                )
+            {
+                let matched: Vec<String> = dyn_deck
+                    .final_units
+                    .iter()
+                    .filter(|u| present_names.contains(&u.name))
+                    .map(|u| u.name.clone())
+                    .collect();
+                let summary = Self::summarize_deck_cores(&dyn_deck);
+                ranked.push(RankedDeckRecommendation {
+                    deck: dyn_deck,
+                    fit_score: 999.0,
+                    matched_units: matched,
+                    core_build_summary: summary,
+                    learned_weight_offset: 0.0,
+                });
+            }
+        }
 
         ranked.sort_by(|a, b| b.fit_score.total_cmp(&a.fit_score));
         ranked.truncate(3);
@@ -941,11 +1332,13 @@ impl MetaAdvisor {
     fn decide_primary_goal(
         kb: &KnowledgeBase,
         board: &BoardState,
-        owned_copies: &BTreeMap<String, i32>,
         three_star: Option<&ThreeStarReport>,
         pool_alert: Option<&ContestedPoolAlert>,
         bailout: &BailoutPivotPlan,
         highroll_pivot_tip: Option<&str>,
+        augment_flex_tip: Option<&str>,
+        econ_curve: &EconomicCurveReport,
+        stabilization: &StabilizationCheckpoint,
         matchup: &CombatMatchupReport,
         quests: &[SpecialQuestInsight],
         next_opp: &NextOpponentPrediction,
@@ -995,7 +1388,7 @@ impl MetaAdvisor {
             }
         }
 
-        // 3. 追三星 5费/7费达到 Green 稳妥梭哈窗口
+        // 3. 后期富裕经济追三星 4费 / 5费 / 7费 达到 Green 稳妥梭哈窗口
         if let Some(rep) = three_star
             && rep.is_mathematically_possible
             && rep.status == ChaseStatus::Green
@@ -1003,12 +1396,12 @@ impl MetaAdvisor {
         {
             return PrimaryGoalDecision {
                 kind: PrimaryGoalKind::RollSearch,
-                badge: format!("梭哈搜牌 · 追三星{}", rep.target_name),
+                badge: format!("追三星{}费窗口 · {}", rep.cost, rep.target_name),
                 action_text: rep
                     .tactical_actions
                     .first()
                     .cloned()
-                    .unwrap_or_else(|| format!("资金已覆盖 P80 稳妥线({}G)，全速D出三星【{}】！", rep.p80_total_gold, rep.target_name)),
+                    .unwrap_or_else(|| format!("资金已覆盖 P80 稳妥线({}G)，可果断冲三星【{}】！", rep.p80_total_gold, rep.target_name)),
             };
         }
 
@@ -1033,29 +1426,56 @@ impl MetaAdvisor {
             }
         }
 
-        // 5. 提前白嫖到高费 Key 牌灵活转阵
-        if let Some(pivot) = highroll_pivot_tip {
-            return PrimaryGoalDecision {
-                kind: PrimaryGoalKind::LevelUp,
-                badge: "拿天胡Key牌 · 升级重构上限".into(),
-                action_text: pivot.to_string(),
-            };
-        }
-
-        // 6. 残血锁血警报
+        // 5. 残血锁血警报
         let one_star_allies = board.ally_units.iter().filter(|u| u.star == 1).count();
-        if board.hp <= 36 && (one_star_allies >= 1 || matchup.win_probability_pct < 48.0) && board.gold >= 14 {
+        if board.hp <= 36 && (one_star_allies >= 1 || matchup.win_probability_pct < 48.0) && board.gold >= 12 {
             return PrimaryGoalDecision {
                 kind: PrimaryGoalKind::RollSearch,
-                badge: "残血紧急搜牌锁血".into(),
+                badge: "残血紧急搜二星锁血".into(),
                 action_text: format!(
-                    "当前仅 {}HP 且预估胜率 {:.0}%(场上仍有{}张1星)，切勿贪50G利息，立即下探搜出主力二星锁血！",
-                    board.hp, matchup.win_probability_pct, one_star_allies
+                    "当前仅 {}HP (预估胜算 {:.0}%)，放弃死卡50G利息！立即搜出【{}】锁血活命！",
+                    board.hp,
+                    matchup.win_probability_pct,
+                    if stabilization.key_targets.is_empty() {
+                        "场上主力二星".to_string()
+                    } else {
+                        stabilization.key_targets.join(" + ")
+                    }
                 ),
             };
         }
 
-        // 7. 致命穿透 / 减抗装备短板
+        // 6. 已到达当前主线的数学期望锁血启动阶段且净搜牌金已达标（如 4-2 Lv.8 净搜牌金 >= 期望线且双核尚未二星）
+        let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
+        if stage_major >= 4
+            && board.level >= stabilization.target_level
+            && stabilization.expected_stabilize_gold > 0
+            && board.gold >= stabilization.expected_stabilize_gold.min(24)
+        {
+            return PrimaryGoalDecision {
+                kind: PrimaryGoalKind::RollSearch,
+                badge: format!("到达锁血节点 · D双核二星 (期望~{}G)", stabilization.expected_stabilize_gold),
+                action_text: format!(
+                    "当前 Lv.{} 金币 {}G 已满足锁血期望({}G，单D主C命中{:.1}%)：下探搜齐【{}】完成锁血！",
+                    board.level,
+                    board.gold,
+                    stabilization.expected_stabilize_gold,
+                    stabilization.primary_carry_roll_hit_pct,
+                    stabilization.key_targets.join(" + ")
+                ),
+            };
+        }
+
+        // 7. 提前白嫖到本家/天胡高费 Key 牌 或 海克斯弹性摇摆提醒
+        if let Some(pivot) = highroll_pivot_tip {
+            return PrimaryGoalDecision {
+                kind: PrimaryGoalKind::LevelUp,
+                badge: "拿高费Key牌 · 存息拉级".into(),
+                action_text: pivot.to_string(),
+            };
+        }
+
+        // 8. 致命穿透 / 减抗装备短板
         if let Some(pen_issue) = matchup
             .physics_reasons
             .iter()
@@ -1068,7 +1488,7 @@ impl MetaAdvisor {
             };
         }
 
-        // 8. 针对下轮对手固定站位习惯 / 刺客切后排调整站位
+        // 9. 针对下轮对手固定站位习惯 / 刺客切后排调整站位
         if matchup.enemy_stats.has_backline_diver || next_opp.has_diver_in_pool {
             let diver_msg = if !next_opp.behavior_counter_headline.is_empty() {
                 next_opp.behavior_counter_headline.clone()
@@ -1091,49 +1511,60 @@ impl MetaAdvisor {
             };
         }
 
-        // 9. 常规多回合存钱上人口节奏
-        let highest_core_cost = owned_copies
-            .keys()
-            .filter_map(|n| kb.get_champion(n).map(|c| c.cost))
-            .max()
-            .unwrap_or(4);
-
+        // 10. 常规经济曲线蓄息拉人口节奏（彻底废除旧版把存款当搜牌预算的错误公式，改用整十利息曲线 + 锁血期望节点指引！）
         let xp_dyn = EconomyEngine::resolve_xp_dynamics(kb, board);
         if board.level < xp_dyn.max_level {
             let next_lvl = board.level + 1;
-            let interest = (board.gold / 10).clamp(0, 5);
-            let real_lvl_cost = xp_dyn.gold_to_buy_xp(board.xp_to_next_level_gold.max(16));
-            let crossover = EconomyEngine::evaluate_level_up_crossover(
-                kb,
-                board.level,
-                real_lvl_cost,
-                board.gold,
-                highest_core_cost.max(4),
-            );
+            let flex_prefix = if augment_flex_tip.is_some() {
+                " [🔄有海克斯变阵可选]"
+            } else {
+                ""
+            };
             let xp_tip = if xp_dyn.forbid_buy_xp_now(board.xp_to_next_level_gold) {
                 format!(" [距升仅{}XP，禁按F等下轮免费升！]", board.xp_to_next_level_gold)
-            } else if xp_dyn.is_accelerated() {
-                format!(" [本局+{}/轮, {}G={}XP]", xp_dyn.passive_xp_per_round, xp_dyn.buy_gold_cost, xp_dyn.buy_xp_gain)
+            } else if xp_dyn.can_pre_level_without_interest_loss(board.gold, board.xp_to_next_level_gold) {
+                format!(" [余钱够花{}G无损利息按1次F预升级！]", xp_dyn.buy_gold_cost)
             } else {
                 String::new()
             };
             return PrimaryGoalDecision {
                 kind: PrimaryGoalKind::LevelUp,
-                badge: format!("多回合存钱运营 · 拉 Lv.{next_lvl}"),
+                badge: format!(
+                    "卡+{}G利息运营 · 蓄力拉 Lv.{next_lvl}{flex_prefix}",
+                    econ_curve.current_interest
+                ),
                 action_text: format!(
-                    "场面可稳血(胜率{:.0}%，利息+{interest}G/轮){xp_tip}：按时间轴只留目标牌吃利息拉 Lv.{next_lvl} ({crossover})",
-                    matchup.win_probability_pct
+                    "{}{xp_tip} | 目标锁血节点【{}】(双核期望~{}G)",
+                    econ_curve.shop_buy_interest_note,
+                    stabilization.launch_window,
+                    stabilization.expected_stabilize_gold
                 ),
             };
         }
 
         PrimaryGoalDecision {
             kind: PrimaryGoalKind::RollSearch,
-            badge: format!("Lv.{} 封顶搜传说二星/追三", xp_dyn.max_level),
-            action_text: format!(
-                "已达 Lv.{} 封顶人口(当前 {}G)：全力搜高费传说卡升星并针对下轮候选对手行为习惯微调站位",
-                xp_dyn.max_level, board.gold
-            ),
+            badge: format!("Lv.{} 封顶搜二星橙卡 / 富裕追三星4·5·7费", xp_dyn.max_level),
+            action_text: if let Some(rep) = three_star
+                && rep.is_mathematically_possible
+            {
+                format!(
+                    "已达 Lv.{} 封顶({}G)：重点追无同行{}费【{}】(现+可卖共{}G vs P80稳妥{}G，池余{}/{})！",
+                    xp_dyn.max_level,
+                    board.gold,
+                    rep.cost,
+                    rep.target_name,
+                    rep.total_available_gold,
+                    rep.p80_total_gold,
+                    rep.pool_remaining_target,
+                    rep.pool_size
+                )
+            } else {
+                format!(
+                    "已达 Lv.{} 封顶人口(当前 {}G)：搜高费传说二星封顶，若经济富裕可盯无同行4/5/7费卖挂件冲三星！",
+                    xp_dyn.max_level, board.gold
+                )
+            },
         }
     }
 }

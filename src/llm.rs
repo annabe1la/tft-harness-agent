@@ -29,6 +29,24 @@ impl LlmClient {
             || m.starts_with("gpt-5"))
     }
 
+    /// 判断目标模型是否原生支持 OpenAI 多模态 `image_url` 输入（对 deepseek-chat / r1 等纯文本模型自动跳过传图防 400 报错）
+    pub fn supports_vision_input(model: &str) -> bool {
+        let m = model.trim().to_lowercase();
+        if m.contains("deepseek-chat") || m.contains("deepseek-reasoner") || m.contains("qwen-plus") {
+            return false;
+        }
+        m.contains("gpt-4o")
+            || m.contains("gpt-4.1")
+            || m.contains("gpt-5")
+            || m.starts_with("o1")
+            || m.starts_with("o3")
+            || m.starts_with("o4")
+            || m.contains("gemini")
+            || m.contains("claude")
+            || m.contains("vl")
+            || m.contains("vision")
+    }
+
     fn build_request_payload(
         cfg: &LlmConfig,
         system_prompt: &str,
@@ -36,7 +54,7 @@ impl LlmClient {
         image_jpeg_b64: Option<&str>,
         stream: bool,
     ) -> Value {
-        let user_content = if let Some(b64) = image_jpeg_b64 {
+        let user_content = if let Some(b64) = image_jpeg_b64.filter(|_| Self::supports_vision_input(&cfg.model)) {
             json!([
                 { "type": "text", "text": user_prompt },
                 { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{b64}") } }

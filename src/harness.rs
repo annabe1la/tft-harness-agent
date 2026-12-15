@@ -1,5 +1,8 @@
 use crate::combat_sim::{CombatMatchupReport, CombatSimulator};
-use crate::economy::{ChaseStatus, ContestedAction, EconomyEngine, ThreeStarReport};
+use crate::economy::{
+    ChaseStatus, ContestedAction, EconomyEngine, RealtimeEconTimelineReport, StreakScenario,
+    ThreeStarReport,
+};
 use crate::kb::KnowledgeBase;
 use crate::matchmaking::{MatchmakingTracker, NextOpponentPrediction};
 use crate::meta_advisor::{DynamicMetaReport, MetaAdvisor, TurnMilestone};
@@ -53,6 +56,7 @@ pub struct FullAnalysisBundle {
     pub quests: Vec<SpecialQuestInsight>,
     pub meta_report: DynamicMetaReport,
     pub next_opponent: NextOpponentPrediction,
+    pub econ_timeline: RealtimeEconTimelineReport,
 }
 
 pub struct HarnessEngine;
@@ -124,6 +128,12 @@ impl HarnessEngine {
             "本地第一性原理物理引擎 (0ms 实时)".into(),
         );
         advice.asked_question = clean_q.map(|s| s.to_string());
+        let econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
+            kb,
+            board,
+            StreakScenario::CurrentMomentum,
+            meta_report.stabilization.expected_stabilize_gold,
+        );
         FullAnalysisBundle {
             advice,
             three_star,
@@ -131,6 +141,7 @@ impl HarnessEngine {
             quests,
             meta_report,
             next_opponent,
+            econ_timeline,
         }
     }
 
@@ -154,13 +165,11 @@ impl HarnessEngine {
         );
 
         let sys_prompt = format!(
-            "你是顶尖《云顶之弈》国服实时语音级战略参谋（当前版本：{} · {}）。\n\
-             玩家备战时间仅 25 秒，请直接输出干脆利落的纯中文战术指令（严禁输出 JSON 代码块或多余寒暄，总字数控制在 130 字以内）：\n\
-             - 若玩家提出了具体问题：第 1 行必须一针见血直接给出明确答案（买谁/D不D/升不升/转哪套）；第 2~3 行给出未来 2~3 回合的关键操作与止损点。\n\
-             - 若是新回合/事件自动触发：分 3 行精炼输出：\n\
-               ▶ 本轮动作：（商店买哪张 / 是否按F买经验或D牌 / 合什么装备）\n\
-               ▶ 后续节奏：（未来2回合存钱拉级或启动节点）\n\
-               ▶ 对位与风险：（针对下轮候选对手站位或卡牌提醒）\n\
+            "你是顶尖《云顶之弈》国服第一性原理战略参谋（当前版本：{} · {}）。\n\
+             请直接输出干脆利落的纯中文战术指令（严禁输出 JSON 代码块或废话寒暄，总字数控制在 160 字以内）：\n\
+             1. 【绝对尊重玩家主线但保持海克斯弹性】：若玩家已指定想玩的路线/羁绊（见下方【当前基本策略基调】），严禁推荐与该体系无关的废卡！仅在 3-2/4-2 海克斯明显更契合其他兼容路线或同行卡死时提示弹性变阵选择。\n\
+             2. 【精准经济曲线与数学期望锁血】：结合整十利息断点（10~50G）、无损余钱与下方算好的【锁血数学期望节点】，明确指出本轮买哪张卡/是否破利息、具体在哪个阶段升几级花多少期望金币把哪几张 Key 牌 D 到 2★/3★ 锁血，以及配合装备合成能打出什么实战效果（若附带截图，请直接读取图中棋盘星级与左侧装备栏散件给出具体合装指令！）。\n\
+             3. 【后期富裕经济上限】：后期若经济富裕且无同行卡死，主动评估留牌或卖非核心卡抽三星 4费/5费/7费。\n\
              必须严格遵守以下数学硬护栏结论：\n{meta_md}",
             kb.season_id, kb.season_rules.season_name
         );
@@ -185,44 +194,103 @@ impl HarnessEngine {
             .collect();
 
         let q_header = match user_question.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(q) => format!("【玩家主动提问（请第一句话直接正面回答！）】：{q}\n"),
-            None => format!("【后台自动实时触发原因】：{trigger_reason}\n"),
+            Some(q) => format!("【玩家主动提问（请第 1 行直接正面回答！）】：{q}\n"),
+            None => format!("【按键触发实时参谋】：{trigger_reason}\n"),
         };
 
         let mut involved_champs: Vec<String> = board.shop_cards.clone();
         for u in &board.ally_units {
             involved_champs.push(u.name.clone());
         }
-        for hu in bundle.meta_report.priority_hold_units.iter().take(5) {
+        for hu in bundle.meta_report.priority_hold_units.iter().take(6) {
             involved_champs.push(hu.name.clone());
         }
-        let trait_names: Vec<String> = board.active_traits.keys().cloned().collect();
+        let mut trait_names: Vec<String> = board.active_traits.keys().cloned().collect();
+        if let Some(t_intent) = &board.base_intent.target_trait
+            && !trait_names.contains(t_intent)
+        {
+            trait_names.push(t_intent.clone());
+        }
         let kb_facts = kb.build_fact_context(&involved_champs, &trait_names);
         let skills_md = Self::load_matching_skills(&harness_dir, &kb.season_id, &trait_names);
 
+        let ec = &bundle.meta_report.econ_curve;
+        let st = &bundle.meta_report.stabilization;
+        let et = &bundle.econ_timeline;
+        let streak_alert_str = et
+            .streak_tactical_alert
+            .as_deref()
+            .unwrap_or("无紧迫断连/卡息风险");
+        let alp = &et.auto_level_plan;
+        let special_unlock_str = if let Some(sp) = &alp.special_trait_unlock_plan {
+            format!(
+                "\n【多羁绊天梯/7费解锁专项规划】{} | {} | 步骤: {}\n",
+                sp.mode_title,
+                sp.flash_roster_summary,
+                sp.execution_steps.join(" ; ")
+            )
+        } else {
+            String::new()
+        };
+        let three_star_line = if let Some(ts) = &bundle.three_star {
+            format!(
+                "目标【三星{}费 {}】池余{}/{} | 现+可卖共{}G vs P80稳妥{}G ({})",
+                ts.cost,
+                ts.target_name,
+                ts.pool_remaining_target,
+                ts.pool_size,
+                ts.total_available_gold,
+                ts.p80_total_gold,
+                ts.tactical_actions.first().cloned().unwrap_or_default()
+            )
+        } else {
+            "当前阶段以二星锁血与经济运营为主".to_string()
+        };
+
         let usr_prompt = format!(
             "{q_header}\
-             【实时盘面】阶段 {} | Lv.{} (距升差{}XP) | 金币 {}G | 生命 {}HP\n\
-             【当前商店】{:?} (命中必拿目标: {:?})\n\
-             【我方阵容】{:?} | 备战席: {:?} | 已选强化: {:?}\n\
-             【物理引擎结论】首要方向: {} — {} | 推演胜率 {:.0}% | 推荐留牌: [{}]\n\
+             【当前基本策略基调】{} {}\n\
+             【实时盘面】阶段 {} | {} | 直升需{}G | 当前连胜败: {} (+{}G/{}G息上限，无损余钱{}G) | 生命 {}HP\n\
+             【全自动上人口全景规划】节奏: {} | 本轮F键指令: {} | 三级路线: {}\n\
+             【全源经济节点链 (Lv.人口+持有经济G)】{} | 连胜败铁律: {} | 活跃修正源: {:?}{special_unlock_str}\
+             【左侧已激活羁绊】{:?} | 已选强化: {:?}\n\
+             【当前商店】{:?} (命中主线必拿: {:?} | {})\n\
+             【锁血数学期望 & 装备效果】节点: {} | 目标: {:?} | 期望耗资 {}G (P80 {}G，单D命中 {:.1}%) vs 预计净搜牌金 {}G | 效果: {}\n\
+             【局势评估】{} | 推荐主线留牌: [{}]\n\
+             【后期追三星4/5/7费评估】{three_star_line}\n\
              【下轮候选对手】{} | {}\n\
              【硬护栏约束】\n{}\n\
              {kb_facts}\n\
              {skills_md}",
+            bundle.meta_report.active_strategy_label,
+            bundle.meta_report.augment_flex_tip.as_deref().unwrap_or(""),
             board.stage,
-            board.level,
-            board.xp_to_next_level_gold,
-            board.gold,
+            et.current_snapshot_badge,
+            ec.level_up_cost_now,
+            et.streak_badge,
+            ec.current_interest,
+            et.factors.max_interest,
+            ec.free_modulo_gold,
             board.hp,
+            alp.pace_archetype_label,
+            alp.current_turn.headline,
+            alp.hud_level_plan_line,
+            et.hud_compact_chain,
+            streak_alert_str,
+            et.factors.active_tags,
+            board.active_traits,
+            board.active_augments,
             board.shop_cards,
             shop_hits,
-            board.ally_units.iter().map(|u| format!("{}({}★)", u.name, u.star)).collect::<Vec<_>>(),
-            board.bench_units,
-            board.active_augments,
-            bundle.meta_report.primary_goal.badge,
-            bundle.meta_report.primary_goal.action_text,
-            bundle.matchup.win_probability_pct,
+            ec.shop_buy_interest_note,
+            st.launch_window,
+            st.key_targets,
+            st.expected_stabilize_gold,
+            st.p80_stabilize_gold,
+            st.primary_carry_roll_hit_pct,
+            st.projected_roll_budget,
+            st.item_synergy_effect,
+            bundle.matchup.verdict,
             holds.join(", "),
             bundle.next_opponent.hud_headline,
             bundle.next_opponent.behavior_counter_headline,

@@ -3,9 +3,12 @@ use crate::combat_sim::CombatMatchupReport;
 use crate::config::{
     AI_HOTKEY_PRESETS, AppConfig, CaptureConfig, normalize_ai_trigger_hotkey, normalize_proxy_url,
 };
-use crate::economy::{EconomyEngine, ThreeStarReport};
+use crate::economy::{
+    CurrentTurnXpActionKind, EconomyEngine, RealtimeEconTimelineReport, StreakScenario,
+    ThreeStarReport,
+};
 use crate::harness::{FullAnalysisBundle, HarnessEngine, TacticalAdvice};
-use crate::kb::{KnowledgeBase, OpggUnitBuild};
+use crate::kb::{IntentUpdateAction, KnowledgeBase, OpggUnitBuild};
 use crate::llm::LlmClient;
 use crate::matchmaking::{MatchmakingTracker, NextOpponentPrediction};
 use crate::meta_advisor::{DynamicMetaReport, PrimaryGoalKind};
@@ -64,10 +67,10 @@ const SCOUT_DURATION_CHOICES: [(u64, &str); 3] = [
 ];
 
 const QUICK_QUESTION_PILLS: [&str; 4] = [
-    "运气不好D不到Key牌怎么止损变阵？",
-    "接下来几回合该搜牌还是存钱上人口？",
-    "结合当前来牌与海克斯能转哪套上限更高？",
-    "这局有机会追三星五费/七费吗，怎么留钱？",
+    "这把我想玩真实伤害阵容，全自动上人口与锁血怎么规划？",
+    "遇到羁绊天梯或想解锁7费史密奇，升级节奏与提前留牌怎么走？",
+    "按当前实时经济，哪回合升8级D哪些Key牌到二星能锁血？",
+    "运气不好D不到Key牌或海克斯不对怎么灵活变阵？",
 ];
 
 /// 海克斯深空暗黑电竞设计系统
@@ -400,6 +403,9 @@ pub struct TftHarnessApp {
     pub quests: Vec<SpecialQuestInsight>,
     pub meta_report: DynamicMetaReport,
     pub next_opponent: NextOpponentPrediction,
+    pub econ_timeline: RealtimeEconTimelineReport,
+    pub econ_scenario: StreakScenario,
+    pub econ_sandbox_expanded: bool,
 
     pub active_tab: usize,
     pub deck_search_query: String,
@@ -498,6 +504,13 @@ impl TftHarnessApp {
                 None,
                 None,
             );
+        let econ_scenario = StreakScenario::CurrentMomentum;
+        let econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
+            &kb,
+            &board,
+            econ_scenario,
+            meta_report.stabilization.expected_stabilize_gold,
+        );
         let advice = TacticalAdvice::default();
 
         let sentinel_enabled_flag = Arc::new(AtomicBool::new(cfg.pivot_trigger_mode != 2));
@@ -531,6 +544,9 @@ impl TftHarnessApp {
             quests,
             meta_report,
             next_opponent,
+            econ_timeline,
+            econ_scenario,
+            econ_sandbox_expanded: false,
             active_tab: 0,
             deck_search_query: String::new(),
             unit_search_query: String::new(),
@@ -728,14 +744,10 @@ impl TftHarnessApp {
         self.learner = SelfLearner::load_for_season(&self.base_dir, &self.kb.season_id);
         self.online_item_cache.clear();
         self.dynamic_roster_search.clear();
-        self.board.active_xp_encounters.clear();
-        self.board.match_dynamic_traits.clear();
-        self.board.dynamic_trait_proc_counts.clear();
+        self.board.clear_match_ephemeral_state();
         self.ensure_valid_compare_pair();
         self.needs_season_chess_sync = true;
-        if self.has_active_playbook {
-            self.recompute_local(None);
-        }
+        self.recompute_local(None);
         if self.kb.champions.is_empty() {
             self.status_banner = format!(
                 "已切换至大版本【{} · {}】（本地尚未下载该版本棋子），请点击高亮的【同步版本棋子】按钮拉取弈子与头像！",
@@ -1176,6 +1188,12 @@ impl TftHarnessApp {
         self.meta_report = det.meta_report;
         self.next_opponent = det.next_opponent;
         self.advice = det.advice;
+        self.econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
+            &self.kb,
+            &self.board,
+            self.econ_scenario,
+            self.meta_report.stabilization.expected_stabilize_gold,
+        );
     }
 
     fn spawn_ask_ai(&mut self, capture_screen: bool, custom_question: Option<String>) {
@@ -1201,6 +1219,25 @@ impl TftHarnessApp {
         self.overlay_collapsed = false;
 
         if let Some(q) = &clean_q {
+            match self.kb.parse_user_strategy_intent(q) {
+                IntentUpdateAction::Set(intent) => {
+                    self.board.base_intent = intent;
+                }
+                IntentUpdateAction::Clear => {
+                    self.board.base_intent.clear();
+                }
+                IntentUpdateAction::NoChange => {}
+            }
+            if (q.contains("羁绊天梯") || q.contains("羁绊追踪"))
+                && !self.board.active_augments.iter().any(|a| a.contains("羁绊天梯"))
+            {
+                self.board.active_augments.push("羁绊天梯".to_string());
+            }
+            for u7 in self.kb.season_rules.seven_cost_unlocks.keys() {
+                if q.contains(u7) && !self.board.active_special_quest.contains(u7) {
+                    self.board.active_special_quest = u7.clone();
+                }
+            }
             self.ai_header_label = format!("🙋 你的提问：{q}");
             self.has_active_playbook = true;
             self.recompute_local(Some(q));
@@ -1329,7 +1366,7 @@ impl TftHarnessApp {
 
                 if !LlmClient::is_configured(&cfg.llm) {
                     let msg = format!(
-                        "{local_fallback}\n（💡 提示：尚未填写 API Key，以上由本地物理引擎 0ms 生成；在 Tab 5 填入 Key 后可启用大模型流式深度解答）"
+                        "{local_fallback}\n（💡 提示：尚未填写 API Key，以上由本地物理引擎 0ms 生成；在 Tab 6 填入 Key 后可启用大模型流式深度解答）"
                     );
                     let _ = tx.send(BgMessage::AiStreamFinished {
                         gen_id,
@@ -1523,6 +1560,13 @@ impl TftHarnessApp {
         self.three_star = None;
         self.quests.clear();
         self.next_opponent = self.tracker.predict_next_opponents();
+        self.econ_scenario = StreakScenario::CurrentMomentum;
+        self.econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
+            &self.kb,
+            &self.board,
+            self.econ_scenario,
+            self.meta_report.stabilization.expected_stabilize_gold,
+        );
         self.last_capture_ocr_summary = "✨ 上局已结束并清空 HUD 面板 · 等待下一局对局启动".into();
         self.status_banner = match evo_note {
             Some(msg) => format!("{reason} · 自进化归档: {msg}"),
@@ -1572,6 +1616,7 @@ impl TftHarnessApp {
         let mut clicked_ctrl = false;
         let mut trigger_quick_ask = false;
         let mut trigger_clear_hud = false;
+        let mut trigger_clear_intent = false;
         let mut dismiss_alert = false;
         let mut chosen_question: Option<String> = None;
 
@@ -1636,6 +1681,27 @@ impl TftHarnessApp {
                                 .children(|ui| {
                                     ui.text(txt).text_size(11.0).font_medium().text_color(fg);
                                 });
+                        }
+                        if self.board.streak_count != 0
+                            || self.econ_timeline.streak_badge.contains("连")
+                        {
+                            let is_win_s = self.board.streak_count > 0
+                                || self.econ_timeline.streak_badge.contains("连胜");
+                            let s_col = if is_win_s { amber_light } else { cyan_col };
+                            ui.container(
+                                Style::row()
+                                    .px(8)
+                                    .py(2)
+                                    .bg(s_col.alpha(0.16))
+                                    .border(1, s_col.alpha(0.45))
+                                    .rounded(99),
+                            )
+                            .children(|ui| {
+                                ui.text(&self.econ_timeline.streak_badge)
+                                    .text_size(10.8)
+                                    .font_bold()
+                                    .text_color(s_col);
+                            });
                         }
                     }
                     let xp_dyn_hud = EconomyEngine::resolve_xp_dynamics(&self.kb, &self.board);
@@ -1992,7 +2058,10 @@ impl TftHarnessApp {
                             .font_bold()
                             .text_color(if is_cap_on { green_light } else { cyan_col });
                         });
-                        ui.text("• 开启捕获后：每回合阶段推进及海克斯/转折事件在后台全自动流式刷新本面板；\n• 局内按 1 / 2 键上下查看对手棋盘时，后台自动顺手记录对手阵容与囤牌；\n• 随时点顶栏【问AI】(或按 Alt+Q) 可直接提问秒回；游戏结束时自动清空本面板。")
+                        ui.text(format_args!(
+                            "• 开启捕获后：后台 0-Token 实时监控阶段、整十利息曲线、真实激活羁绊与商店必买提醒；\n• 按 [{}] 一键触发 AI 流式参谋（或按 Alt+Q 输入我想玩什么阵容定下基本策略基调）；\n• 局内按 1 / 2 键上下查看对手自动记牌；对局结束自动清空本面板。",
+                            self.cfg.ai_trigger_hotkey
+                        ))
                             .w_fill()
                             .text_size(11.3)
                             .text_color(Color::hex(0xcbd5e1));
@@ -2063,6 +2132,49 @@ impl TftHarnessApp {
                     });
                 }
 
+                // ================== 板块 ⓪·5：全周期基本策略基调 & 3-2/4-2 海克斯弹性变阵栏 ==================
+                ui.container(
+                    Style::column()
+                        .w_fill()
+                        .px(10)
+                        .py(7)
+                        .gap(4)
+                        .bg(Color::hex(0x0c192d).alpha(0.92))
+                        .border(1, Color::hex(0x38bdf8).alpha(0.42))
+                        .rounded(10),
+                )
+                .children(|ui| {
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.icon(IconName::Layers).size(14).text_color(cyan_col);
+                        ui.text(format_args!(
+                            "🎯 当前主线：{}",
+                            self.meta_report.active_strategy_label
+                        ))
+                        .text_size(11.6)
+                        .font_bold()
+                        .text_color(Color::hex(0xe0f2fe));
+                        ui.spacer();
+                        if !effective_lock
+                            && self.board.base_intent.is_active()
+                            && ui
+                                .button("解锁摇摆")
+                                .ghost()
+                                .small()
+                                .tooltip("解除当前锁定的基本路线，允许按新海克斯与来牌重新自由定阵")
+                                .clicked()
+                        {
+                            clicked_ctrl = true;
+                            trigger_clear_intent = true;
+                        }
+                    });
+                    if let Some(flex_tip) = &self.meta_report.augment_flex_tip {
+                        ui.text(flex_tip)
+                            .w_fill()
+                            .text_size(11.2)
+                            .text_color(amber_light);
+                    }
+                });
+
                 // ================== 板块 ①：核心定阵 / 霉运止损解惑结论 ==================
                 let (goal_col, goal_icon) = match self.meta_report.primary_goal.kind {
                     PrimaryGoalKind::BailoutPivot => (red_col, IconName::Refresh),
@@ -2129,6 +2241,94 @@ impl TftHarnessApp {
                                 .text_size(11.5)
                                 .font_medium()
                                 .text_color(ts_col);
+                        });
+                    }
+
+                    // 实时展示【全自动上人口三级规划 + 本轮 F 键指令 + 全源经济节点 (Lv.人口+持有经济G)】摘要
+                    {
+                        let ec = &self.meta_report.econ_curve;
+                        let st = &self.meta_report.stabilization;
+                        let et = &self.econ_timeline;
+                        let alp = &et.auto_level_plan;
+                        let f_col = match alp.current_turn.kind {
+                            CurrentTurnXpActionKind::LevelUpNow => green_light,
+                            CurrentTurnXpActionKind::PreLevelPump => cyan_col,
+                            CurrentTurnXpActionKind::HoldForAutoLevel => amber_light,
+                            CurrentTurnXpActionKind::HoldForInterestOrReroll => Color::hex(0xfca5a5),
+                        };
+                        ui.container(
+                            Style::column()
+                                .w_fill()
+                                .p(7)
+                                .mt(2)
+                                .gap(3)
+                                .bg(Color::hex(0x07101f))
+                                .border(1, Color::hex(0x1f3658))
+                                .rounded(8),
+                        )
+                        .children(|ui| {
+                            ui.text(format_args!(
+                                "💰 实时资产：{} · {} · +{}G/{}G息(余{}G)",
+                                et.current_snapshot_badge,
+                                et.streak_badge,
+                                ec.current_interest,
+                                et.factors.max_interest,
+                                ec.free_modulo_gold
+                            ))
+                            .w_fill()
+                            .text_size(11.0)
+                            .font_bold()
+                            .text_color(Color::hex(0xe0f2fe));
+
+                            ui.text(&alp.current_turn.headline)
+                                .w_fill()
+                                .text_size(11.1)
+                                .font_bold()
+                                .text_color(f_col);
+
+                            ui.text(format_args!("🗺️ 上人口规划：{}", alp.hud_level_plan_line))
+                                .w_fill()
+                                .text_size(10.9)
+                                .font_medium()
+                                .text_color(green_light);
+
+                            if let Some(sp) = &alp.special_trait_unlock_plan {
+                                ui.text(format_args!(
+                                    "{} · 升级途顺手留: [{}]",
+                                    sp.mode_title,
+                                    if sp.pre_hold_detail_badges.is_empty() {
+                                        "拼图已齐".to_string()
+                                    } else {
+                                        sp.pre_hold_detail_badges.join(" / ")
+                                    }
+                                ))
+                                .w_fill()
+                                .text_size(10.8)
+                                .font_bold()
+                                .text_color(purple_col);
+                            }
+
+                            if let Some(s_alert) = &et.streak_tactical_alert {
+                                ui.text(format_args!("⚡ {s_alert}"))
+                                    .w_fill()
+                                    .text_size(10.8)
+                                    .font_medium()
+                                    .text_color(amber_light);
+                            }
+
+                            if !st.key_targets.is_empty() {
+                                ui.text(format_args!(
+                                    "🎲 锁血期望：【{}】D出 {} | 期望 ~{}G (单D命中{:.1}%)",
+                                    st.launch_window,
+                                    st.key_targets.join(" + "),
+                                    st.expected_stabilize_gold,
+                                    st.primary_carry_roll_hit_pct
+                                ))
+                                .w_fill()
+                                .text_size(10.9)
+                                .font_medium()
+                                .text_color(Color::hex(0xfde68a));
+                            }
                         });
                     }
                 });
@@ -2353,6 +2553,11 @@ impl TftHarnessApp {
         if trigger_clear_hud {
             self.handle_new_match_reset();
         }
+        if trigger_clear_intent {
+            self.board.base_intent.clear();
+            self.recompute_local(None);
+            self.status_banner = "已解除固定路线锁定，恢复随海克斯与来牌自由动态定阵。".into();
+        }
         if dismiss_alert {
             self.sentinel.active_alert = None;
         }
@@ -2455,7 +2660,7 @@ impl TftHarnessApp {
                     ui.spacer();
 
                     if (self.kb.champions.is_empty() || self.needs_season_chess_sync)
-                        && self.active_tab != 3
+                        && self.active_tab != 4
                         && ui
                             .button("前往同步版本棋子")
                             .icon(IconName::Sync)
@@ -2463,7 +2668,7 @@ impl TftHarnessApp {
                             .small()
                             .clicked()
                     {
-                        self.active_tab = 3;
+                        self.active_tab = 4;
                     }
 
                     let cap_on = self.capture_running.load(Ordering::Relaxed);
@@ -2621,28 +2826,31 @@ impl TftHarnessApp {
                 });
             });
 
-            // 满宽 5-Tab 导航栏（新增独立的棋子数值、推荐装备与多羁绊强度对比专舱）
+            // 满宽 6-Tab 导航栏（新增独立的「💰 实时经济系统」全源推演与连胜/连败精算专舱）
             ui.segmented(&mut self.active_tab)
                 .large()
                 .w_fill()
                 .children(|g| {
-                    g.item(0, "1. 快捷键与对手档案")
+                    g.item(0, "1. 实时监控与对手")
                         .icon(IconName::Keyboard);
-                    g.item(1, "2. OP.GG 推荐阵容")
+                    g.item(1, "2. 💰 实时经济系统")
+                        .icon(IconName::Layers);
+                    g.item(2, "3. OP.GG 推荐阵容")
                         .icon(IconName::Sparkle);
-                    g.item(2, "3. 棋子数值与强度对比")
+                    g.item(3, "4. 棋子数值与对比")
                         .icon(IconName::Compare);
-                    g.item(3, "4. 版本与数据同步")
+                    g.item(4, "5. 版本与数据同步")
                         .icon(IconName::Sync);
-                    g.item(4, "5. API Key 与代理设置")
+                    g.item(5, "6. API Key 与设置")
                         .icon(IconName::Settings);
                 });
 
             ui.scroll().fill().children(|ui| match self.active_tab {
                 0 => self.render_tab_guide_and_opponents(ui),
-                1 => self.render_tab_opgg_gallery(ui),
-                2 => self.render_tab_unit_compare(ui),
-                3 => self.render_tab_sync_center(ui),
+                1 => self.render_tab_realtime_economy(ui),
+                2 => self.render_tab_opgg_gallery(ui),
+                3 => self.render_tab_unit_compare(ui),
+                4 => self.render_tab_sync_center(ui),
                 _ => self.render_tab_settings_cockpit(ui),
             });
         });
@@ -3541,12 +3749,783 @@ impl TftHarnessApp {
             *cur = (*cur as i32 + delta).clamp(0, 99) as u32;
             changed = true;
         }
-        if changed && self.has_active_playbook {
+        if changed {
             self.recompute_local(None);
         }
     }
 
-    // ----------------------- Tab 2: OP.GG 推荐阵容馆 (纯粹浏览与搜索) -----------------------
+    // ----------------------- Tab 2: 💰 全自动屏幕经济感知 & 清晰上人口全景规划系统 -----------------------
+    fn render_tab_realtime_economy(&mut self, ui: &mut Ui<'_>) {
+        let green_col = Color::hex(0x22c55e);
+        let green_light = Color::hex(0x4ade80);
+        let amber_col = Color::hex(0xf59e0b);
+        let amber_light = Color::hex(0xfbbf24);
+        let cyan_col = Color::hex(0x38bdf8);
+        let purple_col = Color::hex(0xc084fc);
+        let muted_col = Color::hex(0x94a3b8);
+
+        let mut toggle_sandbox_drawer = false;
+        let mut new_scenario: Option<StreakScenario> = None;
+        let mut set_streak_exact: Option<i32> = None;
+        let mut streak_delta: i32 = 0;
+        let mut set_stage_manual: Option<&'static str> = None;
+        let mut level_delta: i32 = 0;
+        let mut gold_delta: i32 = 0;
+        let mut xp_rem_delta: i32 = 0;
+        let mut toggle_aug: Option<String> = None;
+        let mut toggle_enc: Option<String> = None;
+        let mut toggle_item: Option<String> = None;
+        let mut toggle_unit: Option<String> = None;
+        let mut toggle_special_smeech = false;
+        let mut clear_all_modifiers = false;
+
+        let streak_rules_str: Vec<String> = self
+            .kb
+            .season_rules
+            .econ_rules
+            .streak_brackets
+            .iter()
+            .map(|b| {
+                if b.max_streak >= 50 {
+                    format!("{}+连:+{}G", b.min_streak, b.bonus_gold)
+                } else if b.min_streak == b.max_streak {
+                    format!("{}连:+{}G", b.min_streak, b.bonus_gold)
+                } else {
+                    format!("{}~{}连:+{}G", b.min_streak, b.max_streak, b.bonus_gold)
+                }
+            })
+            .collect();
+
+        ui.column().w_fill().gap(14).pb(28).children(|ui| {
+            let ec = &self.meta_report.econ_curve;
+            let et = &self.econ_timeline;
+            let alp = &et.auto_level_plan;
+
+            // ==================== 置顶第一大舱：🎯 全自动上人口全景规划路线图 & 本回合 F 键精确指令 ====================
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(16)
+                    .gap(12)
+                    .bg(Color::hex(0x0d1628))
+                    .bg_gradient(Gradient::linear(
+                        115.0,
+                        Color::hex(0x112548),
+                        Color::hex(0x0a1220),
+                    ))
+                    .border(1, Color::hex(0x2e5388))
+                    .rounded(18),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(10).children(|ui| {
+                    ui.icon(IconName::ArrowUpRight).size(20).text_color(green_light);
+                    ui.heading("全自动上人口全景规划 & 本回合 F 键精确指令");
+                    ui.badge(&alp.pace_archetype_label).primary();
+                    ui.spacer();
+                    ui.badge(if self.capture_running.load(Ordering::Relaxed) {
+                        "🟢 1.5s 屏幕实时自动感知中 (零手动)"
+                    } else {
+                        "⚪ 待开启屏幕捕获 (开启后全自动闭环计算)"
+                    })
+                    .success();
+                });
+
+                // 自动感知参数一行式只读状态条
+                ui.container(
+                    Style::row()
+                        .w_fill()
+                        .px(12)
+                        .py(6)
+                        .gap(8)
+                        .items_center()
+                        .bg(Color::hex(0x080f1d))
+                        .border(1, Color::hex(0x1d3152))
+                        .rounded(10),
+                )
+                .children(|ui| {
+                    ui.text(&alp.auto_sensing_summary)
+                        .text_size(11.6)
+                        .font_medium()
+                        .text_color(Color::hex(0xcbd5e1));
+                    ui.spacer();
+                    for tag in et.factors.active_tags.iter().take(4) {
+                        ui.badge(tag).success();
+                    }
+                });
+
+                // 【核心焦点横幅】本回合经验键 (F) 唯一精确操作指令
+                let (dir_border, dir_bg, dir_fg) = match alp.current_turn.kind {
+                    CurrentTurnXpActionKind::LevelUpNow => {
+                        (green_light, Color::hex(0x062e20), green_light)
+                    }
+                    CurrentTurnXpActionKind::PreLevelPump => {
+                        (cyan_col, Color::hex(0x0a2540), cyan_col)
+                    }
+                    CurrentTurnXpActionKind::HoldForAutoLevel => {
+                        (amber_light, Color::hex(0x2e1f06), amber_light)
+                    }
+                    CurrentTurnXpActionKind::HoldForInterestOrReroll => {
+                        (Color::hex(0x475569), Color::hex(0x111a2c), Color::hex(0xf1f5f9))
+                    }
+                };
+                ui.container(
+                    Style::column()
+                        .w_fill()
+                        .px(14)
+                        .py(11)
+                        .gap(4)
+                        .bg(dir_bg)
+                        .border(1, dir_border)
+                        .rounded(14),
+                )
+                .children(|ui| {
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.icon(IconName::Zap).size(17).text_color(dir_fg);
+                        ui.text(&alp.current_turn.headline)
+                            .text_size(15.0)
+                            .font_bold()
+                            .text_color(dir_fg);
+                        ui.spacer();
+                        ui.badge(&alp.current_turn.after_action_badge).primary();
+                    });
+                    ui.text(&alp.current_turn.reason_detail)
+                        .w_fill()
+                        .text_size(12.0)
+                        .text_color(Color::hex(0xe2e8f0));
+                });
+
+                // 【后续三级上人口里程碑横向路线卡片】
+                if !alp.milestones.is_empty() {
+                    ui.row().w_fill().gap(10).children(|ui| {
+                        for (m_idx, m) in alp.milestones.iter().enumerate() {
+                            let m_accent = match m_idx {
+                                0 => cyan_col,
+                                1 => green_light,
+                                _ => amber_light,
+                            };
+                            ui.container(
+                                Style::column()
+                                    .w(Sizing::Grow(1.0))
+                                    .p(13)
+                                    .gap(6)
+                                    .bg(Color::hex(0x08101e))
+                                    .border(1, m_accent.alpha(0.55))
+                                    .rounded(14),
+                            )
+                            .children(|ui| {
+                                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.text(&m.step_tag)
+                                        .text_size(11.5)
+                                        .font_bold()
+                                        .text_color(m_accent);
+                                    ui.spacer();
+                                    ui.badge(format_args!("推荐回合 {}", m.recommended_stage))
+                                        .primary();
+                                });
+
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    ui.text(format_args!(
+                                        "{} 升 Lv.{}",
+                                        m.recommended_stage, m.target_level
+                                    ))
+                                    .text_size(17.5)
+                                    .font_bold()
+                                    .text_color(Color::hex(0xf8fafc));
+                                    ui.text("➔").text_size(14.0).text_color(muted_col);
+                                    ui.text(&m.after_level_badge)
+                                        .text_size(16.0)
+                                        .font_bold()
+                                        .text_color(green_light);
+                                });
+
+                                ui.text(if m.press_f_count == 0 {
+                                    "届时自然涨满经验免费自动跨级（按 0 下 F · 花 0G）".to_string()
+                                } else {
+                                    format!(
+                                        "届时自然还差 {} XP ➔ 按 {} 下 F（花 {}G）",
+                                        m.xp_deficit_at_stage, m.press_f_count, m.spend_gold
+                                    )
+                                })
+                                .w_fill()
+                                .text_size(11.8)
+                                .font_medium()
+                                .text_color(amber_light);
+
+                                ui.text(&m.window_comparison_note)
+                                    .w_fill()
+                                    .text_size(11.2)
+                                    .text_color(muted_col);
+
+                                ui.separator();
+
+                                ui.text(format_args!("▶ 升后战术：{}", m.post_level_tactic))
+                                    .w_fill()
+                                    .text_size(11.6)
+                                    .text_color(Color::hex(0xe2e8f0));
+                            });
+                        }
+                    });
+                }
+            });
+
+            // ==================== 条件自动激活专舱：🧬《羁绊天梯》PVP 兑奖 & 👑 7费【史密奇】多羁绊解锁规划 ====================
+            if let Some(sp) = &alp.special_trait_unlock_plan {
+                ui.container(
+                    Style::column()
+                        .w_fill()
+                        .p(16)
+                        .gap(10)
+                        .bg(Color::hex(0x131029))
+                        .border(1, purple_col.alpha(0.75))
+                        .rounded(18),
+                )
+                .children(|ui| {
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.icon(IconName::Sparkle).size(19).text_color(purple_col);
+                        ui.text(&sp.mode_title)
+                            .text_size(14.5)
+                            .font_bold()
+                            .text_color(Color::hex(0xf3e8ff));
+                        ui.spacer();
+                        ui.badge(format_args!(
+                            "当前非单人羁绊: {} 个 ➔ 目标 Lv.{} 冲 {}+ 个",
+                            sp.current_non_unique_count, sp.target_level, sp.target_trait_count
+                        ))
+                        .warning();
+                    });
+
+                    if !sp.pre_hold_low_cost_units.is_empty() {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text("🛒 升级途中必留低费三羁绊工具卡 (已自动接入 HUD 商店绿框提醒):")
+                                .text_size(12.0)
+                                .font_bold()
+                                .text_color(green_light);
+                            for (u_idx, uname) in sp.pre_hold_low_cost_units.iter().enumerate() {
+                                let detail = sp
+                                    .pre_hold_detail_badges
+                                    .get(u_idx)
+                                    .cloned()
+                                    .unwrap_or_else(|| uname.clone());
+                                ui.container(
+                                    Style::row()
+                                        .px(8)
+                                        .py(4)
+                                        .gap(6)
+                                        .items_center()
+                                        .bg(Color::hex(0x091324))
+                                        .border(1, green_col.alpha(0.65))
+                                        .rounded(9),
+                                )
+                                .children(|ui| {
+                                    draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, uname, 22);
+                                    ui.text(detail)
+                                        .text_size(11.5)
+                                        .font_medium()
+                                        .text_color(Color::hex(0xecfdf5));
+                                });
+                            }
+                        });
+                    }
+
+                    ui.container(
+                        Style::column()
+                            .w_fill()
+                            .p(10)
+                            .gap(4)
+                            .bg(Color::hex(0x0a0d1c))
+                            .border(1, Color::hex(0x312e81))
+                            .rounded(10),
+                    )
+                    .children(|ui| {
+                        ui.text(&sp.flash_roster_summary)
+                            .w_fill()
+                            .text_size(11.8)
+                            .font_bold()
+                            .text_color(cyan_col);
+                        for step_line in &sp.execution_steps {
+                            ui.text(step_line)
+                                .w_fill()
+                                .text_size(11.6)
+                                .text_color(Color::hex(0xe2e8f0));
+                        }
+                    });
+                });
+            }
+
+            // ==================== 第二大舱：📡 实时资产总览 (Lv.人口+持有经济G) & 逐回合双态推演总表 ====================
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(16)
+                    .gap(10)
+                    .bg(Color::hex(0x0d1524))
+                    .border(1, Color::hex(0x22385c))
+                    .rounded(18),
+            )
+            .children(|ui| {
+                // 紧凑只读四大资产胶囊条
+                ui.row().w_fill().items_center().gap(10).children(|ui| {
+                    ui.icon(IconName::Clock).size(18).text_color(cyan_col);
+                    ui.text(format_args!(
+                        "实时资产：{} · {}",
+                        et.current_snapshot_badge, et.streak_badge
+                    ))
+                    .text_size(14.0)
+                    .font_bold()
+                    .text_color(Color::hex(0xf8fafc));
+
+                    ui.badge(if et.factors.disable_interest {
+                        format!("禁息(+{}G/轮)", et.factors.per_round_aug_gold)
+                    } else {
+                        format!(
+                            "利息 +{}G/{}G上限 · 无损余钱 {}G",
+                            ec.current_interest, et.factors.max_interest, ec.free_modulo_gold
+                        )
+                    })
+                    .success();
+
+                    if et.ping_pong_loss_by_4_2 > 0 && self.board.stage.as_str() < "4-2" {
+                        ui.badge(format_args!(
+                            "一胜一负到4-2比保连少拿~{}G",
+                            et.ping_pong_loss_by_4_2
+                        ))
+                        .warning();
+                    }
+
+                    ui.spacer();
+                    ui.text(format_args!(
+                        "连胜败规则: {} · PVP赢先+{}G跨档结息 · 野怪保连照发",
+                        streak_rules_str.join("/"),
+                        self.kb.season_rules.econ_rules.pvp_win_coin
+                    ))
+                    .text_size(11.0)
+                    .text_color(muted_col);
+                });
+
+                if let Some(alert_txt) = &et.streak_tactical_alert {
+                    ui.container(
+                        Style::row()
+                            .w_fill()
+                            .px(12)
+                            .py(7)
+                            .gap(8)
+                            .items_center()
+                            .bg(amber_col.alpha(0.14))
+                            .border(1, amber_light)
+                            .rounded(10),
+                    )
+                    .children(|ui| {
+                        ui.icon(IconName::Zap).size(14).text_color(amber_light);
+                        ui.text(alert_txt)
+                            .w_fill()
+                            .text_size(11.8)
+                            .font_bold()
+                            .text_color(Color::hex(0xfef3c7));
+                    });
+                }
+
+                // 表头
+                ui.container(
+                    Style::row()
+                        .w_fill()
+                        .px(12)
+                        .py(8)
+                        .gap(10)
+                        .items_center()
+                        .bg(Color::hex(0x13223b))
+                        .rounded(10),
+                )
+                .children(|ui| {
+                    ui.container(Style::row().w(108)).children(|ui| {
+                        ui.text("回合阶段").text_size(11.8).font_bold().text_color(muted_col);
+                    });
+                    ui.container(Style::row().w(96)).children(|ui| {
+                        ui.text("连胜/败层数").text_size(11.8).font_bold().text_color(muted_col);
+                    });
+                    ui.container(Style::row().w(240)).children(|ui| {
+                        ui.text("纯蓄息自然态 (人口等级 + 持有经济)")
+                            .text_size(11.8)
+                            .font_bold()
+                            .text_color(cyan_col);
+                    });
+                    ui.container(Style::row().w(225)).children(|ui| {
+                        ui.text("该回合拉关键人口启动态")
+                            .text_size(11.8)
+                            .font_bold()
+                            .text_color(green_light);
+                    });
+                    ui.container(Style::row().w(Sizing::Grow(1.0))).children(|ui| {
+                        ui.text("本轮战后 → 迈向下一轮完整收入拆解")
+                            .text_size(11.8)
+                            .font_bold()
+                            .text_color(amber_light);
+                    });
+                });
+
+                // 逐回合数据行（把命中自动上人口里程碑的回合直接打上醒目标签！）
+                for (idx, row) in et.rows.iter().enumerate() {
+                    let is_now = idx == 0;
+                    let hit_milestone = alp
+                        .milestones
+                        .iter()
+                        .find(|m| m.recommended_stage == row.stage);
+                    let row_bg = if is_now {
+                        Color::hex(0x112544)
+                    } else if hit_milestone.is_some() {
+                        Color::hex(0x082a22)
+                    } else if idx % 2 == 0 {
+                        Color::hex(0x09111f)
+                    } else {
+                        Color::hex(0x0c1628)
+                    };
+                    let row_border = if is_now {
+                        cyan_col.alpha(0.65)
+                    } else if hit_milestone.is_some() {
+                        green_light.alpha(0.65)
+                    } else {
+                        Color::hex(0x182740)
+                    };
+
+                    ui.container(
+                        Style::row()
+                            .w_fill()
+                            .px(12)
+                            .py(8)
+                            .gap(10)
+                            .items_center()
+                            .bg(row_bg)
+                            .border(1, row_border)
+                            .rounded(10),
+                    )
+                    .children(|ui| {
+                        ui.container(Style::row().w(108).items_center().gap(4))
+                            .children(|ui| {
+                                ui.text(&row.stage)
+                                    .text_size(12.8)
+                                    .font_bold()
+                                    .text_color(if is_now {
+                                        cyan_col
+                                    } else if hit_milestone.is_some() {
+                                        green_light
+                                    } else {
+                                        Color::hex(0xf8fafc)
+                                    });
+                                if is_now {
+                                    ui.badge("当前").primary();
+                                } else if let Some(ms) = hit_milestone {
+                                    ui.badge(format_args!("🎯升Lv.{}", ms.target_level)).success();
+                                } else if row.is_pve {
+                                    ui.badge("🐉野怪").success();
+                                } else if row.passes_carousel {
+                                    ui.badge("🎠选秀后").warning();
+                                }
+                            });
+
+                        ui.container(Style::row().w(96).items_center()).children(|ui| {
+                            let s_bonus = self
+                                .kb
+                                .season_rules
+                                .econ_rules
+                                .streak_bonus_for(row.streak_at_turn);
+                            let (s_txt, s_col) = if row.streak_at_turn > 0 {
+                                (
+                                    format!("🔥{}连(+{}G)", row.streak_at_turn, s_bonus),
+                                    amber_light,
+                                )
+                            } else if row.streak_at_turn < 0 {
+                                (
+                                    format!("❄️{}败(+{}G)", row.streak_at_turn.abs(), s_bonus),
+                                    cyan_col,
+                                )
+                            } else {
+                                ("⚖️ 0 无连".to_string(), muted_col)
+                            };
+                            ui.text(s_txt).text_size(11.6).font_medium().text_color(s_col);
+                        });
+
+                        ui.container(Style::column().w(240).gap(2)).children(|ui| {
+                            ui.text(&row.natural_badge)
+                                .text_size(12.5)
+                                .font_bold()
+                                .text_color(Color::hex(0xf8fafc));
+                            if row.natural_gold_band.0 != row.natural_gold_band.1 {
+                                ui.text(format_args!(
+                                    "波动区间: [保守 {}G ~ 上限 {}G]",
+                                    row.natural_gold_band.0, row.natural_gold_band.1
+                                ))
+                                .text_size(10.6)
+                                .text_color(muted_col);
+                            }
+                        });
+
+                        ui.container(Style::row().w(225).items_center()).children(|ui| {
+                            let l_col = if row.gold_after_level_up < 0 {
+                                Color::hex(0x64748b)
+                            } else if row.can_stabilize_roll {
+                                green_light
+                            } else {
+                                amber_light
+                            };
+                            ui.text(&row.level_up_badge)
+                                .text_size(12.0)
+                                .font_bold()
+                                .text_color(l_col);
+                        });
+
+                        ui.container(Style::row().w(Sizing::Grow(1.0)).items_center())
+                            .children(|ui| {
+                                ui.text(&row.next_income_breakdown)
+                                    .w_fill()
+                                    .text_size(11.3)
+                                    .text_color(Color::hex(0xcbd5e1));
+                            });
+                    });
+                }
+            });
+
+            // ==================== 底部默认折叠的局外离线沙盘模拟抽屉（局内全自动运行，零手动打扰） ====================
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .px(14)
+                    .py(10)
+                    .gap(10)
+                    .bg(Color::hex(0x0a101d))
+                    .border(1, Color::hex(0x1a2942))
+                    .rounded(14),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.icon(IconName::Wrench).size(14).text_color(muted_col);
+                    ui.text("局内开启捕获后所有经济、经验汇率、连胜与海克斯均由屏幕实时自动感知，无需手动设置。")
+                        .text_size(11.5)
+                        .text_color(muted_col);
+                    ui.spacer();
+                    if ui
+                        .button(if self.econ_sandbox_expanded {
+                            "收起离线沙盘推演 ▲"
+                        } else {
+                            "🛠️ 局外离线沙盘模拟 (可选) ▼"
+                        })
+                        .ghost()
+                        .small()
+                        .clicked()
+                    {
+                        toggle_sandbox_drawer = true;
+                    }
+                });
+
+                if self.econ_sandbox_expanded {
+                    ui.separator();
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("沙盘阶段/盘面模拟:").text_size(11.3).text_color(muted_col);
+                        for st_preset in ["2-1", "2-5", "2-6", "3-2", "3-5", "4-1", "4-2", "5-1"] {
+                            let btn = if self.board.stage == st_preset {
+                                ui.button(st_preset).primary().small()
+                            } else {
+                                ui.button(st_preset).ghost().small()
+                            };
+                            if btn.clicked() {
+                                set_stage_manual = Some(st_preset);
+                            }
+                        }
+                        if ui.button("Lv-").outline().small().clicked() {
+                            level_delta = -1;
+                        }
+                        if ui.button("Lv+").outline().small().clicked() {
+                            level_delta = 1;
+                        }
+                        if ui.button("差XP-4").ghost().small().clicked() {
+                            xp_rem_delta = -4;
+                        }
+                        for (lbl, dg) in [("-10G", -10), ("+10G", 10)] {
+                            if ui.button(lbl).outline().small().clicked() {
+                                gold_delta = dg;
+                            }
+                        }
+                        if ui.button("❄️5败").outline().small().clicked() {
+                            set_streak_exact = Some(-5);
+                        }
+                        if ui.button("-1败").ghost().small().clicked() {
+                            streak_delta = -1;
+                        }
+                        if ui.button("+1胜").ghost().small().clicked() {
+                            streak_delta = 1;
+                        }
+                        if ui.button("🔥5胜").outline().small().clicked() {
+                            set_streak_exact = Some(5);
+                        }
+                    });
+
+                    ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("沙盘情景与特殊路线测试:")
+                            .text_size(11.3)
+                            .text_color(muted_col);
+                        for sc in [
+                            StreakScenario::CurrentMomentum,
+                            StreakScenario::PreserveWinStreak,
+                            StreakScenario::PreserveLossStreak,
+                            StreakScenario::PingPongAlternating,
+                        ] {
+                            let btn = if self.econ_scenario == sc {
+                                ui.button(sc.label()).primary().small()
+                            } else {
+                                ui.button(sc.label()).outline().small()
+                            };
+                            if btn.clicked() {
+                                new_scenario = Some(sc);
+                            }
+                        }
+                        for quick_aug in ["羁绊天梯", "对冲基金", "升级咯！", "花到上头", "存心失利"] {
+                            let active = self.board.active_augments.iter().any(|a| a == quick_aug);
+                            let btn = if active {
+                                ui.button(format!("✓ {quick_aug}")).primary().small()
+                            } else {
+                                ui.button(quick_aug).outline().small()
+                            };
+                            if btn.clicked() {
+                                toggle_aug = Some(quick_aug.to_string());
+                            }
+                        }
+                        let smeech_on = self.board.active_special_quest.contains("史密奇")
+                            || self.board.base_intent.target_carry.as_deref() == Some("史密奇");
+                        if (if smeech_on {
+                            ui.button("✓ 👑解锁史密奇规划").primary().small()
+                        } else {
+                            ui.button("👑测试解锁史密奇").outline().small()
+                        })
+                        .clicked()
+                        {
+                            toggle_special_smeech = true;
+                        }
+                        for enc in &self.kb.season_rules.xp_rules.season_encounters {
+                            let active = self.board.active_xp_encounters.contains(&enc.id);
+                            if (if active {
+                                ui.button(format!("✓ 🌪️{}", enc.name)).primary().small()
+                            } else {
+                                ui.button(format!("🌪️{}", enc.name)).outline().small()
+                            })
+                            .clicked()
+                            {
+                                toggle_enc = Some(enc.id.clone());
+                            }
+                        }
+                        if ui.button("投机者之刃").outline().small().clicked() {
+                            toggle_item = Some("投机者之刃".to_string());
+                        }
+                        if ui.button("巴德").outline().small().clicked() {
+                            toggle_unit = Some("巴德".to_string());
+                        }
+                        if ui.button("重置沙盘").ghost().small().clicked() {
+                            clear_all_modifiers = true;
+                        }
+                    });
+                }
+            });
+        });
+
+        if toggle_sandbox_drawer {
+            self.econ_sandbox_expanded = !self.econ_sandbox_expanded;
+        }
+        let mut need_recompute = false;
+        if let Some(sc) = new_scenario {
+            self.econ_scenario = sc;
+            need_recompute = true;
+        }
+        if let Some(exact_s) = set_streak_exact {
+            self.board.streak_count = exact_s;
+            need_recompute = true;
+        }
+        if streak_delta != 0 {
+            self.board.streak_count = (self.board.streak_count + streak_delta).clamp(-15, 15);
+            need_recompute = true;
+        }
+        if let Some(st_m) = set_stage_manual {
+            self.board.stage = st_m.to_string();
+            need_recompute = true;
+        }
+        if level_delta != 0 {
+            let max_l = self.kb.season_rules.xp_rules.max_level;
+            self.board.level = (self.board.level as i32 + level_delta).clamp(2, max_l as i32) as u8;
+            if self.board.level < max_l {
+                self.board.xp_to_next_level_gold =
+                    self.kb.level_xp_threshold(self.board.level + 1);
+            } else {
+                self.board.xp_to_next_level_gold = 0;
+            }
+            need_recompute = true;
+        }
+        if xp_rem_delta != 0 {
+            let max_l = self.kb.season_rules.xp_rules.max_level;
+            let req = if self.board.level < max_l {
+                self.kb.level_xp_threshold(self.board.level + 1)
+            } else {
+                0
+            };
+            self.board.xp_to_next_level_gold =
+                (self.board.xp_to_next_level_gold + xp_rem_delta).clamp(0, req);
+            need_recompute = true;
+        }
+        if gold_delta != 0 {
+            self.board.gold = (self.board.gold + gold_delta).clamp(0, 250);
+            need_recompute = true;
+        }
+        if let Some(aug) = toggle_aug {
+            if let Some(pos) = self.board.active_augments.iter().position(|x| x == &aug) {
+                self.board.active_augments.remove(pos);
+            } else {
+                self.board.active_augments.push(aug);
+            }
+            need_recompute = true;
+        }
+        if toggle_special_smeech {
+            if self.board.active_special_quest.contains("史密奇") {
+                self.board.active_special_quest.clear();
+            } else {
+                self.board.active_special_quest = "史密奇".to_string();
+            }
+            need_recompute = true;
+        }
+        if let Some(enc_id) = toggle_enc {
+            if let Some(pos) = self
+                .board
+                .active_xp_encounters
+                .iter()
+                .position(|x| x == &enc_id)
+            {
+                self.board.active_xp_encounters.remove(pos);
+            } else {
+                self.board.active_xp_encounters.push(enc_id);
+            }
+            need_recompute = true;
+        }
+        if let Some(it) = toggle_item {
+            if let Some(pos) = self.board.active_econ_items.iter().position(|x| x == &it) {
+                self.board.active_econ_items.remove(pos);
+            } else {
+                self.board.active_econ_items.push(it);
+            }
+            need_recompute = true;
+        }
+        if let Some(un) = toggle_unit {
+            if let Some(pos) = self.board.active_econ_units.iter().position(|x| x == &un) {
+                self.board.active_econ_units.remove(pos);
+            } else {
+                self.board.active_econ_units.push(un);
+            }
+            need_recompute = true;
+        }
+        if clear_all_modifiers {
+            self.board.clear_match_ephemeral_state();
+            self.econ_scenario = StreakScenario::CurrentMomentum;
+            need_recompute = true;
+        }
+        if need_recompute {
+            self.recompute_local(None);
+        }
+    }
+
+    // ----------------------- Tab 3: OP.GG 推荐阵容馆 (纯粹浏览与搜索) -----------------------
     fn render_tab_opgg_gallery(&mut self, ui: &mut Ui<'_>) {
         let mut jump_to_sync_tab = false;
         let total_sample = self
@@ -3733,10 +4712,10 @@ impl TftHarnessApp {
             if shown_count == 0 {
                 ui.empty("当前暂无匹配的参考阵容")
                     .icon(IconName::Search)
-                    .description("若刚切换到新的大版本或需要刷新最新排位阵容，请前往「4. 版本与数据同步」专舱操作。");
+                    .description("若刚切换到新的大版本或需要刷新最新排位阵容，请前往「5. 版本与数据同步」专舱操作。");
                 ui.row().center().children(|ui| {
                     if ui
-                        .button("前往「4. 版本与数据同步」专舱")
+                        .button("前往「5. 版本与数据同步」专舱")
                         .icon(IconName::Sync)
                         .primary()
                         .clicked()
@@ -3748,20 +4727,20 @@ impl TftHarnessApp {
         });
 
         if jump_to_sync_tab {
-            self.active_tab = 3;
+            self.active_tab = 4;
         }
     }
 
-    // ----------------------- Tab 3: 棋子数值检索、真彩推荐神装 & 多羁绊强度对比实验台 -----------------------
+    // ----------------------- Tab 4: 棋子数值检索、真彩推荐神装 & 多羁绊强度对比实验台 -----------------------
     fn render_tab_unit_compare(&mut self, ui: &mut Ui<'_>) {
         if self.kb.champions.is_empty() {
             let mut go_sync = false;
             ui.column().w_fill().p(24).gap(12).items_center().children(|ui| {
                 ui.empty("当前选中的大版本尚未同步本地棋子库")
                     .icon(IconName::Download)
-                    .description("请先前往「4. 版本与数据同步」一键同步当前大版本的弈子三维、羁绊与头像贴图。");
+                    .description("请先前往「5. 版本与数据同步」一键同步当前大版本的弈子三维、羁绊与头像贴图。");
                 if ui
-                    .button("前往「4. 版本与数据同步」同步棋子")
+                    .button("前往「5. 版本与数据同步」同步棋子")
                     .icon(IconName::Sync)
                     .primary()
                     .clicked()
@@ -3770,7 +4749,7 @@ impl TftHarnessApp {
                 }
             });
             if go_sync {
-                self.active_tab = 3;
+                self.active_tab = 4;
             }
             return;
         }
@@ -4878,7 +5857,7 @@ impl TftHarnessApp {
                             .ghost()
                             .clicked()
                     {
-                        self.active_tab = 1;
+                        self.active_tab = 2;
                     }
                 });
             });
@@ -5314,7 +6293,7 @@ impl App for TftHarnessApp {
                     HotkeyAction::AskThreeStarFocus => {
                         self.spawn_stream_ai(
                             true,
-                            Some("结合当前同行卡池与经济，这把如何规划追三星五费/七费的路线？".into()),
+                            Some("结合当前同行卡池与经济富裕度，后期能否卖非核心卡抽三星4费/5费/7费，需要留多少本金？".into()),
                             None,
                         );
                     }
@@ -5403,11 +6382,7 @@ impl App for TftHarnessApp {
                         let prev_major = prev_stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(1);
                         let new_major = snap_board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(1);
                         if prev_major >= 3 && (new_major == 1 || snap_board.stage == "2-1") {
-                            self.board.active_xp_encounters.clear();
-                            self.board.match_dynamic_traits.clear();
-                            self.board.dynamic_trait_proc_counts.clear();
-                            self.board.unlocked_7_costs.clear();
-                            self.board.active_augments.clear();
+                            self.board.clear_match_ephemeral_state();
                         }
                         self.board.stage = snap_board.stage;
                     }
@@ -5415,6 +6390,47 @@ impl App for TftHarnessApp {
                     self.board.gold = snap_board.gold;
                     self.board.hp = snap_board.hp;
                     self.board.xp_to_next_level_gold = snap_board.xp_to_next_level_gold;
+                    if prev_stage != self.board.stage || snap_board.streak_count != 0 {
+                        self.board.streak_count = snap_board.streak_count;
+                    }
+                    if snap_board.measured_extra_gold_per_round > 0.05 {
+                        self.board.measured_extra_gold_per_round =
+                            snap_board.measured_extra_gold_per_round;
+                    }
+                    if snap_board.measured_extra_xp_per_round > 0.05 {
+                        self.board.measured_extra_xp_per_round =
+                            snap_board.measured_extra_xp_per_round;
+                    }
+                    if let Some(rate) = snap_board.inferred_buy_xp_rate {
+                        self.board.inferred_buy_xp_rate = Some(rate);
+                    }
+                    if let Some(max_int) = snap_board.inferred_max_interest {
+                        self.board.inferred_max_interest = Some(max_int);
+                    }
+                    if snap_board.inferred_disable_interest {
+                        self.board.inferred_disable_interest = true;
+                    }
+                    if !snap_board.pending_augment_choices.is_empty() {
+                        self.board.pending_augment_choices = snap_board.pending_augment_choices;
+                    }
+                    for eu in snap_board.active_econ_units {
+                        if !self.board.active_econ_units.contains(&eu) {
+                            self.board.active_econ_units.push(eu);
+                        }
+                    }
+                    for aug in snap_board.active_augments {
+                        if !self.board.active_augments.contains(&aug) {
+                            self.board.active_augments.push(aug);
+                        }
+                    }
+                    self.board.record_current_stage_hp();
+                    if !snap_board.active_traits.is_empty() {
+                        self.board.active_traits = snap_board.active_traits;
+                    }
+                    for (u_bought, cnt_bought) in snap_board.tracked_purchased_units {
+                        let entry = self.board.tracked_purchased_units.entry(u_bought).or_insert(0);
+                        *entry = (*entry).max(cnt_bought);
+                    }
                     for enc_id in snap_board.active_xp_encounters {
                         if !self.board.active_xp_encounters.contains(&enc_id) {
                             self.board.active_xp_encounters.push(enc_id);
@@ -5499,7 +6515,7 @@ impl App for TftHarnessApp {
                 }
                 BgMessage::AiStreamVisionSynced {
                     gen_id,
-                    board: updated_board,
+                    board: mut updated_board,
                     extract: ext,
                     bundle,
                     preview_rgba,
@@ -5511,6 +6527,51 @@ impl App for TftHarnessApp {
                     }
                     self.in_game_detected = true;
                     self.last_capture_ocr_summary = ext.summary_note.clone();
+                    // 保留主线程最新的持久化基本策略基调、屏幕实测反推斜率与连胜状态
+                    if self.board.base_intent.is_active() {
+                        updated_board.base_intent = self.board.base_intent.clone();
+                    }
+                    if !self.board.active_special_quest.is_empty()
+                        && updated_board.active_special_quest.is_empty()
+                    {
+                        updated_board.active_special_quest = self.board.active_special_quest.clone();
+                    }
+                    if updated_board.inferred_buy_xp_rate.is_none() {
+                        updated_board.inferred_buy_xp_rate = self.board.inferred_buy_xp_rate;
+                    }
+                    if updated_board.inferred_max_interest.is_none() {
+                        updated_board.inferred_max_interest = self.board.inferred_max_interest;
+                    }
+                    updated_board.inferred_disable_interest |= self.board.inferred_disable_interest;
+                    updated_board.measured_extra_xp_per_round = updated_board
+                        .measured_extra_xp_per_round
+                        .max(self.board.measured_extra_xp_per_round);
+                    updated_board.measured_extra_gold_per_round = updated_board
+                        .measured_extra_gold_per_round
+                        .max(self.board.measured_extra_gold_per_round);
+                    if updated_board.streak_count == 0 && self.board.streak_count != 0 {
+                        updated_board.streak_count = self.board.streak_count;
+                    }
+                    for it in &self.board.active_econ_items {
+                        if !updated_board.active_econ_items.contains(it) {
+                            updated_board.active_econ_items.push(it.clone());
+                        }
+                    }
+                    for un in &self.board.active_econ_units {
+                        if !updated_board.active_econ_units.contains(un) {
+                            updated_board.active_econ_units.push(un.clone());
+                        }
+                    }
+                    for aug in &self.board.active_augments {
+                        if !updated_board.active_augments.contains(aug) {
+                            updated_board.active_augments.push(aug.clone());
+                        }
+                    }
+                    for enc in &self.board.active_xp_encounters {
+                        if !updated_board.active_xp_encounters.contains(enc) {
+                            updated_board.active_xp_encounters.push(enc.clone());
+                        }
+                    }
                     self.board = updated_board;
                     self.tracker.update_from_vision(
                         &ext.sidebar_players,
@@ -5537,6 +6598,12 @@ impl App for TftHarnessApp {
                         self.quests = bundle.quests;
                         self.meta_report = bundle.meta_report;
                         self.next_opponent = bundle.next_opponent;
+                        self.econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
+                            &self.kb,
+                            &self.board,
+                            self.econ_scenario,
+                            self.meta_report.stabilization.expected_stabilize_gold,
+                        );
                     }
                 }
                 BgMessage::AiStreamDelta { gen_id, text } => {

@@ -1,4 +1,5 @@
 use crate::config::CaptureConfig;
+use crate::economy::EconomyEngine;
 use crate::kb::KnowledgeBase;
 use crate::state::{BoardCellZone, BoardState, UnitInstance};
 use base64::Engine;
@@ -21,13 +22,18 @@ impl NormRect {
     }
 }
 
-pub const ROI_STAGE: NormRect = NormRect(0.405, 0.005, 0.488, 0.052);
-pub const ROI_OPPONENT_BANNER: NormRect = NormRect(0.500, 0.005, 0.680, 0.055);
-pub const ROI_GOLD: NormRect = NormRect(0.440, 0.870, 0.518, 0.926);
-pub const ROI_LEVEL: NormRect = NormRect(0.138, 0.870, 0.218, 0.926);
-pub const ROI_XP_PROGRESS: NormRect = NormRect(0.135, 0.922, 0.225, 0.968);
-pub const ROI_HP: NormRect = NormRect(0.910, 0.165, 0.992, 0.232);
+/// 顶部阶段号区域（已拓宽以兼容常规回合、选秀、野怪与奇遇图标位移）
+pub const ROI_STAGE: NormRect = NormRect(0.320, 0.003, 0.515, 0.062);
+pub const ROI_OPPONENT_BANNER: NormRect = NormRect(0.515, 0.004, 0.690, 0.058);
+pub const ROI_GOLD: NormRect = NormRect(0.435, 0.868, 0.525, 0.928);
+/// 金币栏右侧连胜(暖红橙火焰)/连败(冷蓝冰心)徽章区域
+pub const ROI_STREAK: NormRect = NormRect(0.524, 0.868, 0.578, 0.928);
+pub const ROI_LEVEL: NormRect = NormRect(0.134, 0.868, 0.220, 0.928);
+pub const ROI_XP_PROGRESS: NormRect = NormRect(0.132, 0.920, 0.228, 0.968);
+pub const ROI_HP: NormRect = NormRect(0.908, 0.162, 0.994, 0.232);
 pub const ROI_PLAYER_SIDEBAR: NormRect = NormRect(0.892, 0.160, 0.995, 0.820);
+/// 左侧官方局内真实激活羁绊栏（100% 真实反映场上已登场棋子羁绊构成，零假阳性）
+pub const ROI_TRAITS: NormRect = NormRect(0.003, 0.165, 0.134, 0.775);
 pub const ROI_GAME_OVER_CENTER: NormRect = NormRect(0.300, 0.360, 0.700, 0.720);
 pub const ROI_SHOP_SLOTS: [NormRect; 5] = [
     NormRect(0.248, 0.926, 0.352, 0.992),
@@ -290,20 +296,21 @@ impl VisionPipeline {
                 ));
             };
 
-            // 1. 首选 WGC / 原生窗口纹理直接捕获（窗口被轻微遮挡或移动位置也能精准捕获客户区）
+            // 1. 首选 WGC / 原生窗口纹理直接捕获，并自动剥离 Windows 窗口模式顶部 ~32px 系统标题栏与细边框！
             if let Ok(rgba) = target_win.capture_image()
                 && !Self::is_rgba_black_frame(&rgba)
             {
-                let (rw, rh) = rgba.dimensions();
+                let client_img = Self::strip_window_decorations(DynamicImage::ImageRgba8(rgba));
+                let (cw, ch) = client_img.dimensions();
                 return Ok(CapturedFrameInfo {
-                    image: DynamicImage::ImageRgba8(rgba),
-                    source_label: format!("游戏窗口: {win_label} ({rw}×{rh})"),
+                    image: client_img,
+                    source_label: format!("游戏窗口客户区: {win_label} ({cw}×{ch})"),
                     capture_ms: t0.elapsed().as_millis(),
                     is_black_frame: false,
                 });
             }
 
-            // 2. 防黑屏硬件兜底：按该游戏窗口在所在显示器上的物理矩形进行硬件屏幕裁剪
+            // 2. 防黑屏硬件兜底：按该游戏窗口在所在显示器上的物理矩形进行硬件屏幕裁剪 + 自动剥离标题栏
             if let (Ok(mon), Ok(wx), Ok(wy)) = (
                 target_win.current_monitor(),
                 target_win.x(),
@@ -318,11 +325,13 @@ impl VisionPipeline {
                 if rel_x < mw && rel_y < mh {
                     let cw = ww.min(mw - rel_x).max(1);
                     let ch = wh.min(mh - rel_y).max(1);
-                    let cropped = DynamicImage::ImageRgba8(mon_rgba).crop_imm(rel_x, rel_y, cw, ch);
-                    let black = Self::is_rgba_black_frame(&cropped.to_rgba8());
+                    let raw_cropped = DynamicImage::ImageRgba8(mon_rgba).crop_imm(rel_x, rel_y, cw, ch);
+                    let client_img = Self::strip_window_decorations(raw_cropped);
+                    let (fw, fh) = client_img.dimensions();
+                    let black = Self::is_rgba_black_frame(&client_img.to_rgba8());
                     return Ok(CapturedFrameInfo {
-                        image: cropped,
-                        source_label: format!("游戏窗口区域兜底: {win_label} ({cw}×{ch})"),
+                        image: client_img,
+                        source_label: format!("游戏窗口区域兜底: {win_label} ({fw}×{fh})"),
                         capture_ms: t0.elapsed().as_millis(),
                         is_black_frame: black,
                     });
@@ -351,6 +360,280 @@ impl VisionPipeline {
             capture_ms: t0.elapsed().as_millis(),
             is_black_frame: black,
         })
+    }
+
+    /// 自动检测并剥离国服窗口模式下的 Windows 非客户区顶部标题栏（~26-48px）与左右/底部细边框，还原 100% 纯净的游戏客户区
+    pub fn strip_window_decorations(img: DynamicImage) -> DynamicImage {
+        let (w, h) = img.dimensions();
+        if w < 640 || h < 360 {
+            return img;
+        }
+
+        // 1. 优先匹配标准游戏渲染客户区比例 (16:9 或 16:10) + Windows 标准 DWM 边框与标题栏像素差
+        // （注意：1600+8*2=1616、1920+8*2=1936 虽能被16整除得奇数高 909/1089，但真实客户区必为 1600x900 / 1920x1080 等标准偶数分辨率！）
+        const STANDARD_WIDTHS: &[u32] = &[1024, 1280, 1360, 1366, 1440, 1600, 1680, 1920, 2560, 3840];
+        let mut best_crop: Option<(i32, u32, u32, u32, u32)> = None;
+        for aspect in [16.0f32 / 9.0, 16.0 / 10.0] {
+            for side_pad in [0u32, 1, 2, 4, 7, 8] {
+                if w <= side_pad * 2 + 320 {
+                    continue;
+                }
+                let inner_w = w - side_pad * 2;
+                let exact_h = inner_w as f32 / aspect;
+                let expected_h = exact_h.round() as u32;
+                if (exact_h - expected_h as f32).abs() > 0.65 {
+                    continue;
+                }
+                if h > expected_h {
+                    let extra_h = h - expected_h;
+                    let bottom_pad = side_pad;
+                    if (22..=58).contains(&extra_h) && extra_h > bottom_pad + 18 {
+                        let title_h = extra_h - bottom_pad;
+                        if title_h + expected_h <= h {
+                            let mut score = 10i32;
+                            if STANDARD_WIDTHS.contains(&inner_w) {
+                                score += 50;
+                            }
+                            if inner_w % 80 == 0 && expected_h % 10 == 0 {
+                                score += 25;
+                            }
+                            if expected_h % 2 == 0 {
+                                score += 10;
+                            }
+                            if (28..=40).contains(&title_h) {
+                                score += 8;
+                            }
+                            if best_crop.as_ref().is_none_or(|b| score > b.0) {
+                                best_crop = Some((score, side_pad, title_h, inner_w, expected_h));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, sx, ty, cw, ch)) = best_crop {
+            return img.crop_imm(sx, ty, cw, ch);
+        }
+
+        // 2. 像素扫描兜底：若窗口处于非标比例，但顶部 22..46px 为水平极平坦的 Windows 纯白/深色标题栏，在突变分界线处自动切除
+        let row_flatness = |y: u32| -> f32 {
+            let mut diff_sum = 0.0f32;
+            let x_start = w * 20 / 100;
+            let x_end = w * 75 / 100;
+            let step = ((x_end - x_start) / 24).max(1);
+            let mut prev = img.get_pixel(x_start, y);
+            let mut n = 0.0f32;
+            let mut x = x_start + step;
+            while x < x_end {
+                let cur = img.get_pixel(x, y);
+                diff_sum += (cur[0] as f32 - prev[0] as f32).abs()
+                    + (cur[1] as f32 - prev[1] as f32).abs()
+                    + (cur[2] as f32 - prev[2] as f32).abs();
+                prev = cur;
+                n += 1.0;
+                x += step;
+            }
+            diff_sum / n.max(1.0)
+        };
+
+        if row_flatness(8) < 3.0 && row_flatness(16) < 3.0 {
+            for y in 22..=48u32.min(h / 4) {
+                if row_flatness(y) > 16.0 {
+                    return img.crop_imm(0, y, w, h - y);
+                }
+            }
+        }
+
+        img
+    }
+
+    /// 全自动屏幕物理差分反推引擎（零手动勾选）：
+    /// 基于实时捕获的前后帧 `(阶段, 等级, 差XP, 金币, 左侧羁绊, 三选一海克斯候选)` 自动反推：
+    /// 1) 买经验汇率 (4G=6XP 升级咯 / 3G=4XP 上进心)；
+    /// 2) 跨回合真实被动涨经验斜率 (风女奇遇 / 巴德木灵 / 清晰头脑 / 3真实伤害等超出 +2XP 的部分)；
+    /// 3) 高息上限 (70G/100G 对冲基金/投资策略)、禁息补给与超额打钱速率；
+    /// 4) 三选一海克斯选定关闭后的首帧自动匹配入账（含《羁绊天梯》《对冲基金》《升级咯！》及各羁绊之徽）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn infer_screen_economy_deltas(
+        kb: &KnowledgeBase,
+        board: &mut BoardState,
+        prev_stage: &str,
+        prev_level: u8,
+        prev_xp_gap: i32,
+        prev_gold: i32,
+        prev_traits: &BTreeMap<String, u8>,
+        detected_augment_choices: &[String],
+    ) -> Vec<String> {
+        let mut logs = Vec::new();
+        let max_lvl = kb.max_level();
+
+        // 计算前后两帧之间真实获得的经验值点数（兼容同级增长与跨级升级）
+        let total_xp_gained = if board.level == prev_level {
+            (prev_xp_gap - board.xp_to_next_level_gold).max(0)
+        } else if board.level == prev_level + 1 && prev_xp_gap > 0 {
+            let new_req = if board.level < max_lvl {
+                kb.level_xp_threshold(board.level + 1)
+            } else {
+                0
+            };
+            let cur_in_new = (new_req - board.xp_to_next_level_gold).max(0);
+            prev_xp_gap + cur_in_new
+        } else {
+            0
+        };
+
+        // 1. 同阶段内按 F 买经验汇率自动锁定 (-4G/+6XP => 4G=6XP；-3G/+4XP => 3G=4XP)
+        if board.stage == prev_stage
+            && prev_stage != "1-1"
+            && prev_gold > board.gold
+            && total_xp_gained > 0
+        {
+            let spent = prev_gold - board.gold;
+            if spent % 4 == 0 && total_xp_gained == (spent / 4) * 6 && (1..=6).contains(&(spent / 4)) {
+                if board.inferred_buy_xp_rate != Some((4, 6)) {
+                    board.inferred_buy_xp_rate = Some((4, 6));
+                    logs.push("⚡自动感知汇率: 4G=6XP".to_string());
+                }
+            } else if spent % 3 == 0
+                && total_xp_gained == (spent / 3) * 4
+                && (1..=6).contains(&(spent / 3))
+                && board.inferred_buy_xp_rate != Some((3, 4))
+            {
+                board.inferred_buy_xp_rate = Some((3, 4));
+                logs.push("⚡自动感知汇率: 3G=4XP".to_string());
+            }
+        }
+
+        // 2. 跨单回合自然推进：自动感知真实被动涨经验斜率 & 高息上限 (70G/100G) / 超额打钱
+        if is_single_round_advance(prev_stage, &board.stage) {
+            let base_passive = kb.season_rules.xp_rules.base_passive_xp_per_round;
+            if board.gold >= prev_gold && (base_passive + 1..=10).contains(&total_xp_gained) {
+                let extra_xp = (total_xp_gained - base_passive) as f32;
+                let already_enc_xp: i32 = kb
+                    .season_rules
+                    .xp_rules
+                    .season_encounters
+                    .iter()
+                    .filter(|e| board.active_xp_encounters.contains(&e.id))
+                    .map(|e| e.extra_passive_xp_per_round)
+                    .sum();
+                if extra_xp > already_enc_xp as f32 + 0.2 {
+                    let residual = extra_xp - already_enc_xp as f32;
+                    board.measured_extra_xp_per_round = if board.measured_extra_xp_per_round < 0.1 {
+                        residual
+                    } else {
+                        (board.measured_extra_xp_per_round * 0.5 + residual * 0.5).min(6.0)
+                    };
+                    logs.push(format!(
+                        "📡自动感知额外经验: +{:.1}XP/轮",
+                        board.measured_extra_xp_per_round + already_enc_xp as f32
+                    ));
+                }
+            }
+
+            if !EconomyEngine::is_pve_stage(prev_stage)
+                && board.level == prev_level
+                && board.gold > prev_gold
+            {
+                let actual_delta = board.gold - prev_gold;
+                let st_bonus = kb.season_rules.econ_rules.streak_bonus_for(board.streak_count);
+                let win_c = if board.streak_count > 0 {
+                    kb.season_rules.econ_rules.pvp_win_coin
+                } else {
+                    0
+                };
+                let net_above_base = actual_delta - (5 + st_bonus + win_c);
+                // 若存款 >= 60G 且实测净利息收入 >= 6G，说明本局突破 50G 封顶（如对冲基金 10 息或投资策略 7 息）
+                if prev_gold >= 60 && (6..=13).contains(&net_above_base) {
+                    let cap = if prev_gold >= 80 && net_above_base >= 8 {
+                        10
+                    } else if net_above_base >= 7 {
+                        10
+                    } else {
+                        7
+                    };
+                    if board.inferred_max_interest.unwrap_or(5) < cap {
+                        board.inferred_max_interest = Some(cap);
+                        logs.push(format!("💰自动解锁高息上限: {}G({}0G满息)", cap, cap));
+                    }
+                }
+            }
+        }
+
+        // 3. 海克斯三选一候选暂存 & 弹窗关闭后首帧自动匹配归档入账（含《羁绊天梯》《对冲基金》《升级咯！》及纹章）
+        if !detected_augment_choices.is_empty() {
+            board.pending_augment_choices = detected_augment_choices.to_vec();
+        } else if !board.pending_augment_choices.is_empty() {
+            let pending = std::mem::take(&mut board.pending_augment_choices);
+            let mut matched_aug: Option<String> = None;
+
+            // 检查左侧羁绊栏是否比选海克斯前凭空多出新羁绊或人数+1（纹章 / 羁绊天梯赠送随机纹章特征）
+            let mut newly_added_traits: Vec<String> = Vec::new();
+            for (tr, &cnt) in &board.active_traits {
+                if cnt > prev_traits.get(tr).copied().unwrap_or(0) {
+                    newly_added_traits.push(tr.clone());
+                }
+            }
+
+            if !newly_added_traits.is_empty() {
+                for cand in &pending {
+                    if newly_added_traits.iter().any(|tr| cand.contains(tr)) {
+                        matched_aug = Some(cand.clone());
+                        break;
+                    }
+                }
+                if matched_aug.is_none()
+                    && let Some(ladder) = pending
+                        .iter()
+                        .find(|c| c.contains("羁绊天梯") || c.contains("羁绊树") || c.contains("羁绊追踪"))
+                {
+                    matched_aug = Some(ladder.clone());
+                }
+            }
+
+            if matched_aug.is_none() && board.gold >= prev_gold + 12 {
+                matched_aug = pending
+                    .iter()
+                    .find(|c| {
+                        c.contains("对冲基金")
+                            || c.contains("金币")
+                            || c.contains("贪财")
+                            || c.contains("投资")
+                            || c.contains("摇钱树")
+                    })
+                    .cloned();
+            }
+
+            if matched_aug.is_none() && (total_xp_gained >= 8 || board.level > prev_level) {
+                matched_aug = pending
+                    .iter()
+                    .find(|c| {
+                        c.contains("新纪元")
+                            || c.contains("升级咯")
+                            || c.contains("上进心")
+                            || c.contains("汤匙")
+                            || c.contains("知识")
+                    })
+                    .cloned();
+            }
+
+            if matched_aug.is_none()
+                && pending.iter().any(|c| c.contains("花到上头"))
+                && (board.gold >= prev_gold + 3 && board.gold <= prev_gold + 9)
+            {
+                matched_aug = pending.iter().find(|c| c.contains("花到上头")).cloned();
+                board.inferred_disable_interest = true;
+            }
+
+            if let Some(chosen) = matched_aug
+                && !board.active_augments.contains(&chosen)
+            {
+                logs.push(format!("✨自动归档已选海克斯: {chosen}"));
+                board.active_augments.push(chosen);
+            }
+        }
+
+        logs
     }
 
     /// 0-OCR 局内画面几何与亮度方差预校验：拦截纯黑待机屏、白底文档/网页及纯色桌面壁纸
@@ -434,21 +717,32 @@ impl VisionPipeline {
             if cw < 4 || ch < 4 {
                 continue;
             }
-            let target_h = 64u32;
-            let scale = (target_h as f32 / ch as f32).clamp(1.2, 3.6);
+            let target_h = if slot_idx == 0 { 72u32 } else { 64u32 };
+            let max_scale = if slot_idx == 0 { 4.2f32 } else { 3.6f32 };
+            let scale = (target_h as f32 / ch as f32).clamp(1.2, max_scale);
             let target_w = ((cw as f32 * scale).round() as u32).clamp(24, atlas_w - 32);
             let scaled = crop
                 .resize_exact(target_w, target_h, image::imageops::FilterType::CatmullRom)
                 .to_rgba8();
 
-            let y_offset = (slot_idx as u32) * ATLAS_SLOT_STRIDE + 16;
+            let y_offset = (slot_idx as u32) * ATLAS_SLOT_STRIDE + 12;
             let x_offset = 16u32;
             for y in 0..target_h {
                 for x in 0..target_w {
                     let mut px = *scaled.get_pixel(x, y);
-                    // 适度拉高亮金/纯白文字对比度，压暗灰蒙底纹，大幅提升 WinRT 对小号游戏字体的检出率
+                    // 对槽位 0（顶部阶段号）实施更强的亮白数字提亮与暗底压制，消除半透明背景干扰
                     let lum = (px[0] as u32 * 3 + px[1] as u32 * 4 + px[2] as u32) / 8;
-                    if lum >= 135 {
+                    if slot_idx == 0 {
+                        if lum >= 125 {
+                            px[0] = px[0].saturating_add(45);
+                            px[1] = px[1].saturating_add(45);
+                            px[2] = px[2].saturating_add(45);
+                        } else {
+                            px[0] /= 3;
+                            px[1] /= 3;
+                            px[2] /= 3;
+                        }
+                    } else if lum >= 135 {
                         px[0] = px[0].saturating_add(28);
                         px[1] = px[1].saturating_add(28);
                         px[2] = px[2].saturating_add(28);
@@ -529,7 +823,7 @@ impl VisionPipeline {
         let slots = Self::assign_atlas_lines_to_slots(&ocr_lines);
 
         let max_lvl = kb.max_level() as i32;
-        let parsed_stage = parse_stage_str(&slots[0]);
+        let parsed_stage = Self::parse_stage_robust(&slots[0]);
         let parsed_gold = parse_first_int(&slots[1]).filter(|&g| (0..=300).contains(&g));
         let parsed_level = parse_first_int(&slots[2]).filter(|&lvl| (2..=max_lvl).contains(&lvl));
         let parsed_xp_pair = parse_xp_slash_pair(&slots[3]);
@@ -582,19 +876,20 @@ impl VisionPipeline {
         let prev_gold = board.gold;
         let prev_level = board.level;
         let prev_xp_gap = board.xp_to_next_level_gold;
+        let prev_hp = board.hp;
+        let prev_shop = board.shop_cards.clone();
+        let prev_traits = board.active_traits.clone();
 
         let mut notes = Vec::new();
         let mut auto_detected_xp_encounter = None;
 
-        if let Some(st) = parsed_stage {
+        if let Some(st) = parsed_stage
+            && Self::accept_stage_transition(&prev_stage, &st)
+        {
             let prev_major = prev_stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(1);
             let new_major = st.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(1);
             if prev_major >= 3 && (new_major == 1 || st == "2-1") {
-                board.active_xp_encounters.clear();
-                board.match_dynamic_traits.clear();
-                board.dynamic_trait_proc_counts.clear();
-                board.unlocked_7_costs.clear();
-                board.active_augments.clear();
+                board.clear_match_ephemeral_state();
             }
             board.stage = st;
             notes.push(format!("阶段 {}", board.stage));
@@ -637,11 +932,96 @@ impl VisionPipeline {
         if let Some(hp) = parsed_hp {
             board.hp = hp;
         }
+        board.record_current_stage_hp();
+
+        // 双通道连胜/连败追踪 + 跨回合实测超额打钱速率感知：
+        if prev_stage != "1-1" && board.stage != prev_stage {
+            let prev_was_pve = EconomyEngine::is_pve_stage(&prev_stage);
+            if !prev_was_pve && prev_stage >= "2-1".to_string() {
+                if board.hp < prev_hp {
+                    board.streak_count = if board.streak_count < 0 {
+                        board.streak_count - 1
+                    } else {
+                        -1
+                    };
+                } else {
+                    board.streak_count = if board.streak_count > 0 {
+                        board.streak_count + 1
+                    } else {
+                        1
+                    };
+                }
+            }
+            // 用金币旁火苗(暖橙红) / 冰心(冷蓝)色彩极性做二次正负号校验
+            if let Some(sign) = Self::detect_streak_badge_polarity(img) {
+                if sign > 0 && board.streak_count < 0 {
+                    board.streak_count = 2;
+                } else if sign < 0 && board.streak_count > 0 {
+                    board.streak_count = -2;
+                }
+            }
+            // 若发生单回合自然推进且未卖卡/买经验，观测是否持续获得超额打钱金币
+            if is_single_round_advance(&prev_stage, &board.stage)
+                && !prev_was_pve
+                && board.level == prev_level
+                && board.gold > prev_gold
+            {
+                let base_int = (prev_gold / 10).clamp(0, 5);
+                let st_bonus = kb.season_rules.econ_rules.streak_bonus_for(board.streak_count);
+                let win_c = if board.streak_count > 0 { 1 } else { 0 };
+                let expected_natural = 5 + base_int + st_bonus + win_c;
+                let actual_delta = board.gold - prev_gold;
+                if actual_delta > expected_natural && actual_delta <= expected_natural + 8 {
+                    let extra = (actual_delta - expected_natural) as f32;
+                    board.measured_extra_gold_per_round =
+                        (board.measured_extra_gold_per_round * 0.5 + extra * 0.5).min(6.0);
+                }
+            }
+        }
+        if board.streak_count.abs() >= 2 {
+            notes.push(if board.streak_count > 0 {
+                format!("🔥{}连胜", board.streak_count)
+            } else {
+                format!("❄️{}连败", board.streak_count.abs())
+            });
+        }
 
         // 右侧玩家列表：提取大厅存活对手及各自剩余生命值
         let sidebar_players = Self::ocr_crop(base_dir, &ROI_PLAYER_SIDEBAR.crop(img))
             .map(|raw| parse_sidebar_players(&raw, board.hp))
             .unwrap_or_default();
+
+        // 0-Token 商店消费买牌增量追踪：若同阶段内金币减少且商店比上一帧恰好少了几张卡且费用吻合，自动记入我方已购牌账本！
+        if board.stage == prev_stage
+            && !prev_shop.is_empty()
+            && !detected_shop.is_empty()
+            && detected_shop.len() < prev_shop.len()
+            && prev_gold > board.gold
+        {
+            let spent = prev_gold - board.gold;
+            if (1..=15).contains(&spent) {
+                let mut rem_prev = prev_shop.clone();
+                for cur_card in &detected_shop {
+                    if let Some(pos) = rem_prev.iter().position(|x| x == cur_card) {
+                        rem_prev.remove(pos);
+                    }
+                }
+                let disappeared_cost: i32 = rem_prev
+                    .iter()
+                    .map(|n| kb.get_champion(n).map(|c| c.cost as i32).unwrap_or(0))
+                    .sum();
+                if disappeared_cost > 0 && disappeared_cost == spent {
+                    for bought in rem_prev {
+                        if kb.unit_econ_modifiers.contains_key(&bought)
+                            && !board.active_econ_units.contains(&bought)
+                        {
+                            board.active_econ_units.push(bought.clone());
+                        }
+                        *board.tracked_purchased_units.entry(bought).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
 
         if !detected_shop.is_empty() {
             for cname in &detected_shop {
@@ -655,78 +1035,70 @@ impl VisionPipeline {
             board.shop_cards = detected_shop;
         }
 
-        // 右侧伤害统计栏 2D 头像免训练本地哈希扫描 + 0ms 第一性原理反推当前场上羁绊计数
-        let recap_units =
-            Self::scan_avatar_column_with_stars(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
-        if !recap_units.is_empty() {
-            let names_only: Vec<String> = recap_units.iter().map(|(n, _)| n.clone()).collect();
-            notes.push(format!("阵容: {}", names_only.join("/")));
-            let mut dedup_names = std::collections::BTreeSet::new();
-            let mut derived_traits: BTreeMap<String, u8> = BTreeMap::new();
-            for n in &names_only {
-                if dedup_names.insert(n.clone())
-                    && let Some(ch) = kb.get_champion(n)
-                {
-                    for tr in &ch.traits {
-                        *derived_traits.entry(tr.clone()).or_insert(0) += 1;
+        // 左侧官方局内【真实激活羁绊栏】识别（仅在我方自身视角、非切看对手棋盘时更新我方真实羁绊；彻底根除旧版把右侧小小英雄头像误匹配为假棋子的 Bug！）
+        if current_fought_opponent.is_none() {
+            let trait_crop = ROI_TRAITS.crop(img);
+            let (tw, th) = trait_crop.dimensions();
+            if tw >= 24 && th >= 60 {
+                let enlarged_traits =
+                    trait_crop.resize(tw * 2, th * 2, image::imageops::FilterType::Triangle);
+                if let Some(raw_tr_txt) = Self::ocr_crop(base_dir, &enlarged_traits) {
+                    let real_traits = kb.match_active_traits_from_ocr(&raw_tr_txt);
+                    if !real_traits.is_empty() {
+                        let tr_summary: Vec<String> = real_traits
+                            .iter()
+                            .take(4)
+                            .map(|(k, v)| format!("{v}{k}"))
+                            .collect();
+                        notes.push(format!("羁绊: {}", tr_summary.join("/")));
+                        board.active_traits = real_traits;
                     }
                 }
             }
-            if !derived_traits.is_empty() {
-                board.active_traits = derived_traits;
-            }
-            board.ally_units = recap_units
-                .into_iter()
-                .map(|(name, star)| {
-                    let range = kb.get_champion(&name).map(|c| c.range).unwrap_or(1);
-                    let zone = if range <= 2 {
-                        BoardCellZone::FrontLeft
-                    } else {
-                        BoardCellZone::BackLeft
-                    };
-                    UnitInstance::new(name, star, zone)
-                })
-                .collect();
         }
 
-        // 自动被动捕获交战对手 或 玩家按 1 / 2 键上下切换查看的对手棋盘（含 0-OCR 备战席囤牌检测！）
-        let mut pvp_enemy_units = Vec::new();
+        // 当玩家按 1 / 2 键切换到对手棋盘视角（顶部出现对手横幅名）时，顺手用 0-OCR 检测该对手备战席囤牌（不再从右侧玩家血量列乱扫小小英雄头像！）
+        let pvp_enemy_units = Vec::new();
         let mut pvp_enemy_counts = BTreeMap::new();
         if current_fought_opponent.is_some() {
-            let enemy_recap =
-                Self::scan_avatar_column_with_stars(kb, &ROI_ENEMY_RECAP_AVATARS.crop(img));
-            let mut anchor: Option<(u8, String)> = None;
-            for (ename, star) in enemy_recap {
-                if let Some(ch) = kb.get_champion(&ename) {
-                    let copies = match star {
-                        3 => 9,
-                        2 => 3,
-                        _ => 1,
-                    };
-                    *pvp_enemy_counts.entry(ename.clone()).or_insert(0) += copies;
-                    if ch.cost >= 4 && anchor.as_ref().is_none_or(|(c, _)| ch.cost > *c) {
-                        anchor = Some((ch.cost, ename.clone()));
-                    }
-                    let zone = if ch.range <= 2 {
-                        BoardCellZone::FrontLeft
-                    } else {
-                        BoardCellZone::BackRight
-                    };
-                    pvp_enemy_units.push(UnitInstance::new(ename, star, zone));
-                }
-            }
-            // 若玩家正按 1 / 2 键停留在对手棋盘视角，顺手用 0-OCR 检测该对手备战席高费囤牌！
             let bench_hoard = Self::detect_bench_hoarding_zero_ocr(img);
-            if bench_hoard >= 3
-                && let Some((_, anchor_name)) = anchor
-            {
-                let entry = pvp_enemy_counts.entry(anchor_name).or_insert(3);
-                *entry = (*entry + bench_hoard).min(9);
+            if bench_hoard >= 5 {
+                let opp_trait_crop = ROI_TRAITS.crop(img);
+                if let Some(opp_tr_raw) = Self::ocr_crop(base_dir, &opp_trait_crop) {
+                    let opp_traits = kb.match_active_traits_from_ocr(&opp_tr_raw);
+                    if let Some((top_tr, _)) = opp_traits.iter().max_by_key(|(_, c)| *c)
+                        && let Some(anchor_ch) = kb
+                            .champions
+                            .iter()
+                            .filter(|c| c.cost == 4 && c.traits.contains(top_tr))
+                            .max_by_key(|c| c.hp_by_star[1] as i32)
+                    {
+                        pvp_enemy_counts.insert(anchor_ch.name.clone(), bench_hoard.min(8));
+                    }
+                }
             }
         }
 
         if !detected_augment_choices.is_empty() {
             notes.push(format!("海克斯: {}", detected_augment_choices.join("/")));
+        }
+
+        // 全自动屏幕差分物理反推（买经验汇率、跨轮真实涨XP斜率、高息上限/禁息、超额打钱及三选一海克斯选定自动归档）
+        let inferred_notes = Self::infer_screen_economy_deltas(
+            kb,
+            board,
+            &prev_stage,
+            prev_level,
+            prev_xp_gap,
+            prev_gold,
+            &prev_traits,
+            &detected_augment_choices,
+        );
+        for inf_n in inferred_notes {
+            if auto_detected_xp_encounter.is_none() && inf_n.contains("奇遇") {
+                auto_detected_xp_encounter = Some(inf_n.clone());
+            }
+            notes.push(inf_n);
         }
 
         let elapsed = t0.elapsed().as_millis();
@@ -886,7 +1258,7 @@ impl VisionPipeline {
                 while x + box_sz <= pw {
                     let sub = panel.crop_imm(x, y0, box_sz, box_sz);
                     if let Some((uname, conf)) = kb.match_avatar_crop(&sub)
-                        && conf >= 0.56
+                        && conf >= 0.72
                     {
                         let cost = kb.get_champion(&uname).map(|c| c.cost).unwrap_or(1);
                         let star = Self::estimate_avatar_star_zero_ocr(&sub, cost);
@@ -943,7 +1315,7 @@ impl VisionPipeline {
         while y + box_size <= h {
             let sub = col_img.crop_imm(0, y, box_size, box_size);
             if let Some((name, conf)) = kb.match_avatar_crop(&sub)
-                && conf >= 0.52
+                && conf >= 0.72
             {
                 let is_overlap = found
                     .iter()
@@ -1097,6 +1469,36 @@ impl VisionPipeline {
         max_cluster_copies
     }
 
+    /// 0-OCR 扫描金币栏右侧连胜(暖红橙火焰)/连败(冷蓝冰心)徽章极性：返回 Some(1)=连胜火焰，Some(-1)=连败冷蓝，None=无显著高连徽章
+    pub fn detect_streak_badge_polarity(img: &DynamicImage) -> Option<i32> {
+        let crop = ROI_STREAK.crop(img);
+        let (w, h) = crop.dimensions();
+        if w < 8 || h < 8 {
+            return None;
+        }
+        let mut fire_warm = 0u32;
+        let mut ice_cold = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                let px = crop.get_pixel(x, y);
+                let (r, g, b) = (px[0] as i32, px[1] as i32, px[2] as i32);
+                if r >= 205 && g >= 85 && b <= 95 && (r - b) >= 115 {
+                    fire_warm += 1;
+                } else if b >= 180 && (b - r) >= 55 && g >= 110 {
+                    ice_cold += 1;
+                }
+            }
+        }
+        let area = (w * h).max(1);
+        if fire_warm * 100 >= area * 8 && fire_warm > ice_cold * 2 {
+            Some(1)
+        } else if ice_cold * 100 >= area * 8 && ice_cold > fire_warm * 2 {
+            Some(-1)
+        } else {
+            None
+        }
+    }
+
     pub fn ocr_crop(base_dir: &Path, crop: &DynamicImage) -> Option<String> {
         let lines = os_native_ocr_lines(base_dir, &crop.to_rgba8());
         if lines.is_empty() {
@@ -1111,16 +1513,100 @@ impl VisionPipeline {
             )
         }
     }
+
+    /// 强鲁棒阶段号解析：兼容全/半角破折号、中圆点、空格分隔及常见 OCR 数字近形错字 (I/l/| -> 1, Z -> 2, S -> 5)，并严格校验云顶合法阶段表
+    pub fn parse_stage_robust(raw: &str) -> Option<String> {
+        parse_stage_str(raw)
+    }
+
+    /// 合法阶段时序推进校验：拦截单帧 OCR 误识造成的同一局内阶段倒退或跨 2+ 大阶段的异常乱跳
+    pub fn accept_stage_transition(prev: &str, candidate: &str) -> bool {
+        let Some((cmaj, cmin)) = split_stage_nums(candidate) else {
+            return false;
+        };
+        if prev.is_empty() || prev == "1-1" {
+            return true;
+        }
+        let Some((pmaj, pmin)) = split_stage_nums(prev) else {
+            return true;
+        };
+        if (cmaj, cmin) == (pmaj, pmin) {
+            return true;
+        }
+        // 允许旧局结束后开启新局回到 1-x 或 2-1
+        if pmaj >= 3 && (cmaj == 1 || (cmaj == 2 && cmin == 1)) {
+            return true;
+        }
+        // 同一局内单调前进，且单次采样跨度不超过 1 个大阶段
+        if cmaj == pmaj && cmin > pmin {
+            return true;
+        }
+        if cmaj == pmaj + 1 {
+            return true;
+        }
+        false
+    }
+}
+
+fn split_stage_nums(st: &str) -> Option<(u8, u8)> {
+    let b = st.as_bytes();
+    if b.len() == 3 && b[1] == b'-' && b[0].is_ascii_digit() && b[2].is_ascii_digit() {
+        Some((b[0] - b'0', b[2] - b'0'))
+    } else {
+        None
+    }
+}
+
+fn map_ocr_stage_digit(c: char) -> Option<u8> {
+    match c {
+        '1'..='8' => Some((c as u8) - b'0'),
+        '１'..='８' => Some((c as u32 - '０' as u32) as u8),
+        'I' | 'l' | '|' | '丨' | '!' => Some(1),
+        'Z' | 'z' => Some(2),
+        'S' | 's' => Some(5),
+        'B' => Some(8),
+        _ => None,
+    }
+}
+
+fn is_valid_tft_stage(major: u8, minor: u8) -> bool {
+    match major {
+        1 => (1..=4).contains(&minor),
+        2..=7 => (1..=7).contains(&minor),
+        _ => false,
+    }
 }
 
 fn parse_stage_str(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    for i in 0..bytes.len().saturating_sub(2) {
-        if (b'1'..=b'8').contains(&bytes[i])
-            && bytes[i + 1] == b'-'
-            && (b'1'..=b'7').contains(&bytes[i + 2])
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() < 3 {
+        return None;
+    }
+    // 第一轮：匹配显式连字符/分隔符（半角/全角减号、破折号、波浪号、下划线、中点、冒号、点）
+    for i in 0..chars.len().saturating_sub(2) {
+        let sep = chars[i + 1];
+        let is_sep = matches!(
+            sep,
+            '-' | '—' | '–' | '－' | '~' | '_' | '·' | '•' | ':' | '.' | '/'
+        );
+        if is_sep
+            && let (Some(maj), Some(min)) = (map_ocr_stage_digit(chars[i]), map_ocr_stage_digit(chars[i + 2]))
+            && is_valid_tft_stage(maj, min)
+            && (i == 0 || !chars[i - 1].is_ascii_digit())
+            && (i + 3 >= chars.len() || !chars[i + 3].is_ascii_digit())
         {
-            return Some(format!("{}-{}", bytes[i] as char, bytes[i + 2] as char));
+            return Some(format!("{maj}-{min}"));
+        }
+    }
+    // 第二轮兜底：OCR 漏掉细短横线读成单空格（如 "3 2" 或 "4 1"）
+    for i in 0..chars.len().saturating_sub(2) {
+        if chars[i + 1] == ' '
+            && let (Some(maj), Some(min)) = (map_ocr_stage_digit(chars[i]), map_ocr_stage_digit(chars[i + 2]))
+            && is_valid_tft_stage(maj, min)
+            && (i == 0 || !chars[i - 1].is_ascii_alphanumeric())
+            && (i + 3 >= chars.len() || !chars[i + 3].is_ascii_alphanumeric())
+        {
+            return Some(format!("{maj}-{min}"));
         }
     }
     None

@@ -1,8 +1,10 @@
-use crate::kb::{BenchXpConstraint, KnowledgeBase};
+use crate::kb::{BenchXpConstraint, KnowledgeBase, OpggMetaDeck};
 use crate::state::{BoardState, ScoutLedger};
+use crate::unit_compare::UnitCompareEngine;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChaseStatus {
@@ -70,6 +72,188 @@ pub struct PveInterestDecision {
     pub sell_units: Vec<String>,
     pub locked_keep_units: Vec<String>,
     pub detail_advice: String,
+}
+
+/// 连胜 / 连败推演情景选择（支持实况延续与保连胜/控连败/一胜一负断连对比）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StreakScenario {
+    #[default]
+    CurrentMomentum,     // 0: 按当前真实连胜/连败态势延续推演
+    PreserveWinStreak,   // 1: 🔥 全程保连胜剧本（每场PVP获胜先领+1G胜场金再结整十利息）
+    PreserveLossStreak,  // 2: ❄️ 精致控连败剧本（每场PVP控败吃满连败阶梯与连败海克斯）
+    PingPongAlternating, // 3: ⚖️ 一胜一负断连剧本（展示断连经济惩罚对比）
+}
+
+impl StreakScenario {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::CurrentMomentum => "📡 按当前实况延续",
+            Self::PreserveWinStreak => "🔥 保连胜剧本",
+            Self::PreserveLossStreak => "❄️ 控连败剧本",
+            Self::PingPongAlternating => "⚖️ 一胜一负(断连对比)",
+        }
+    }
+}
+
+/// 当前对局汇总生效的全部动态经济与经验修正因子（零硬编码聚合自海克斯、奇遇、金鳞龙神器、打钱/产经验弈子与羁绊）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ActiveEconomyFactors {
+    pub max_interest: i32,
+    pub interest_cap_gold: i32,
+    pub disable_interest: bool,
+    pub recommended_gold_floor: i32,
+    pub per_round_aug_gold: i32,
+    pub per_loss_aug_gold: i32,
+    pub per_stage_start_gold: i32,
+    pub free_rerolls_per_round: i32,
+    pub over_50_reroll_cap_gold: Option<i32>,
+    pub capital_gains_pct_3_3: Option<i32>,
+    pub birthday_present_rebate: bool,
+    pub expected_extra_gold_per_round: f32,
+    pub max_extra_gold_per_round: i32,
+    pub expected_extra_xp_per_round: f32,
+    pub win_only_xp: i32,
+    pub active_tags: Vec<String>,
+}
+
+/// 逐回合双资产（人口等级 + 持有经济）推演行
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StageEconProjectionRow {
+    pub stage: String,
+    pub is_pve: bool,
+    pub passes_carousel: bool,
+    pub streak_at_turn: i32,
+    pub natural_level: u8,
+    pub natural_cur_xp: i32,
+    pub natural_req_xp: i32,
+    pub natural_gold: i32,
+    pub natural_gold_band: (i32, i32),
+    /// 核心表达 1（纯蓄息自然态）：`Lv.人口 + 持有经济G`
+    pub natural_badge: String,
+    pub level_up_target: u8,
+    pub gold_after_level_up: i32,
+    /// 核心表达 2（该回合直接拉关键目标人口后）：`Lv.目标人口 + 剩余可搜牌经济G`
+    pub level_up_badge: String,
+    pub can_stabilize_roll: bool,
+    /// 从本回合迈向下一回合的完整收入拆解（基础工资+胜场金+整十利息+连胜/败赏金+海克斯/打钱/野怪期望）
+    pub next_income_breakdown: String,
+}
+
+/// 本回合经验键 (F) 唯一精确执行动作类型
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CurrentTurnXpActionKind {
+    #[default]
+    HoldForInterestOrReroll, // 🛑 禁按 F：爬 50G 复利坡 / 卡低费黄金刷新率
+    HoldForAutoLevel,        // 🛑 禁按 F：下回合初自然涨 XP 免费自动升级，省 4G
+    PreLevelPump,            // 🔵 无损利息垫 F：用不掉本轮及下轮利息档的余钱提前按 F
+    LevelUpNow,              // 🟢 立即按 F 拉升人口：当场升级启动锁血 / 凑羁绊天梯 / 解锁 7 费
+}
+
+/// 本回合 F 键即时精确指令（0 心算照做）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CurrentTurnXpDirective {
+    pub kind: CurrentTurnXpActionKind,
+    pub headline: String,
+    pub press_f_count: i32,
+    pub spend_gold: i32,
+    pub after_action_badge: String,
+    pub reason_detail: String,
+}
+
+/// 后续三级上人口里程碑规划卡（明确哪回合升几级、按几下 F 花几 G、升完剩几 G 及备选回合对比）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LevelUpMilestone {
+    pub step_tag: String,
+    pub target_level: u8,
+    pub recommended_stage: String,
+    pub xp_deficit_at_stage: i32,
+    pub press_f_count: i32,
+    pub spend_gold: i32,
+    pub after_level_gold: i32,
+    pub after_level_badge: String,
+    pub window_comparison_note: String,
+    pub post_level_tactic: String,
+}
+
+/// 《羁绊天梯》逐阶兑奖 & 7 费【史密奇】Lv.9 多羁绊解锁专项联动规划
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TraitLadderOrUnlockPlan {
+    pub mode_title: String,
+    pub current_non_unique_count: usize,
+    pub current_non_unique_list: Vec<String>,
+    pub target_level: u8,
+    pub target_trait_count: usize,
+    pub recommended_trigger_stage: String,
+    /// 升级途中需在商店顺手买下放备战席的 1~3 费拼图工具卡（解决 Lv.9 一费仅 5% 刷不到的痛点）
+    pub pre_hold_low_cost_units: Vec<String>,
+    pub pre_hold_detail_badges: Vec<String>,
+    pub flash_roster_summary: String,
+    pub execution_steps: Vec<String>,
+}
+
+/// 全自动上人口全景规划总报告
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AutoLevelPlanReport {
+    pub pace_archetype_label: String,
+    pub auto_sensing_summary: String,
+    pub current_turn: CurrentTurnXpDirective,
+    pub milestones: Vec<LevelUpMilestone>,
+    pub special_trait_unlock_plan: Option<TraitLadderOrUnlockPlan>,
+    pub hud_level_plan_line: String,
+}
+
+/// 实时全源经济与人口耦合时间轴总报告
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RealtimeEconTimelineReport {
+    pub current_snapshot_badge: String,
+    pub streak_badge: String,
+    pub streak_tactical_alert: Option<String>,
+    pub hud_compact_chain: String,
+    pub ping_pong_loss_by_4_2: i32,
+    pub factors: ActiveEconomyFactors,
+    pub rows: Vec<StageEconProjectionRow>,
+    pub auto_level_plan: AutoLevelPlanReport,
+}
+
+/// 整十利息阶梯 & 未来多回合经济曲线递推报告
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EconomicCurveReport {
+    pub current_gold: i32,
+    /// 当前整十利息档 (+0 ~ +5G/回合)
+    pub current_interest: i32,
+    /// 不跌破当前整十利息档的可自由动用余钱（>=50G 时为 G-50，<50G 时为 G%10）
+    pub free_modulo_gold: i32,
+    /// 距离迈上下一档整十利息还差多少金币（>=50G 时为 0）
+    pub gap_to_next_tier: i32,
+    /// 不主动搜牌/买经验时，未来 1 / 2 / 3 回合的预计存款轨迹
+    pub projected_gold_1_3: [i32; 3],
+    /// 当前立刻拉升下一级所需真实金币，以及拉完后手头剩余金币
+    pub level_up_cost_now: i32,
+    pub gold_left_if_level_now: i32,
+    /// 当前阶段利息与买牌/按 F 纪律摘要
+    pub discipline_headline: String,
+    pub shop_buy_interest_note: String,
+}
+
+/// 关键阶段 Key 牌 2★/3★ 锁血数学期望 & 装备合成实战物理协同报告
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StabilizationCheckpoint {
+    /// 推荐启动锁血的目标阶段窗口（如 "4-2 (拉 Lv.8 启动锁血)" 或 "3-2 (Lv.6 搜二星锁血后慢D三星)"）
+    pub launch_window: String,
+    pub target_level: u8,
+    /// 锁血核心 Key 牌清单（如 ["亚索 → 2★", "艾克 → 2★"]）
+    pub key_targets: Vec<String>,
+    /// 目标等级下每按 1 次 D (2G刷5格) 至少刷出 1 张主 C 的真实命中率 (%)
+    pub primary_carry_roll_hit_pct: f32,
+    /// 把锁血核心搜到目标星级所需的数学期望金币 (刷新费+买牌本金) 与 P80 稳妥预算
+    pub expected_stabilize_gold: i32,
+    pub p80_stabilize_gold: i32,
+    /// 按当前经济曲线到达启动回合、扣除拉级费后预计可用的净搜牌预算
+    pub projected_roll_budget: i32,
+    /// 经济曲线 vs 锁血期望裁决结论
+    pub budget_verdict: String,
+    /// 配合核心装备合成打出的实战物理化学反应（量化前排抗伤 EHP/TTC 与后排破甲爆发 DPS）
+    pub item_synergy_effect: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,6 +362,17 @@ impl EconomyEngine {
             if !tags.is_empty() {
                 sources.push(format!("{}({})", m.augment_name, tags.join("/")));
             }
+        }
+
+        // 若未显式匹配到买经验海克斯，但屏幕帧间差分已自动实测出特殊买经验汇率（如 -4G/+6XP 或 -3G/+4XP），全自动采用！
+        if buy_gold == rules.base_buy_gold
+            && buy_xp == rules.base_buy_xp
+            && let Some((inf_g, inf_x)) = board.inferred_buy_xp_rate
+            && (inf_g != buy_gold || inf_x != buy_xp)
+        {
+            buy_gold = inf_g.max(1);
+            buy_xp = inf_x.max(1);
+            sources.push(format!("屏幕实测汇率({buy_gold}G={buy_xp}XP)"));
         }
 
         EffectiveXpDynamics {
@@ -475,9 +670,15 @@ impl EconomyEngine {
         let reroll_cost = kb.season_rules.reroll_cost;
         let shop_slots = kb.season_rules.shop_slots;
 
-        let self_copies = *board.self_high_cost_counts.get(&target_name).unwrap_or(&0);
+        let owned_all = board.owned_unit_copies();
+        let self_copies = owned_all.get(&target_name).copied().unwrap_or(0);
         let enemy_copies = ledger.get_count(&target_name);
-        let total_available_gold = board.gold + board.sellable_board_gold;
+        let effective_sellable = if board.sellable_board_gold > 0 {
+            board.sellable_board_gold
+        } else {
+            Self::estimate_auto_sellable_non_target_gold(kb, board, &target_name)
+        };
+        let total_available_gold = board.gold + effective_sellable;
 
         let copies_needed_total = (target_goal - self_copies).max(0);
         let copies_needed_from_shop = (copies_needed_total - board.duplicators).max(0);
@@ -725,22 +926,27 @@ impl EconomyEngine {
         let mut actions = Vec::new();
         match status {
             ChaseStatus::Green => {
-                actions.push(format!(
-                    "🟢 梭哈窗口已到：可用 {total_available_gold}G >= 80%稳妥线({p80_gold}G，含本金{unit_purchase_gold}G)！"
-                ));
-                if board.sellable_board_gold > 0 && board.gold < p80_gold {
-                    actions.push(format!("卖非核心挂件套现 {}G，全速D穿商店。", board.sellable_board_gold));
+                if board.gold >= p80_gold {
+                    actions.push(format!(
+                        "🟢 现金直冲三星{}费：当前存款 {}G 已直接覆盖 P80 稳妥线({p80_gold}G，含买牌本金{unit_purchase_gold}G)，无需卖主力即可D出三星【{target_name}】！",
+                        cost, board.gold
+                    ));
+                } else {
+                    actions.push(format!(
+                        "🟢 决胜卖卡抽三星{}费窗口：当前现金 {}G + 卖非核心卡可套现 {}G = {total_available_gold}G ≥ P80 稳妥线({p80_gold}G，池余{pool_remaining_target}/{pool_size})！决赛回合可果断卖非核心挂件一波D穿三星【{target_name}】终结比赛！",
+                        cost, board.gold, effective_sellable
+                    ));
                 }
             }
             ChaseStatus::Yellow => {
                 actions.push(format!(
-                    "🟡 暂缓卖阵：还需抽 {copies_needed_from_shop} 张(中位{p50_gold}G/稳妥{p80_gold}G，现可用{total_available_gold}G)。"
+                    "🟡 富裕经济蓄牌期（追三星{cost}费【{target_name}】）：已有 {self_copies}/9 张，还差 {copies_needed_from_shop} 张（期望 {p50_gold}G / 稳妥 {p80_gold}G，现金+可卖卡共 {total_available_gold}G）。先卡 50G 利息白嫖囤牌，暂勿提前卖主力阵！"
                 ));
                 actions.push(level_vs_roll.clone());
             }
             ChaseStatus::Red => {
                 actions.push(format!(
-                    "🔴 资金缺口大：稳妥追三需 {p80_gold}G(仅买牌本金就需{unit_purchase_gold}G)，严禁盲目卖主力阵！"
+                    "🔴 资金尚不足以卖卡追三星{cost}费：稳妥追三星【{target_name}】需 {p80_gold}G（仅买牌本金就需 {unit_purchase_gold}G，当前含卖卡共 {total_available_gold}G），严禁盲目卖主力阵！"
                 ));
             }
         }
@@ -782,24 +988,556 @@ impl EconomyEngine {
         })
     }
 
+    fn estimate_auto_sellable_non_target_gold(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        target_name: &str,
+    ) -> i32 {
+        let mut sum = 0i32;
+        for u in &board.ally_units {
+            if u.name == target_name {
+                continue;
+            }
+            let c = kb.get_champion(&u.name).map(|ch| ch.cost as i32).unwrap_or(2);
+            let sell_val = match u.star {
+                1 => c,
+                2 => (c * 3 - if c > 1 { 1 } else { 0 }).max(1),
+                _ => (c * 9 - if c > 1 { 1 } else { 0 }).max(1),
+            };
+            sum += sell_val;
+        }
+        for b in &board.bench_units {
+            if b == target_name {
+                continue;
+            }
+            let c = kb.get_champion(b).map(|ch| ch.cost as i32).unwrap_or(1);
+            sum += c;
+        }
+        // 若视觉尚未逐个枚举 3D 棋盘单卡，但在后期 Lv.8/9/10 已成型参战，按非核心挂件保守折算可套现底值
+        if sum == 0 && board.level >= 8 {
+            let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(1);
+            if stage_major >= 5 {
+                sum = (board.level as i32 - 2) * 3;
+            }
+        }
+        sum
+    }
+
     fn pick_target_name(kb: &KnowledgeBase, board: &BoardState, ledger: &ScoutLedger) -> Option<String> {
         if !board.target_three_star.is_empty() && kb.get_champion(&board.target_three_star).is_some() {
             return Some(board.target_three_star.clone());
         }
-        if let Some((best, cnt)) = board
-            .self_high_cost_counts
-            .iter()
-            .max_by_key(|(n, cnt)| (**cnt, kb.get_champion(n).map(|c| c.cost).unwrap_or(0)))
-            && *cnt > 0
-        {
-            return Some(best.clone());
+        let owned = board.owned_unit_copies();
+        // 1. 优先检查显式高费记牌或已持有多张 (>=3张) 的 4费 / 5费 / 7费卡
+        let mut candidates: Vec<(i32, String)> = Vec::new();
+        for (name, &cnt) in &owned {
+            if cnt <= 0 {
+                continue;
+            }
+            if let Some(ch) = kb.get_champion(name)
+                && ch.cost >= 4
+            {
+                let pool = kb.get_pool_size(ch.cost);
+                let enemy = ledger.get_count(name);
+                let reachable = pool - enemy + board.duplicators >= kb.season_rules.copies_for_three_star;
+                // 若在 self_high_cost_counts 中显式记录过，即使已死卡也需返回以触发死卡阻断警告！
+                let explicit_high = board.self_high_cost_counts.get(name).copied().unwrap_or(0) > 0;
+                if explicit_high || (cnt >= 3 && reachable) {
+                    let score = cnt * 20 + (ch.cost as i32) * 5 - enemy * 12 + if explicit_high { 50 } else { 0 };
+                    candidates.push((score, name.clone()));
+                }
+            }
         }
-        board
-            .shop_cards
+        if let Some((_, best)) = candidates.into_iter().max_by_key(|(sc, _)| *sc) {
+            return Some(best);
+        }
+
+        // 2. 后期（阶段 5+ 或 Lv.8+ 且存款 >=45G 经济富裕时）：自动从商店与主线目标中探测零同行可追的三星 4费 / 5费 / 已解锁7费机会！
+        let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(1);
+        let is_late_rich = (stage_major >= 5 && board.gold >= 35) || (board.level >= 8 && board.gold >= 48);
+
+        let mut shop_pool: Vec<String> = board.shop_cards.clone();
+        if is_late_rich
+            && let Some(tc) = &board.base_intent.target_carry
+            && !shop_pool.contains(tc)
+        {
+            shop_pool.push(tc.clone());
+        }
+
+        shop_pool
+            .into_iter()
+            .filter(|n| {
+                kb.get_champion(n).is_some_and(|c| {
+                    if is_late_rich {
+                        c.cost >= 4 && (c.cost < 7 || board.unlocked_7_costs.contains(n))
+                    } else {
+                        c.cost >= 5
+                    }
+                })
+            })
+            .filter(|n| {
+                let c = kb.get_champion(n).map(|x| x.cost).unwrap_or(5);
+                let max_enemy = kb.get_pool_size(c) - kb.season_rules.copies_for_three_star + board.duplicators;
+                ledger.get_count(n) <= max_enemy
+            })
+            .max_by_key(|n| {
+                let c = kb.get_champion(n).map(|x| x.cost as i32).unwrap_or(4);
+                let own = owned.get(n).copied().unwrap_or(0);
+                let enemy = ledger.get_count(n);
+                own * 15 + c * 4 - enemy * 10
+            })
+    }
+
+    /// 第一性原理整十利息阶梯 & 未来 3 回合经济曲线推演（动态联动《对冲基金/投资+/花到上头/金鳞龙装备》与连胜连败阶梯）
+    pub fn evaluate_economic_curve(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        shop_recommended_units: &[String],
+    ) -> EconomicCurveReport {
+        let gold = board.gold.max(0);
+        let factors = Self::resolve_active_econ_factors(kb, board);
+        let cap_gold = factors.interest_cap_gold;
+        let max_int = factors.max_interest;
+
+        let current_interest = if factors.disable_interest {
+            0
+        } else {
+            (gold / 10).clamp(0, max_int)
+        };
+        let free_modulo_gold = if factors.disable_interest {
+            gold
+        } else if gold >= cap_gold {
+            gold - cap_gold
+        } else {
+            gold % 10
+        };
+        let gap_to_next_tier = if factors.disable_interest || gold >= cap_gold {
+            0
+        } else {
+            ((gold / 10) + 1) * 10 - gold
+        };
+
+        let xp_dyn = Self::resolve_xp_dynamics(kb, board);
+        let actual_xp_gap = if board.xp_to_next_level_gold > 0 {
+            board.xp_to_next_level_gold
+        } else if board.level < xp_dyn.max_level {
+            kb.level_xp_threshold(board.level + 1)
+        } else {
+            0
+        };
+        let level_up_cost_now = if board.level >= xp_dyn.max_level {
+            0
+        } else {
+            xp_dyn.gold_to_buy_xp(actual_xp_gap)
+        };
+        let gold_left_if_level_now = gold - level_up_cost_now;
+
+        // 直接调用全源耦合逐回合递推器提取未来 1~3 回合的精确预计金币（含连胜/连败/PVP胜场跨档/海克斯/打钱神器/野怪爆球）
+        let timeline = Self::evaluate_realtime_economy_timeline(
+            kb,
+            board,
+            StreakScenario::CurrentMomentum,
+            0,
+        );
+        let mut proj = [gold; 3];
+        for i in 0..3 {
+            if let Some(r) = timeline.rows.get(i + 1) {
+                proj[i] = r.natural_gold;
+            } else if let Some(last) = timeline.rows.last() {
+                proj[i] = last.natural_gold + ((i + 1).saturating_sub(timeline.rows.len()) as i32) * 10;
+            }
+        }
+
+        let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
+
+        // 计算买下当前商店中命中的推荐体系卡对整十利息档位及金鳞龙底仓的真实影响
+        let mut buy_cost = 0i32;
+        let mut buy_names = Vec::new();
+        for u in shop_recommended_units {
+            let c = kb.get_champion(u).map(|ch| ch.cost as i32).unwrap_or(2);
+            buy_cost += c;
+            buy_names.push(format!("{u}({c}G)"));
+        }
+
+        let floor_tier = (gold.min(cap_gold) / 10) * 10;
+        let shop_buy_interest_note = if buy_names.is_empty() {
+            if factors.disable_interest {
+                format!("当前 {gold}G (无利息海克斯生效 · 现金可随时转化为战力或经验)")
+            } else if gold < cap_gold {
+                let win_cross = if gold % 10 == 9 && !Self::is_pve_stage(&board.stage) {
+                    format!(" [🔥当前尾数9G：本场PVP只要获胜+1G当场跨上{}G多吃+1息！]", floor_tier + 10)
+                } else {
+                    String::new()
+                };
+                format!(
+                    "当前 {gold}G (+{current_interest}G/{max_int}G利息)：无损余钱 {free_modulo_gold}G，差 {gap_to_next_tier}G 进 {}G 档{win_cross}",
+                    floor_tier + 10
+                )
+            } else {
+                format!(
+                    "当前 {gold}G (已满 +{max_int}G 封顶利息 · 底仓{cap_gold}G)：可无损支配 {free_modulo_gold}G 溢出金"
+                )
+            }
+        } else {
+            let after_buy = gold - buy_cost;
+            let new_interest = if factors.disable_interest {
+                0
+            } else {
+                (after_buy.max(0) / 10).clamp(0, max_int)
+            };
+            if after_buy < 0 {
+                format!(
+                    "商店命中【{}】(共需{buy_cost}G > 当前{gold}G)：金币不足，优先拿核心对子或锁商店",
+                    buy_names.join("/")
+                )
+            } else if new_interest >= current_interest && after_buy >= factors.recommended_gold_floor.min(gold) {
+                format!(
+                    "🟢 无损利息拿牌：买下【{}】花 {buy_cost}G → 剩 {after_buy}G 仍稳吃 +{new_interest}G 整十利息，立刻全拿！",
+                    buy_names.join("/")
+                )
+            } else if after_buy == floor_tier - 1 && board.streak_count > 0 && !Self::is_pve_stage(&board.stage) {
+                format!(
+                    "🔥 连胜跨档拿牌：买下【{}】剩 {after_buy}G (尾数9G)，若本轮继续赢下PVP获+1G胜场金仍可跨回 {floor_tier}G 不丢利息！",
+                    buy_names.join("/")
+                )
+            } else {
+                let lost = (current_interest - new_interest).max(1);
+                if stage_major <= 3 && gold < cap_gold {
+                    format!(
+                        "⚖️ 利息权衡：全买【{}】花 {buy_cost}G 剩 {after_buy}G (跌破 {floor_tier}G 线少 {lost}G 利息，复利损~{:.1}G) → 主C/主坦必拿，普通高费挂件可缓拿或卖散卡补回 {floor_tier}G！",
+                        buy_names.join("/"),
+                        lost as f32 * 1.9
+                    )
+                } else {
+                    format!(
+                        "⚡ 质量优先拿牌：买下【{}】花 {buy_cost}G (剩 {after_buy}G，少 {lost}G 利息)，中后期核心提星锁血价值远超 1G 利息！",
+                        buy_names.join("/")
+                    )
+                }
+            }
+        };
+
+        let discipline_headline = if stage_major <= 3 && gold < cap_gold && board.hp > 45 && !factors.disable_interest {
+            format!(
+                "📈 爬坡蓄息期 (Lv.{} + {gold}G · +{current_interest}G利息)：严守 {floor_tier}G 线向 {cap_gold}G 满息爬坡（未来3轮预计 {}/{}/{}G）",
+                board.level, proj[0], proj[1], proj[2]
+            )
+        } else if gold >= cap_gold && !factors.disable_interest {
+            let floor_lock = factors.recommended_gold_floor.max(cap_gold);
+            format!(
+                "💰 满息运营区 (Lv.{} + {gold}G · +{max_int}G满息 · 锁底仓{floor_lock}G)：可支配溢出金 {}G（直升 Lv.{} 需 {level_up_cost_now}G）",
+                board.level,
+                (gold - floor_lock).max(0),
+                (board.level + 1).min(xp_dyn.max_level)
+            )
+        } else if board.hp <= 36 {
+            format!(
+                "🚨 残血保命区 ({}HP · Lv.{} + {gold}G)：存活容错仅剩 1~2 波，放弃死卡利息，立即转化为场上二星战力！",
+                board.hp, board.level
+            )
+        } else {
+            format!(
+                "⚖️ 实时资金池 (Lv.{} + {gold}G · +{current_interest}G利息)：无损余钱 {free_modulo_gold}G | 直升 Lv.{} 后状态为 Lv.{}+{}G",
+                board.level,
+                (board.level + 1).min(xp_dyn.max_level),
+                (board.level + 1).min(xp_dyn.max_level),
+                gold_left_if_level_now
+            )
+        };
+
+        EconomicCurveReport {
+            current_gold: gold,
+            current_interest,
+            free_modulo_gold,
+            gap_to_next_tier,
+            projected_gold_1_3: proj,
+            level_up_cost_now,
+            gold_left_if_level_now,
+            discipline_headline,
+            shop_buy_interest_note,
+        }
+    }
+
+    /// 关键阶段 Key 牌 2★/3★ 锁血数学期望 + 装备合成实战物理协同求解器
+    pub fn evaluate_stabilization_checkpoint(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        ledger: &ScoutLedger,
+        econ_curve: &EconomicCurveReport,
+        target_deck: Option<&OpggMetaDeck>,
+    ) -> StabilizationCheckpoint {
+        let Some(deck) = target_deck else {
+            return StabilizationCheckpoint::default();
+        };
+
+        let owned = board.owned_unit_copies();
+        let xp_dyn = Self::resolve_xp_dynamics(kb, board);
+
+        // 1. 从目标阵容选出当前阶段最合理的锁血主 C 与前排主坦：
+        // 在 Lv.8 及以下的中期锁血期，优先以 4费/3费核心主 C 为锁血锚点（严禁在 Lv.8 3%概率下诱导硬搜二星5费速八！）；升至 Lv.9+ 后自动切换至 5费大核二星封顶！
+        let primary_carry_build = deck
+            .final_units
             .iter()
-            .filter(|n| kb.get_champion(n).map(|c| c.cost >= 5).unwrap_or(false))
-            .min_by_key(|n| ledger.get_count(n))
-            .cloned()
+            .filter(|u| u.is_core || !u.items.is_empty())
+            .max_by_key(|u| {
+                let ch_opt = kb.get_champion(&u.name);
+                let u_cost = ch_opt.map(|c| c.cost).unwrap_or(4);
+                let is_intent_carry = i32::from(board.base_intent.target_carry.as_deref() == Some(u.name.as_str()));
+                let stage_cost_fit = if board.level >= 9 {
+                    if u_cost >= 5 { 35 } else if u_cost == 4 { 22 } else { 10 }
+                } else if u_cost == 4 {
+                    36
+                } else if u_cost == 3 {
+                    26
+                } else if u_cost <= 2 && u.tier >= 3 {
+                    32
+                } else {
+                    8 // 5费在 Lv.8 以下仅作白嫖上限卡，不当作 Lv.8 硬搜二星锁血指标
+                };
+                let is_dps = ch_opt.map(|c| i32::from(c.range >= 3 || c.damage_type != "tank")).unwrap_or(0);
+                is_intent_carry * 100 + stage_cost_fit + is_dps * 8 + (u.items.len() as i32) * 4
+            })
+            .or_else(|| deck.final_units.last());
+
+        let Some(carry_b) = primary_carry_build else {
+            return StabilizationCheckpoint::default();
+        };
+        let Some(carry_ch) = kb.get_champion(&carry_b.name) else {
+            return StabilizationCheckpoint::default();
+        };
+
+        let tank_build = deck
+            .final_units
+            .iter()
+            .filter(|u| u.name != carry_b.name)
+            .filter(|u| kb.get_champion(&u.name).is_some_and(|c| c.range <= 2 && (board.level >= 9 || c.cost <= 4)))
+            .max_by_key(|u| {
+                let c = kb.get_champion(&u.name).map(|x| x.cost as i32).unwrap_or(2);
+                i32::from(u.is_core || !u.items.is_empty()) * 25 + c * 4
+            });
+
+        // 2. 根据主 C 费级推导标准锁血启动阶段窗口、目标等级与锁血目标星级
+        let is_reroll_three_star = carry_ch.cost <= 3 && (carry_b.tier >= 3 || board.base_intent.target_carry.as_deref() == Some(carry_b.name.as_str()));
+        let opt_lvl = Self::optimal_roll_level(kb, carry_ch.cost.min(5));
+        let target_level = board.level.max(opt_lvl);
+
+        let stage_major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
+        let stage_minor = board.stage.chars().nth(2).and_then(|c| c.to_digit(10)).unwrap_or(1);
+
+        let (launch_window, rounds_until_launch, carry_goal_copies, carry_star_lbl) = match carry_ch.cost {
+            1 => ("3-1 (Lv.4/5 峰值压级大搜 3★ 锁血)".to_string(), if stage_major < 3 { (7u32.saturating_sub(stage_minor)) as i32 } else { 0 }, 9, "3★"),
+            2 => {
+                if stage_major < 3 || (stage_major == 3 && stage_minor < 2) {
+                    ("3-2 (拉 Lv.6 先D出2★锁血 → 卡50G慢D 3★)".to_string(), 2, 3, "2★(后续慢D 3★)")
+                } else {
+                    ("当前 ~ 4-1 (Lv.6 卡50G利息慢D追 3★ 锁血)".to_string(), 0, if is_reroll_three_star { 9 } else { 3 }, if is_reroll_three_star { "3★" } else { "2★" })
+                }
+            }
+            3 => {
+                if stage_major < 3 || (stage_major == 3 && stage_minor < 5) {
+                    let wait = if stage_major == 2 { 5 } else { (5u32.saturating_sub(stage_minor)) as i32 };
+                    ("3-5 ~ 4-1 (拉 Lv.7 40%峰值搜 2★ 稳血 → 追 3★)".to_string(), wait.clamp(1, 5), 3, "2★(稳血后追3★)")
+                } else {
+                    (format!("当前 (Lv.{} 40%三费峰值搜牌窗)", target_level), 0, if is_reroll_three_star && owned.get(&carry_b.name).copied().unwrap_or(0) >= 3 { 9 } else { 3 }, if is_reroll_three_star && owned.get(&carry_b.name).copied().unwrap_or(0) >= 3 { "3★" } else { "2★" })
+                }
+            }
+            _ => {
+                // 4费/5费运营主 C：标准锁血锚点是 4-1 / 4-2 拉 Lv.8 搜出 2★ 4费主C + 2★ 前排主坦！
+                if stage_major <= 3 {
+                    let wait = if stage_major <= 2 { 6 } else { (7u32.saturating_sub(stage_minor) + 1) as i32 };
+                    ("4-1 ~ 4-2 (拉 Lv.8 · 24%四费出率大搜 2★ 锁血)".to_string(), wait.clamp(1, 6), 3, "2★")
+                } else if board.level < 8 {
+                    ("立即 ~ 下回合 (优先补齐 Lv.8 再大搜 2★ 锁血)".to_string(), 1, 3, "2★")
+                } else {
+                    (format!("当前 {} (Lv.{} 启动搜 2★ 锁血)", board.stage, board.level), 0, 3, "2★")
+                }
+            }
+        };
+
+        // 3. 超几何无放回期望计算：在 target_level 搜齐主 C + 主坦目标星级所需的期望金币与单次命中率
+        let shop_slots = kb.season_rules.shop_slots;
+        let reroll_cost = kb.season_rules.reroll_cost;
+
+        let calc_unit_ev = |uname: &str, goal_copies: i32| -> (f32, f64, i32) {
+            let Some(ch) = kb.get_champion(uname) else {
+                return (0.0, 0.0, 0);
+            };
+            let eval_cost = ch.cost.min(5);
+            let s_cnt = owned.get(uname).copied().unwrap_or(0);
+            let need = (goal_copies - s_cnt).max(0);
+            let pool_sz = kb.get_pool_size(eval_cost);
+            let enemy_cnt = ledger.get_count(uname);
+            let rem_t = (pool_sz - s_cnt - enemy_cnt).max(1);
+            let unique_n = kb.get_active_unique_default(eval_cost) as i32;
+            let rem_all = (unique_n * pool_sz - s_cnt - enemy_cnt).max(rem_t + 1);
+            let odd = kb.get_shop_odd(target_level, eval_cost).max(0.01);
+            let slot_p = odd * (rem_t as f64 / rem_all as f64);
+            let roll_hit_pct = ((1.0 - (1.0 - slot_p).powi(shop_slots as i32)) * 100.0) as f32;
+            if need == 0 {
+                return (roll_hit_pct, 0.0, 0);
+            }
+            let exp_rolls = Self::calc_expected_rolls(odd, shop_slots, rem_t, rem_all, need);
+            let buy_gold = need * (ch.cost as i32);
+            (roll_hit_pct, exp_rolls, buy_gold)
+        };
+
+        let (carry_hit_pct, carry_rolls, carry_buy_g) = calc_unit_ev(&carry_b.name, carry_goal_copies);
+        let mut key_targets = vec![format!(
+            "{}({}费 → {}，现{}/{}张)",
+            carry_b.name,
+            carry_ch.cost,
+            carry_star_lbl,
+            owned.get(&carry_b.name).copied().unwrap_or(0),
+            carry_goal_copies
+        )];
+
+        let (tank_rolls, tank_buy_g) = if let Some(tb) = tank_build {
+            let t_cost = kb.get_champion(&tb.name).map(|c| c.cost).unwrap_or(3);
+            let (_, tr, tbg) = calc_unit_ev(&tb.name, 3);
+            key_targets.push(format!(
+                "{}({}费主坦 → 2★，现{}/3张)",
+                tb.name,
+                t_cost,
+                owned.get(&tb.name).copied().unwrap_or(0)
+            ));
+            (tr, tbg)
+        } else {
+            (0.0, 0)
+        };
+
+        // 同一轮刷新同时也在看主 C 与主坦，共享刷新池取 max(主C刷新, 主坦刷新) + 0.35 * min(两者) + 双方买牌本金！
+        let combined_rolls = carry_rolls.max(tank_rolls) + 0.35 * carry_rolls.min(tank_rolls);
+        let expected_stabilize_gold =
+            ((combined_rolls * reroll_cost as f64).round() as i32 + carry_buy_g + tank_buy_g).max(0);
+        let p80_stabilize_gold = ((expected_stabilize_gold as f32) * 1.38).round() as i32;
+
+        // 4. 计算从当前状态按经济曲线走到启动节点、付完拉级费后手头的【预计净搜牌金】
+        let mut total_xp_needed = 0i32;
+        if board.level < target_level {
+            let cur_gap = if board.xp_to_next_level_gold > 0 {
+                board.xp_to_next_level_gold
+            } else {
+                kb.level_xp_threshold(board.level + 1)
+            };
+            total_xp_needed += cur_gap;
+            for l in (board.level + 1)..target_level {
+                total_xp_needed += kb.level_xp_threshold(l + 1);
+            }
+        }
+        let xp_gold_at_launch = xp_dyn.net_gold_after_rounds(total_xp_needed, rounds_until_launch, 0);
+        let est_gross_gold = if rounds_until_launch <= 0 {
+            board.gold
+        } else if rounds_until_launch == 1 {
+            econ_curve.projected_gold_1_3[0]
+        } else if rounds_until_launch == 2 {
+            econ_curve.projected_gold_1_3[1]
+        } else if rounds_until_launch == 3 {
+            econ_curve.projected_gold_1_3[2]
+        } else {
+            econ_curve.projected_gold_1_3[2] + (rounds_until_launch - 3) * 10
+        };
+        let projected_roll_budget = est_gross_gold - xp_gold_at_launch;
+
+        // 若玩家当前等级远低于主 C 最佳等级，额外算出“现在强行低级硬D”的恐怖期望损耗作对比劝阻
+        let cur_lvl_odd = kb.get_shop_odd(board.level, carry_ch.cost.min(5));
+        let budget_verdict = if expected_stabilize_gold == 0 {
+            format!(
+                "✅ 锁血双核【{}】已达成目标星级！立即停 D 回存 50G 利息，准备上高人口补上限或后期追三星高费。",
+                key_targets.join(" + ")
+            )
+        } else if board.level < opt_lvl && carry_ch.cost >= 4 && cur_lvl_odd <= 0.10 {
+            format!(
+                "🚫 严禁现在低级硬D：当前 Lv.{} 刷{}费仅 {:.0}%！请沿利息曲线存钱至【{launch_window}】(届时预计总金 ~{est_gross_gold}G，扣拉级费 {xp_gold_at_launch}G 后净搜牌金 ~{projected_roll_budget}G vs 搜齐双核期望 {expected_stabilize_gold}G)。",
+                board.level,
+                carry_ch.cost,
+                cur_lvl_odd * 100.0
+            )
+        } else if rounds_until_launch == 0 && projected_roll_budget < (expected_stabilize_gold * 3 / 5).max(12) && board.hp > 35 {
+            format!(
+                "⏳ 缓1轮启动防烂尾：现在强拉 Lv.{target_level} 扣 {xp_gold_at_launch}G 后仅剩 {}G < 锁血期望 {expected_stabilize_gold}G(P80需{p80_stabilize_gold}G)，强搜易卡1星！建议多吃 1~2 轮利息攒够搜牌金再一举D出二星锁血。",
+                projected_roll_budget.max(0)
+            )
+        } else if projected_roll_budget >= expected_stabilize_gold {
+            format!(
+                "🟢 经济曲线充裕：在【{launch_window}】扣拉级费({xp_gold_at_launch}G)后预计可用搜牌金 {projected_roll_budget}G ≥ 锁血双核数学期望 {expected_stabilize_gold}G (单D命中主C率 {carry_hit_pct:.1}%，P80稳妥 {p80_stabilize_gold}G)，可准时大搜锁血！"
+            )
+        } else {
+            format!(
+                "⚖️ 经济曲线紧平衡：在【{launch_window}】预计净搜牌金 ~{}G（搜齐双核数学期望 {expected_stabilize_gold}G，单D命中率 {carry_hit_pct:.1}%），前期务必少买非体系废卡严守整十利息！",
+                projected_roll_budget.max(0)
+            )
+        };
+
+        // 5. 第一性原理物理推演：Key 牌升星 + 配合推荐装备合成能打出什么样的锁血效果！
+        let carry_items = if !carry_b.items.is_empty() {
+            carry_b.items.iter().take(3).cloned().collect::<Vec<_>>()
+        } else {
+            UnitCompareEngine::recommend_items_local(kb, &carry_b.name).core_items
+        };
+        let mut active_tr_sim = BTreeMap::new();
+        for t in &carry_ch.traits {
+            let spec = UnitCompareEngine::parse_trait_spec(kb, t);
+            if let Some(&mid_tier) = spec.tiers.get(2).or_else(|| spec.tiers.get(1))
+                && mid_tier > 0
+            {
+                active_tr_sim.insert(t.clone(), mid_tier);
+            }
+        }
+        let target_star_num = if carry_goal_copies >= 9 { 3 } else { 2 };
+        let c_1star = UnitCompareEngine::evaluate_unit(kb, &carry_b.name, 1, &BTreeMap::new(), &[]);
+        let c_2star_bis =
+            UnitCompareEngine::evaluate_unit(kb, &carry_b.name, target_star_num, &active_tr_sim, &carry_items);
+
+        let carry_phys_str = if let (Some(base_m), Some(full_m)) = (c_1star, c_2star_bis) {
+            let dps_mult = (full_m.cycle_dps / base_m.cycle_dps.max(1.0)).max(1.2);
+            format!(
+                "【{target_star_num}★{} + {}】周期爆发秒伤跃升至 {:.0} DPS (较1★裸装翻 {dps_mult:.1} 倍，首轮启动仅 {:.1}s)",
+                carry_b.name,
+                carry_items.join("/"),
+                full_m.cycle_dps,
+                full_m.first_cast_sec
+            )
+        } else {
+            format!("【{target_star_num}★{} + {}】成型输出质变", carry_b.name, carry_items.join("/"))
+        };
+
+        let tank_phys_str = if let Some(tb) = tank_build {
+            let t_items = if !tb.items.is_empty() {
+                tb.items.iter().take(3).cloned().collect::<Vec<_>>()
+            } else {
+                UnitCompareEngine::recommend_items_local(kb, &tb.name).core_items
+            };
+            if let Some(tm) = UnitCompareEngine::evaluate_unit(kb, &tb.name, 2, &active_tr_sim, &t_items) {
+                let avg_ehp = (tm.phys_ehp + tm.magic_ehp) * 0.5;
+                let has_shred = t_items
+                    .iter()
+                    .chain(carry_items.iter())
+                    .any(|it| it.contains("离子") || it.contains("轻语") || it.contains("薄暮"));
+                let shred_note = if has_shred { " + 自带减抗破甲放大主C输出" } else { "" };
+                format!(
+                    "；配前排【2★{} + {}】等效抗伤达 {:.0} EHP{shred_note}，稳顶敌方火力完成锁血转连胜！",
+                    tb.name,
+                    t_items.join("/"),
+                    avg_ehp
+                )
+            } else {
+                String::new()
+            }
+        } else {
+            "，形成前后排攻防闭环稳血转连胜！".to_string()
+        };
+
+        StabilizationCheckpoint {
+            launch_window,
+            target_level,
+            key_targets,
+            primary_carry_roll_hit_pct: carry_hit_pct,
+            expected_stabilize_gold,
+            p80_stabilize_gold,
+            projected_roll_budget,
+            budget_verdict,
+            item_synergy_effect: format!("{carry_phys_str}{tank_phys_str}"),
+        }
     }
 
     /// 判断是否为野怪回合（排除未进局默认初始态 1-1，仅在实际野怪回合激活 0-Token 理财条）
@@ -1158,5 +1896,1316 @@ impl EconomyEngine {
         }
         costs.sort_unstable();
         (costs[trials / 2], costs[(trials * 80) / 100])
+    }
+
+    /// 零硬编码汇总当前对局全部生效的动态经济与经验因子（海克斯 + 奇遇 + 金鳞龙生财神器 + 打钱/产经验弈子与羁绊 + 实测打钱速率）
+    pub fn resolve_active_econ_factors(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+    ) -> ActiveEconomyFactors {
+        let mut f = ActiveEconomyFactors {
+            max_interest: kb.season_rules.econ_rules.base_max_interest.max(5),
+            interest_cap_gold: kb.season_rules.econ_rules.base_max_interest.max(5) * 10,
+            recommended_gold_floor: 0,
+            ..Default::default()
+        };
+
+        let xp_dyn = Self::resolve_xp_dynamics(kb, board);
+        for src in &xp_dyn.active_sources {
+            f.active_tags.push(format!("⚡{src}"));
+        }
+
+        // 1. 聚合经济海克斯（如《对冲基金》《投资策略 II》《投资+/++》《花到上头》《摇钱树》《版税》《贪财》《存心失利》《资本利得》《生日礼物》）
+        for am in kb.match_augment_econ_modifiers(&board.active_augments) {
+            if let Some(ov) = am.override_max_interest {
+                f.max_interest = f.max_interest.max(ov);
+            }
+            if am.extra_max_interest > 0 {
+                f.max_interest += am.extra_max_interest;
+            }
+            if am.disable_interest {
+                f.disable_interest = true;
+            }
+            f.per_round_aug_gold += am.per_round_gold;
+            f.per_loss_aug_gold += am.per_loss_gold;
+            f.per_stage_start_gold += am.per_stage_start_gold;
+            f.free_rerolls_per_round += am.free_rerolls_per_round;
+            if let Some(cap80) = am.over_50_reroll_cap_gold {
+                f.over_50_reroll_cap_gold = Some(cap80);
+                f.recommended_gold_floor = f.recommended_gold_floor.max(cap80);
+            }
+            if let Some(cg) = am.capital_gains_pct_at_3_3 {
+                f.capital_gains_pct_3_3 = Some(cg);
+            }
+            if am.birthday_present_level_rebate {
+                f.birthday_present_rebate = true;
+            }
+            if !am.short_tag.is_empty() {
+                f.active_tags.push(format!("💠{}", am.short_tag));
+            }
+        }
+        // 融合屏幕跨回合实测高息上限与禁息状态（无需手动点亮《对冲基金》/《花到上头》）
+        if let Some(inf_cap) = board.inferred_max_interest
+            && inf_cap > f.max_interest
+        {
+            f.max_interest = inf_cap;
+            f.active_tags
+                .push(format!("📡屏幕实测高息上限({inf_cap}G)"));
+        }
+        if board.inferred_disable_interest && !f.disable_interest {
+            f.disable_interest = true;
+            if f.per_round_aug_gold == 0 {
+                f.per_round_aug_gold = 3;
+            }
+            f.active_tags.push("📡屏幕实测禁息补给(+3G/轮)".to_string());
+        }
+        f.interest_cap_gold = if f.disable_interest {
+            0
+        } else {
+            f.max_interest * 10
+        };
+
+        // 2. 聚合金鳞龙 / 生财神器 / 产经验专属装备（合并 active_econ_items 与场上棋子已穿戴 items）
+        let mut equipped_set = std::collections::BTreeSet::new();
+        for it in &board.active_econ_items {
+            equipped_set.insert(it.trim().to_string());
+        }
+        for u in &board.ally_units {
+            for it in &u.items {
+                equipped_set.insert(it.trim().to_string());
+            }
+        }
+        for it_name in &equipped_set {
+            if let Some(im) = kb.item_econ_modifiers.get(it_name) {
+                f.expected_extra_gold_per_round += im.expected_gold_per_round;
+                f.max_extra_gold_per_round += im.max_gold_per_round;
+                f.expected_extra_xp_per_round += im.expected_xp_per_round;
+                f.win_only_xp += im.win_only_xp;
+                if im.recommended_gold_floor > 0 {
+                    f.recommended_gold_floor = f.recommended_gold_floor.max(im.recommended_gold_floor);
+                }
+                f.active_tags.push(format!("🪙{}", im.short_tag));
+            }
+        }
+
+        // 3. 聚合在场打钱 / 产经验弈子（如【巴德】【奇亚娜】【俄洛伊】【崔斯特】，避免与同名专属号角重复计双倍XP）
+        let mut unit_set = std::collections::BTreeSet::new();
+        for un in &board.active_econ_units {
+            unit_set.insert(un.trim().to_string());
+        }
+        for u in &board.ally_units {
+            unit_set.insert(u.name.clone());
+        }
+        for un_name in &unit_set {
+            if let Some(um) = kb.unit_econ_modifiers.get(un_name) {
+                let already_counted_horn = un_name == "巴德" && equipped_set.contains("巴德的旅者号角");
+                f.expected_extra_gold_per_round += um.expected_gold_per_round;
+                f.max_extra_gold_per_round += um.max_gold_per_round;
+                if !already_counted_horn {
+                    f.expected_extra_xp_per_round += um.expected_xp_per_round;
+                }
+                if um.recommended_gold_floor > 0 {
+                    f.recommended_gold_floor = f.recommended_gold_floor.max(um.recommended_gold_floor);
+                }
+                if !already_counted_horn || um.expected_gold_per_round > 0.0 {
+                    f.active_tags.push(format!("♟️{}", um.short_tag));
+                }
+            }
+        }
+
+        // 4. 聚合已激活的产钱 / 送卡 / 产经验羁绊（如【3真实伤害】【说唱女王】【乐风仙子】【独立音乐人】）
+        for (tr_name, &cnt) in &board.active_traits {
+            if let Some(tm) = kb.trait_econ_modifiers.get(tr_name) {
+                let spec = UnitCompareEngine::parse_trait_spec(kb, tr_name);
+                let min_req = spec.tiers.get(1).copied().unwrap_or(1).max(1);
+                if cnt >= min_req {
+                    f.expected_extra_gold_per_round += tm.expected_gold_per_round;
+                    f.max_extra_gold_per_round += tm.max_gold_per_round;
+                    f.expected_extra_xp_per_round += tm.expected_xp_per_round;
+                    f.active_tags.push(format!("🔗{}", tm.short_tag));
+                }
+            }
+        }
+
+        // 5. 融合跨回合帧间实测超额打钱与额外被动经验补偿（零手动勾选全自动兜底）
+        if board.measured_extra_gold_per_round > f.expected_extra_gold_per_round + 0.6 {
+            let diff = board.measured_extra_gold_per_round - f.expected_extra_gold_per_round;
+            f.expected_extra_gold_per_round = board.measured_extra_gold_per_round;
+            f.max_extra_gold_per_round = f.max_extra_gold_per_round.max(diff.ceil() as i32 + 1);
+            f.active_tags
+                .push(format!("📡实测超额打钱(+{diff:.1}G/轮)"));
+        }
+        if board.measured_extra_xp_per_round > f.expected_extra_xp_per_round + 0.4 {
+            let diff_xp = board.measured_extra_xp_per_round - f.expected_extra_xp_per_round;
+            f.expected_extra_xp_per_round = board.measured_extra_xp_per_round;
+            f.active_tags
+                .push(format!("📡实测额外经验(+{diff_xp:.1}XP/轮)"));
+        }
+
+        f
+    }
+
+    /// 全源动态经济与人口等级耦合逐回合递推引擎（输出每一回合的 `Lv.人口 + 持有经济G` 自然态与拉级启动态 + 连胜/连败全规则精算）
+    pub fn evaluate_realtime_economy_timeline(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        scenario: StreakScenario,
+        expected_stabilize_gold: i32,
+    ) -> RealtimeEconTimelineReport {
+        const ALL_COMBAT_STAGES: &[&str] = &[
+            "1-2", "1-3", "1-4",
+            "2-1", "2-2", "2-3", "2-5", "2-6", "2-7",
+            "3-1", "3-2", "3-3", "3-5", "3-6", "3-7",
+            "4-1", "4-2", "4-3", "4-5", "4-6", "4-7",
+            "5-1", "5-2", "5-3", "5-5", "5-6", "5-7",
+            "6-1", "6-2", "6-3",
+        ];
+
+        let xp_dyn = Self::resolve_xp_dynamics(kb, board);
+        let factors = Self::resolve_active_econ_factors(kb, board);
+        let econ_rules = &kb.season_rules.econ_rules;
+        let max_lvl = xp_dyn.max_level;
+
+        let cur_stage = if board.stage == "1-1" || board.stage.trim().is_empty() {
+            "2-1"
+        } else {
+            board.stage.trim()
+        };
+        let start_idx = ALL_COMBAT_STAGES
+            .iter()
+            .position(|&s| s >= cur_stage)
+            .unwrap_or(3);
+
+        let init_lvl = board.level.clamp(2, max_lvl);
+        let init_req_xp = if init_lvl < max_lvl {
+            kb.level_xp_threshold(init_lvl + 1)
+        } else {
+            0
+        };
+        let init_rem_xp = if init_lvl >= max_lvl {
+            0
+        } else if board.xp_to_next_level_gold > 0 {
+            board.xp_to_next_level_gold.min(init_req_xp)
+        } else {
+            init_req_xp
+        };
+        let init_cur_xp = (init_req_xp - init_rem_xp).max(0);
+
+        // 检查是否激活了《进攻宣告》等直设连胜数的海克斯
+        let mut init_streak = board.streak_count;
+        for am in kb.match_augment_econ_modifiers(&board.active_augments) {
+            if let Some(st) = am.set_win_streak_to
+                && init_streak.abs() < st
+            {
+                init_streak = st;
+            }
+        }
+
+        let simulate_path = |sc: StreakScenario| -> Vec<StageEconProjectionRow> {
+            let mut sim_lvl = init_lvl;
+            let mut sim_cur_xp = init_cur_xp;
+            let mut sim_gold = board.gold.max(0);
+            let mut sim_min_delta = 0i32;
+            let mut sim_max_delta = 0i32;
+            let mut sim_streak = init_streak;
+            let mut frac_gold_acc = 0.0f32;
+            let mut frac_xp_acc = 0.0f32;
+            let mut stored_interest_for_3_3 = (sim_gold / 10).clamp(0, 5) * 2;
+            let mut rows = Vec::new();
+
+            for (offset, &st) in ALL_COMBAT_STAGES[start_idx..].iter().take(15).enumerate() {
+                let turn_entry_streak = sim_streak;
+                let is_pve = Self::is_pve_stage(st);
+                let passes_carousel = st.ends_with("-5");
+                let req_xp = if sim_lvl < max_lvl {
+                    kb.level_xp_threshold(sim_lvl + 1)
+                } else {
+                    0
+                };
+                let natural_badge = if sim_lvl < max_lvl {
+                    format!("Lv.{sim_lvl} ({sim_cur_xp}/{req_xp}XP) + {sim_gold}G")
+                } else {
+                    format!("Lv.{sim_lvl} (MAX) + {sim_gold}G")
+                };
+
+                // 计算如果在本回合备战期直接拉到关键实战目标等级后的 `Lv.目标 + 剩余经济G`
+                let stage_major = st.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
+                let desired_milestone = match (stage_major, sim_lvl) {
+                    (1 | 2, l) => (l + 1).clamp(4, 6),
+                    (3, l) if st >= "3-5" => l.max(7),
+                    (3, l) => l.max(6),
+                    (4, l) => l.max(8),
+                    (_, l) => (l + 1).clamp(9, max_lvl),
+                }
+                .min(max_lvl);
+
+                let (level_up_target, gold_after_level_up, level_up_badge) = if sim_lvl >= desired_milestone {
+                    (
+                        sim_lvl,
+                        sim_gold,
+                        format!("Lv.{sim_lvl} + {sim_gold}G (已达标)"),
+                    )
+                } else {
+                    let mut xp_to_buy = (req_xp - sim_cur_xp).max(0);
+                    for l in (sim_lvl + 1)..desired_milestone {
+                        xp_to_buy += kb.level_xp_threshold(l + 1);
+                    }
+                    let mut cost_g = xp_dyn.gold_to_buy_xp(xp_to_buy);
+                    if factors.birthday_present_rebate {
+                        for l in (sim_lvl + 1)..=desired_milestone {
+                            let gift_tier = (l as i32 - 4).clamp(1, 5);
+                            cost_g -= 1 + gift_tier * 2;
+                        }
+                    }
+                    let rem_g = sim_gold - cost_g.max(0);
+                    let badge = if rem_g >= 0 {
+                        format!("Lv.{desired_milestone} + {rem_g}G (买XP花{}G)", cost_g.max(0))
+                    } else {
+                        format!("升Lv.{desired_milestone}还差{}G", -rem_g)
+                    };
+                    (desired_milestone, rem_g, badge)
+                };
+
+                let can_stabilize_roll = expected_stabilize_gold > 0
+                    && level_up_target >= 6
+                    && gold_after_level_up >= expected_stabilize_gold;
+
+                // ============== 递推本回合战斗 + 回合结束利息 + 下一回合开局结算 ==============
+                let mut breakdown_parts = Vec::new();
+                let mut gold_during_combat = sim_gold;
+                let mut extra_xp_this_turn = 0i32;
+
+                if is_pve {
+                    // 野怪回合铁律：冻结连胜/连败层数不变，战利品法球爆金
+                    let [orb_min, orb_exp, orb_max] =
+                        econ_rules.pve_orb_gold_triple(st).unwrap_or([2, 4, 10]);
+                    gold_during_combat += orb_exp;
+                    sim_min_delta += orb_min - orb_exp;
+                    sim_max_delta += orb_max - orb_exp;
+                    breakdown_parts.push(format!("野怪球~{orb_exp}G({orb_min}~{orb_max}G)"));
+                } else {
+                    // PVP 战斗胜负判定
+                    let won_pvp = match sc {
+                        StreakScenario::PreserveWinStreak => true,
+                        StreakScenario::PreserveLossStreak => false,
+                        StreakScenario::PingPongAlternating => offset % 2 == 0,
+                        StreakScenario::CurrentMomentum => {
+                            if sim_streak > 0 {
+                                true
+                            } else if sim_streak < 0 {
+                                // 连败态势默认推演控败至 3-7，4阶段启动转胜
+                                stage_major >= 4
+                            } else {
+                                offset % 2 == 0
+                            }
+                        }
+                    };
+
+                    if won_pvp {
+                        // 核心细节：PVP 获胜在战斗结束瞬间立刻获得 +1G 胜场金（先于整十利息结算，29G 赢球即跨 30G！）
+                        gold_during_combat += econ_rules.pvp_win_coin;
+                        sim_streak = if sim_streak > 0 { sim_streak + 1 } else { 1 };
+                        breakdown_parts.push(format!("胜+{}G", econ_rules.pvp_win_coin));
+                        if factors.win_only_xp > 0 {
+                            extra_xp_this_turn += factors.win_only_xp;
+                        }
+                    } else {
+                        sim_streak = if sim_streak < 0 { sim_streak - 1 } else { -1 };
+                        if factors.per_loss_aug_gold > 0 {
+                            gold_during_combat += factors.per_loss_aug_gold;
+                            breakdown_parts.push(format!("败补+{}G", factors.per_loss_aug_gold));
+                        }
+                    }
+
+                    // 打钱神器 / 打钱弈子 / 收菜羁绊期望收益
+                    if factors.expected_extra_gold_per_round > 0.0 {
+                        frac_gold_acc += factors.expected_extra_gold_per_round;
+                        let whole_g = frac_gold_acc.floor() as i32;
+                        frac_gold_acc -= whole_g as f32;
+                        gold_during_combat += whole_g;
+                        sim_min_delta -= whole_g;
+                        sim_max_delta += (factors.max_extra_gold_per_round - whole_g).max(0);
+                        breakdown_parts.push(format!("打钱~{:.1}G", factors.expected_extra_gold_per_round));
+                    }
+                }
+
+                // 回合结束结算整十利息（基于含 PVP 胜场 +1G 后的实时存款！）
+                let interest_earned = if factors.disable_interest || stage_major == 1 && st == "1-2" {
+                    0
+                } else {
+                    (gold_during_combat / 10).clamp(0, factors.max_interest)
+                };
+                stored_interest_for_3_3 += interest_earned;
+                if interest_earned > 0 {
+                    breakdown_parts.push(format!("利息+{interest_earned}G"));
+                }
+
+                // 下一回合开局发放：基础工资 + 连胜/连败阶梯赏金（野怪回合若配置 pve_preserves_and_pays_streak 同样照发！）
+                let next_stage = ALL_COMBAT_STAGES.get(start_idx + offset + 1).copied().unwrap_or("6-5");
+                let next_major = next_stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(6);
+                let passive_base = match next_stage {
+                    "1-2" | "1-3" => 2,
+                    "1-4" => 3,
+                    _ => 5,
+                };
+                breakdown_parts.insert(0, format!("基础+{passive_base}G"));
+
+                let pays_streak = !is_pve || (econ_rules.pve_preserves_and_pays_streak && stage_major >= 2);
+                let streak_bonus = if pays_streak && stage_major >= 2 {
+                    econ_rules.streak_bonus_for(sim_streak)
+                } else {
+                    0
+                };
+                if streak_bonus > 0 {
+                    let s_lbl = if sim_streak > 0 {
+                        format!("{}连胜+{streak_bonus}G", sim_streak)
+                    } else {
+                        format!("{}连败+{streak_bonus}G", sim_streak.abs())
+                    };
+                    breakdown_parts.push(s_lbl);
+                }
+
+                let mut next_aug_gold = factors.per_round_aug_gold;
+                if next_stage.ends_with("-1") && next_major > stage_major && factors.per_stage_start_gold > 0 {
+                    next_aug_gold += factors.per_stage_start_gold;
+                }
+                if next_stage == "3-3"
+                    && let Some(cg_pct) = factors.capital_gains_pct_3_3
+                {
+                    let burst = stored_interest_for_3_3 * cg_pct / 100;
+                    next_aug_gold += burst;
+                    breakdown_parts.push(format!("3-3资本利得+{burst}G"));
+                }
+                if next_aug_gold > 0 {
+                    breakdown_parts.push(format!("海克斯+{next_aug_gold}G"));
+                }
+
+                let next_gold = gold_during_combat + interest_earned + passive_base + streak_bonus + next_aug_gold;
+
+                // 自然经验推进（基础被动XP + 风女奇遇 + 海克斯被动XP + 巴德/迦娜/3真伤产XP + 阶段初爆发XP）
+                frac_xp_acc += factors.expected_extra_xp_per_round;
+                let whole_extra_xp = frac_xp_acc.floor() as i32;
+                frac_xp_acc -= whole_extra_xp as f32;
+                let stage_cross_xp = if next_stage.ends_with("-1") && next_major > stage_major {
+                    xp_dyn.stage_start_bonus_xp
+                } else {
+                    0
+                };
+                let total_xp_gain = xp_dyn.passive_xp_per_round + whole_extra_xp + extra_xp_this_turn + stage_cross_xp;
+
+                let mut next_lvl = sim_lvl;
+                let mut next_cur_xp = sim_cur_xp + total_xp_gain;
+                while next_lvl < max_lvl {
+                    let threshold = kb.level_xp_threshold(next_lvl + 1);
+                    if next_cur_xp >= threshold {
+                        next_cur_xp -= threshold;
+                        next_lvl += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if next_lvl >= max_lvl {
+                    next_cur_xp = 0;
+                }
+
+                let band_low = (sim_gold + sim_min_delta).max(0);
+                let band_high = (sim_gold + sim_max_delta).max(sim_gold);
+
+                rows.push(StageEconProjectionRow {
+                    stage: st.to_string(),
+                    is_pve,
+                    passes_carousel,
+                    streak_at_turn: turn_entry_streak,
+                    natural_level: sim_lvl,
+                    natural_cur_xp: sim_cur_xp,
+                    natural_req_xp: req_xp,
+                    natural_gold: sim_gold,
+                    natural_gold_band: (band_low, band_high),
+                    natural_badge,
+                    level_up_target,
+                    gold_after_level_up,
+                    level_up_badge,
+                    can_stabilize_roll,
+                    next_income_breakdown: breakdown_parts.join(" "),
+                });
+
+                sim_gold = next_gold;
+                sim_lvl = next_lvl;
+                sim_cur_xp = next_cur_xp;
+            }
+            rows
+        };
+
+        let mut rows = simulate_path(scenario);
+        // 修正每行记录进入该回合备战期时的真实前置连胜数
+        if let Some(first) = rows.first_mut() {
+            first.streak_at_turn = init_streak;
+        }
+
+        // 计算一胜一负断连到 4-2 相对于保连路线的经济亏损额
+        let win_rows = simulate_path(StreakScenario::PreserveWinStreak);
+        let ping_rows = simulate_path(StreakScenario::PingPongAlternating);
+        let win_4_2 = win_rows
+            .iter()
+            .find(|r| r.stage == "4-2")
+            .map(|r| r.natural_gold)
+            .unwrap_or(0);
+        let ping_4_2 = ping_rows
+            .iter()
+            .find(|r| r.stage == "4-2")
+            .map(|r| r.natural_gold)
+            .unwrap_or(0);
+        let ping_pong_loss_by_4_2 = (win_4_2 - ping_4_2).max(0);
+
+        let cur_bonus = econ_rules.streak_bonus_for(init_streak);
+        let streak_badge = if init_streak > 0 {
+            format!(
+                "🔥 {}连胜 (回合+{}G · 赢PVP另+{}G)",
+                init_streak, cur_bonus, econ_rules.pvp_win_coin
+            )
+        } else if init_streak < 0 {
+            format!("❄️ {}连败 (回合+{}G补偿)", init_streak.abs(), cur_bonus)
+        } else {
+            "⚪ 0连 (尚未建立连胜/连败加成)".to_string()
+        };
+
+        // 生成连胜/连败与底仓关键战术警示
+        let streak_tactical_alert = if (cur_stage == "2-5" || cur_stage == "2-6" || cur_stage == "3-6")
+            && init_streak <= -3
+        {
+            let next_pve = if cur_stage.starts_with('2') { "2-7 石甲虫" } else { "3-7 暗影狼" };
+            Some(format!(
+                "❄️ 连败进野怪黄金铁律：当前已 {} 连败！务必控住站位别误赢弱旅，保住 {}+ 连败进【{next_pve}】野怪回合不掉血白领双份连败赏金（断连直接血亏 ~6G）！",
+                init_streak.abs(),
+                init_streak.abs() + 1
+            ))
+        } else if (cur_stage == "2-5" || cur_stage == "2-6" || cur_stage == "3-6") && init_streak >= 3 {
+            let next_pve = if cur_stage.starts_with('2') { "2-7 石甲虫" } else { "3-7 暗影狼" };
+            Some(format!(
+                "🔥 保连胜进野怪窗口：当前已 {} 连胜！若本轮合装/无损提人口能稳赢，保高连胜进【{next_pve}】可额外白领一轮高额连胜赏金！",
+                init_streak
+            ))
+        } else if !factors.disable_interest
+            && board.gold < factors.interest_cap_gold
+            && board.gold % 10 == 9
+            && !Self::is_pve_stage(cur_stage)
+        {
+            let next_t = ((board.gold / 10) + 1) * 10;
+            Some(format!(
+                "💡 尾数 9G 跨档细节：当前 {}G，本场 PVP 只要获胜立刻到账 +1G 胜场金跨上 {next_t}G 线，当回合直接多吃 +1G 利息！",
+                board.gold
+            ))
+        } else if factors.recommended_gold_floor > 0 && board.gold >= factors.recommended_gold_floor {
+            Some(format!(
+                "🪙 生财机制底仓锁金：当前生效机制要求存款不低于 {}G 以吃满攻速/名望/免费刷新收益！",
+                factors.recommended_gold_floor
+            ))
+        } else if ping_pong_loss_by_4_2 >= 10 && cur_stage < "4-1" && init_streak.abs() <= 1 {
+            Some(format!(
+                "⚠️ 防一胜一负陷阱：一胜一负断连打到 4-2 预计比稳定连胜/精致连败少拿 ~{ping_pong_loss_by_4_2}G！前期请果断定调提质量争连胜或空城控连败。"
+            ))
+        } else {
+            None
+        };
+
+        let current_snapshot_badge = rows
+            .first()
+            .map(|r| format!("{} · {}", r.stage, r.natural_badge))
+            .unwrap_or_else(|| format!("Lv.{} + {}G", board.level, board.gold));
+
+        // 挑选最具决策价值的 4 个里程碑节点压缩为 HUD 一行速查链（全部以 `Lv.人口+经济G` 呈现）
+        let key_stages = ["2-5", "2-7", "3-2", "3-5", "4-1", "4-2", "5-1", "5-2", "6-1"];
+        let mut chain_nodes = Vec::new();
+        if let Some(r0) = rows.first() {
+            chain_nodes.push(format!("现{}: Lv.{}+{}G", r0.stage, r0.natural_level, r0.natural_gold));
+        }
+        for r in rows.iter().skip(1) {
+            if chain_nodes.len() >= 4 {
+                break;
+            }
+            if key_stages.contains(&r.stage.as_str()) || r.can_stabilize_roll {
+                if matches!(r.stage.as_str(), "3-2" | "3-5" | "4-1" | "4-2" | "5-1" | "5-2")
+                    && r.level_up_target > r.natural_level
+                    && r.gold_after_level_up >= 0
+                {
+                    let flag = if r.can_stabilize_roll { "🟢" } else { "" };
+                    chain_nodes.push(format!(
+                        "{}拉{}: Lv.{}+{}G{flag}",
+                        r.stage, r.level_up_target, r.level_up_target, r.gold_after_level_up
+                    ));
+                } else {
+                    chain_nodes.push(format!("{}: Lv.{}+{}G", r.stage, r.natural_level, r.natural_gold));
+                }
+            }
+        }
+        if chain_nodes.len() < 3 {
+            for r in rows.iter().skip(1).take(3) {
+                let item = format!("{}: Lv.{}+{}G", r.stage, r.natural_level, r.natural_gold);
+                if !chain_nodes.contains(&item) {
+                    chain_nodes.push(item);
+                }
+            }
+        }
+        let hud_compact_chain = chain_nodes.join(" ➔ ");
+        let auto_level_plan = Self::build_auto_level_plan(
+            kb,
+            board,
+            &xp_dyn,
+            &factors,
+            &rows,
+            expected_stabilize_gold,
+        );
+
+        RealtimeEconTimelineReport {
+            current_snapshot_badge,
+            streak_badge,
+            streak_tactical_alert,
+            hud_compact_chain,
+            ping_pong_loss_by_4_2,
+            factors,
+            rows,
+            auto_level_plan,
+        }
+    }
+
+    /// 全自动求解本回合 F 键精确指令、后续三级上人口最优里程碑路线图及《羁绊天梯》/【史密奇】多羁绊解锁专项规划
+    pub fn build_auto_level_plan(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        xp_dyn: &EffectiveXpDynamics,
+        factors: &ActiveEconomyFactors,
+        rows: &[StageEconProjectionRow],
+        expected_stabilize_gold: i32,
+    ) -> AutoLevelPlanReport {
+        let max_lvl = xp_dyn.max_level;
+        let cur_lvl = board.level.clamp(2, max_lvl);
+        let cur_stage = if board.stage == "1-1" || board.stage.trim().is_empty() {
+            "2-1"
+        } else {
+            board.stage.trim()
+        };
+        let cur_req_xp = if cur_lvl < max_lvl {
+            kb.level_xp_threshold(cur_lvl + 1)
+        } else {
+            0
+        };
+        let cur_rem_xp = if cur_lvl >= max_lvl {
+            0
+        } else if board.xp_to_next_level_gold > 0 {
+            board.xp_to_next_level_gold.min(cur_req_xp)
+        } else {
+            cur_req_xp
+        };
+
+        // 1. 自动识别是否处于《羁绊天梯》或 7 费多羁绊解锁（如【史密奇】Lv.9 + 9 非单人羁绊）路线
+        let has_trait_ladder = board
+            .active_augments
+            .iter()
+            .any(|a| a.contains("羁绊天梯") || a.contains("羁绊追踪"))
+            || board.active_special_quest.contains("羁绊天梯");
+
+        let mut unlock_7_target: Option<(String, u8, u8)> = None;
+        for (cname, rule) in &kb.season_rules.seven_cost_unlocks {
+            if rule.non_unique_traits_required >= 7 && !board.unlocked_7_costs.contains(cname) {
+                let explicit_hit = board.target_three_star == *cname
+                    || board.active_special_quest.contains(cname)
+                    || board.base_intent.target_carry.as_deref() == Some(cname.as_str())
+                    || board
+                        .base_intent
+                        .target_trait
+                        .as_deref()
+                        .is_some_and(|t| rule.traits.iter().any(|rt| rt == t))
+                    || (has_trait_ladder && cur_lvl >= 7);
+                if explicit_hit {
+                    unlock_7_target = Some((
+                        cname.clone(),
+                        rule.min_level.max(8),
+                        rule.non_unique_traits_required,
+                    ));
+                    break;
+                }
+            }
+        }
+
+        // 2. 自动推导当前主线主 C 费级（决定是低费卡概率慢D、3费Lv.7慢D、4费Lv.8锁血还是速冲Lv.9）
+        let mut primary_carry_cost: u8 = 4;
+        let mut primary_carry_name = String::new();
+        if let Some(c_intent) = &board.base_intent.target_carry
+            && let Some(ch) = kb.get_champion(c_intent)
+        {
+            primary_carry_cost = ch.cost;
+            primary_carry_name = ch.name.clone();
+        } else if let Some(tr_intent) = &board.base_intent.target_trait {
+            if let Some(best_c) = kb
+                .champions
+                .iter()
+                .filter(|c| c.cost <= 5 && c.traits.contains(tr_intent))
+                .max_by_key(|c| (c.cost == 4, c.cost))
+            {
+                primary_carry_cost = best_c.cost;
+                primary_carry_name = best_c.name.clone();
+            }
+        } else if let Some(designated) = board
+            .ally_units
+            .iter()
+            .find(|u| u.is_designated_carry || u.items.len() >= 2)
+            && let Some(ch) = kb.get_champion(&designated.name)
+        {
+            primary_carry_cost = ch.cost;
+            primary_carry_name = ch.name.clone();
+        }
+
+        let is_fast9_econ = unlock_7_target.is_some()
+            || xp_dyn.is_accelerated()
+            || factors.max_interest >= 7
+            || (board.streak_count >= 4 && board.gold >= 36);
+
+        let pace_archetype_label = if let Some((ref u7_name, req_l, req_t)) = unlock_7_target {
+            format!("👑 速冲 Lv.{req_l} 凑 {req_t} 非单人羁绊解锁【{u7_name}】规划")
+        } else if has_trait_ladder {
+            "🧬《羁绊天梯》PVP 逐阶快闪兑奖 + 纹章转九五规划".to_string()
+        } else if primary_carry_cost <= 2 {
+            let peak_l = Self::optimal_roll_level(kb, primary_carry_cost);
+            format!(
+                "🎲 {}费赌三星节奏 (卡 Lv.{peak_l} 概率峰值 50G 慢D成 3★ 后再补人口)",
+                primary_carry_cost
+            )
+        } else if primary_carry_cost == 3 {
+            "⚡ 3费主C节奏 (3-2升Lv.6 ➔ 3-5/4-1升Lv.7 卡50G慢D三星 ➔ 5-1升Lv.8)".to_string()
+        } else if is_fast9_econ {
+            "🚀 高经济/经验加速 Fast-8/9 节奏 (4-1/4-2升Lv.8稳血 ➔ 5-1/5-2直冲Lv.9封顶)".to_string()
+        } else {
+            "⚖️ 主流4费运营节奏 (2-5升Lv.5 ➔ 3-2升Lv.6 ➔ 3-5/4-1升Lv.7 ➔ 4-2升Lv.8大搜锁血)".to_string()
+        };
+
+        let total_xp_per_turn = xp_dyn.passive_xp_per_round as f32 + factors.expected_extra_xp_per_round;
+        let total_extra_g = factors.per_round_aug_gold as f32 + factors.expected_extra_gold_per_round;
+        let auto_sensing_summary = format!(
+            "📡 屏幕实时自动感知：每轮自然 +{total_xp_per_turn:.1}XP · 买经验 {}G={}XP · 利息上限 {}G({}G满息) · 额外产金 +{total_extra_g:.1}G/轮",
+            xp_dyn.buy_gold_cost,
+            xp_dyn.buy_xp_gain,
+            factors.max_interest,
+            factors.interest_cap_gold
+        );
+
+        // 3. 构建《羁绊天梯》或【史密奇】多羁绊精确拼图与跨阶段提前留牌规划
+        let special_trait_unlock_plan = if unlock_7_target.is_some() || has_trait_ladder {
+            let mut owned_names: Vec<String> = board.ally_units.iter().map(|u| u.name.clone()).collect();
+            for b in &board.bench_units {
+                if !owned_names.contains(b) {
+                    owned_names.push(b.clone());
+                }
+            }
+            for k in board.tracked_purchased_units.keys() {
+                if !owned_names.contains(k) {
+                    owned_names.push(k.clone());
+                }
+            }
+
+            if let Some((u7_name, req_lvl, req_traits)) = &unlock_7_target {
+                let puzzle = kb.solve_non_unique_trait_puzzle(
+                    &owned_names,
+                    &board.active_traits,
+                    &board.match_dynamic_traits,
+                    (*req_lvl as usize).max(9),
+                );
+                let pre_hold_units: Vec<String> = puzzle
+                    .missing_low_cost_fillers
+                    .iter()
+                    .filter(|(_, cost, _)| *cost <= 3)
+                    .take(4)
+                    .map(|(n, _, _)| n.clone())
+                    .collect();
+                let pre_hold_badges: Vec<String> = puzzle
+                    .missing_low_cost_fillers
+                    .iter()
+                    .take(5)
+                    .map(|(n, cost, trs)| format!("{n}({cost}费·{})", trs.join("/")))
+                    .collect();
+                let roster_str = puzzle
+                    .solved_roster
+                    .iter()
+                    .map(|(n, c)| format!("{n}({c}G)"))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                let trig_stage = rows
+                    .iter()
+                    .find(|r| {
+                        !r.is_pve
+                            && r.stage.as_str() >= "4-5"
+                            && Self::cost_to_reach_target_level(
+                                kb,
+                                xp_dyn,
+                                r.natural_level,
+                                r.natural_cur_xp,
+                                *req_lvl,
+                            ) <= r.natural_gold - 10
+                    })
+                    .map(|r| r.stage.clone())
+                    .unwrap_or_else(|| "5-2".to_string());
+
+                let ladder_synergy_note = if has_trait_ladder {
+                    "（💡 天作之合：先在 Lv.7/Lv.8 用备战席拼图吃《羁绊天梯》纹章奖励，每多 1 枚非重复激活纹章，Lv.9 解锁史密奇就少占 1 人口！）"
+                } else {
+                    ""
+                };
+
+                Some(TraitLadderOrUnlockPlan {
+                    mode_title: format!(
+                        "👑 7费【{u7_name}】Lv.{req_lvl} 凑 {req_traits} 非单人羁绊全自动解锁规划"
+                    ),
+                    current_non_unique_count: puzzle.current_active_non_unique.len(),
+                    current_non_unique_list: puzzle.current_active_non_unique.clone(),
+                    target_level: *req_lvl,
+                    target_trait_count: (*req_traits as usize).max(puzzle.solved_active_traits.len()),
+                    recommended_trigger_stage: trig_stage.clone(),
+                    pre_hold_low_cost_units: pre_hold_units,
+                    pre_hold_detail_badges: pre_hold_badges.clone(),
+                    flash_roster_summary: format!(
+                        "Lv.{req_lvl} 一回合快闪解锁摆法（共激活 {} 个非单人羁绊 [{}]）：{}",
+                        puzzle.solved_active_traits.len(),
+                        puzzle.solved_active_traits.join("/"),
+                        roster_str
+                    ),
+                    execution_steps: vec![
+                        format!(
+                            "①【Lv.6~Lv.8 升级途中必留低费拼图】：遇到 [{}] 顺手买下放备战席（仅占几G，HUD 商店已自动挂绿框提醒；切勿等 Lv.9 仅 5% 一费率时再花 30G 硬搜！）{ladder_synergy_note}",
+                            if pre_hold_badges.is_empty() {
+                                "已集齐所需低费拼图".to_string()
+                            } else {
+                                pre_hold_badges.join("、")
+                            }
+                        ),
+                        "②【Lv.8 严控搜牌预算】：4-2 升 Lv.8 后仅小 D 稳住二星前排与过渡主 C 即刻停手存回 50G，绝不在 Lv.8 赌未解锁的史密奇（当前商店刷新率绝对 0%）！".to_string(),
+                        format!(
+                            "③【预计 {trig_stage} 升 Lv.{req_lvl} 快闪解锁】：拉升 Lv.{req_lvl} 当回合把备战席拼图摆上凑满 ≥{req_traits} 非单人羁绊打 1 场 ➔ 次轮首刷保底必出【{u7_name}】（务必留 ≥7G 买下！），随后卖掉 1 费挂件换回五费强卡（史密奇每释放 15 节拍值还会再产新纹章）！"
+                        ),
+                    ],
+                })
+            } else {
+                // 纯《羁绊天梯》递进式 PVP 兑奖规划
+                let cur_nu = kb.count_active_non_unique_traits(
+                    &board.active_traits,
+                    &owned_names,
+                    &board.match_dynamic_traits,
+                );
+                let cur_cnt = cur_nu.len();
+                let next_goal_traits = match cur_cnt {
+                    0 | 1 => 2,
+                    2 | 3 => 4,
+                    4 | 5 => 6,
+                    6 => 7,
+                    7 => 8,
+                    _ => (cur_cnt + 1).min(10),
+                };
+                let solve_lvl = if next_goal_traits <= 6 {
+                    cur_lvl.max(6)
+                } else if next_goal_traits <= 8 {
+                    cur_lvl.max(7)
+                } else {
+                    cur_lvl.max(8)
+                };
+                let puzzle = kb.solve_non_unique_trait_puzzle(
+                    &owned_names,
+                    &board.active_traits,
+                    &board.match_dynamic_traits,
+                    solve_lvl as usize,
+                );
+                let pre_hold_units: Vec<String> = puzzle
+                    .missing_low_cost_fillers
+                    .iter()
+                    .filter(|(_, cost, _)| *cost <= 3)
+                    .take(4)
+                    .map(|(n, _, _)| n.clone())
+                    .collect();
+                let pre_hold_badges: Vec<String> = puzzle
+                    .missing_low_cost_fillers
+                    .iter()
+                    .take(5)
+                    .map(|(n, cost, trs)| format!("{n}({cost}费·{})", trs.join("/")))
+                    .collect();
+                let trig_stage = rows
+                    .iter()
+                    .find(|r| !r.is_pve && r.natural_level.max(cur_lvl) + 1 >= solve_lvl)
+                    .map(|r| r.stage.clone())
+                    .unwrap_or_else(|| cur_stage.to_string());
+                let roster_str = puzzle
+                    .solved_roster
+                    .iter()
+                    .map(|(n, c)| format!("{n}({c}G)"))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+
+                Some(TraitLadderOrUnlockPlan {
+                    mode_title: format!(
+                        "🧬《羁绊天梯》PVP 递进兑奖规划（当前已激活 {cur_cnt} 非单人羁绊 ➔ 下一阶冲 {}+ 羁绊）",
+                        next_goal_traits.max(puzzle.solved_active_traits.len().min(next_goal_traits + 1))
+                    ),
+                    current_non_unique_count: cur_cnt,
+                    current_non_unique_list: cur_nu,
+                    target_level: solve_lvl,
+                    target_trait_count: puzzle.solved_active_traits.len().max(next_goal_traits),
+                    recommended_trigger_stage: trig_stage.clone(),
+                    pre_hold_low_cost_units: pre_hold_units,
+                    pre_hold_detail_badges: pre_hold_badges.clone(),
+                    flash_roster_summary: format!(
+                        "Lv.{solve_lvl} 快闪冲阶摆法（一举点亮 {} 个非单人羁绊 [{}]）：{}",
+                        puzzle.solved_active_traits.len(),
+                        puzzle.solved_active_traits.join("/"),
+                        roster_str
+                    ),
+                    execution_steps: vec![
+                        "①【PVP 回合硬性铁律】：《羁绊天梯》仅在【玩家对战 (PVP) 回合】生效！2-7 / 3-7 / 4-7 野怪回合千万别拆主阵摆拼图（野怪不结算天梯且浪费整十利息）！".to_string(),
+                        format!(
+                            "②【低成本三羁绊工具卡预留】：商店遇到 [{}] 顺手留在备战席，在刚升 Lv.{solve_lvl} 的 PVP 回合（推荐 {trig_stage}）摆上去打 1 场直接领高阶纹章/金币大奖，下回合立刻换回二星主力锁血！",
+                            if pre_hold_badges.is_empty() {
+                                "当前手头拼图已充足".to_string()
+                            } else {
+                                pre_hold_badges.join("、")
+                            }
+                        ),
+                        "③【后期直通 7 费史密奇】：天梯产出的多枚随机纹章在 Lv.9 可轻松凑满 9+ 非单人羁绊顺势解锁 7 费【史密奇】与【爵士乐】九五封顶！".to_string(),
+                    ],
+                })
+            }
+        } else {
+            None
+        };
+
+        // 4. 求解后续连续三级上人口里程碑（精确计入前序买经验带来的累计 XP 推进与合理搜牌留存！）
+        let mut milestones = Vec::new();
+        let mut cumulative_bought_xp = 0i32;
+        let mut cumulative_spent_gold = 0i32;
+        let mut last_chosen_idx = 0usize;
+        let reroll_peak_lvl = if primary_carry_cost <= 3 && unlock_7_target.is_none() {
+            Some(Self::optimal_roll_level(kb, primary_carry_cost))
+        } else {
+            None
+        };
+
+        for target_lvl in (cur_lvl + 1)..=max_lvl {
+            if milestones.len() >= 3 || last_chosen_idx >= rows.len() {
+                break;
+            }
+
+            // 计算在某一行 row 处（叠加上前序里程碑已购买的经验与已花费的金币后）升到 target_lvl 需要补多少 XP、花多少 G、剩多少 G
+            let eval_row_at = |r: &StageEconProjectionRow, extra_xp: i32, spent_g: i32| -> (i32, i32, i32) {
+                let mut adj_lvl = r.natural_level;
+                let mut adj_xp = r.natural_cur_xp + extra_xp;
+                while adj_lvl < max_lvl {
+                    let th = kb.level_xp_threshold(adj_lvl + 1);
+                    if adj_xp >= th {
+                        adj_xp -= th;
+                        adj_lvl += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let xp_def = Self::xp_deficit_to_level(kb, adj_lvl, adj_xp, target_lvl);
+                let press_f = if xp_def <= 0 {
+                    0
+                } else {
+                    (xp_def + xp_dyn.buy_xp_gain - 1) / xp_dyn.buy_xp_gain
+                };
+                let cost_g = press_f * xp_dyn.buy_gold_cost;
+                // 粗略扣减前序花钱导致的复利衰减折合（保守按 1.15 倍计，当前回合不放大）
+                let eff_prev_drag = if r.stage == cur_stage {
+                    spent_g
+                } else {
+                    ((spent_g as f32) * 1.15).round() as i32
+                };
+                let rem_g = r.natural_gold - eff_prev_drag - cost_g;
+                (xp_def, press_f, rem_g)
+            };
+
+            // 按目标等级设定候选评估窗口与最低搜牌/留存余钱标准
+            let min_reserve = match target_lvl {
+                4 => 0,
+                5 => if board.streak_count <= -2 { 20 } else { 4 },
+                6 => if reroll_peak_lvl == Some(5) { 38 } else { 14 },
+                7 => if reroll_peak_lvl == Some(6) {
+                    42
+                } else if primary_carry_cost == 3 {
+                    28
+                } else {
+                    18
+                },
+                8 => if board.hp <= 36 {
+                    16
+                } else if unlock_7_target.is_some() {
+                    20
+                } else {
+                    expected_stabilize_gold.clamp(24, 36)
+                },
+                9 => if unlock_7_target.is_some() { 14 } else { 22 },
+                _ => 25,
+            };
+
+            let earliest_preferred = match target_lvl {
+                4 => "2-1",
+                5 => if board.streak_count <= -2 { "2-7" } else { "2-5" },
+                6 => if reroll_peak_lvl == Some(5) { "4-1" } else { "3-1" },
+                7 => if reroll_peak_lvl == Some(6) { "4-2" } else { "3-5" },
+                8 => "4-1",
+                9 => "4-7",
+                _ => "5-5",
+            };
+
+            let mut chosen_opt: Option<(usize, i32, i32, i32)> = None;
+            let mut rejected_early_note: Option<String> = None;
+
+            for (idx, r) in rows.iter().enumerate().skip(last_chosen_idx) {
+                if r.stage.as_str() < earliest_preferred {
+                    continue;
+                }
+                // 《羁绊天梯》或【史密奇】解锁关键级尽量选在 PVP 回合而非野怪回合
+                if (has_trait_ladder || unlock_7_target.as_ref().is_some_and(|(_, l, _)| *l == target_lvl))
+                    && r.is_pve
+                    && idx + 1 < rows.len()
+                {
+                    continue;
+                }
+                let (xp_def, pf, rem_g) = eval_row_at(r, cumulative_bought_xp, cumulative_spent_gold);
+                if rem_g >= min_reserve {
+                    chosen_opt = Some((idx, xp_def, pf, rem_g));
+                    break;
+                } else if rem_g >= 0 && rejected_early_note.is_none() && target_lvl >= 7 {
+                    rejected_early_note = Some(format!(
+                        "对比：若在 {} 强拉 Lv.{target_lvl} 仅余 {rem_g}G（低于所需搜牌/过渡线 {min_reserve}G）",
+                        r.stage
+                    ));
+                }
+            }
+
+            // 若 15 轮窗口内未达理想余钱线，退而选取最后一个余额 >= 0 的可行回合
+            if chosen_opt.is_none() {
+                for (idx, r) in rows.iter().enumerate().skip(last_chosen_idx) {
+                    let (xp_def, pf, rem_g) = eval_row_at(r, cumulative_bought_xp, cumulative_spent_gold);
+                    if rem_g >= 0 {
+                        chosen_opt = Some((idx, xp_def, pf, rem_g));
+                        break;
+                    }
+                }
+            }
+
+            let Some((c_idx, xp_def, press_f, after_g)) = chosen_opt else {
+                break;
+            };
+            let chosen_row = &rows[c_idx];
+            let spend_g = press_f * xp_dyn.buy_gold_cost;
+
+            // 若在下一回合比当前选中回合多等 1 轮，附带直观的跨轮余钱对比说明
+            let comparison_note = if let Some(rej) = rejected_early_note {
+                format!(
+                    "{rej}；蓄至 {} 自然多涨经验与利息，升后可得 Lv.{target_lvl} + {after_g}G 🟢",
+                    chosen_row.stage
+                )
+            } else if c_idx + 1 < rows.len() {
+                let next_r = &rows[c_idx + 1];
+                let (_, _, next_rem_g) =
+                    eval_row_at(next_r, cumulative_bought_xp, cumulative_spent_gold);
+                format!(
+                    "{} 拉升余 {after_g}G 已达标（若再延 1 轮至 {} 拉升则为 Lv.{target_lvl} + {next_rem_g}G）",
+                    chosen_row.stage, next_r.stage
+                )
+            } else {
+                format!("按实时经济曲线测算，{} 为最佳拉升节点", chosen_row.stage)
+            };
+
+            let (step_tag, post_tactic) = if unlock_7_target
+                .as_ref()
+                .is_some_and(|(_, req_l, _)| *req_l == target_lvl)
+            {
+                let (u7, _, req_t) = unlock_7_target.as_ref().unwrap();
+                (
+                    format!("👑 终极解锁节点 · 升 Lv.{target_lvl}"),
+                    format!(
+                        "当回合摆上备战席预留低费三羁绊拼图凑满 ≥{req_t} 非单人羁绊打 1 场 ➔ 下轮留 ≥7G 买保底首张【{u7}】后换回高费强阵！"
+                    ),
+                )
+            } else if reroll_peak_lvl == Some(target_lvl) {
+                let c_label = if primary_carry_name.is_empty() {
+                    format!("{primary_carry_cost}费核心")
+                } else {
+                    primary_carry_name.clone()
+                };
+                (
+                    format!("🎲 黄金搜三星驻留级 · 升 Lv.{target_lvl}"),
+                    format!(
+                        "抵达 {}费最高刷新率({:.0}%)！升后严禁再按 F，卡 {}G 满息慢 D【{c_label}】三星锁血",
+                        primary_carry_cost,
+                        kb.get_shop_odd(target_lvl, primary_carry_cost) * 100.0,
+                        factors.interest_cap_gold.max(50)
+                    ),
+                )
+            } else if target_lvl == 8 && primary_carry_cost >= 4 {
+                if unlock_7_target.is_some() {
+                    (
+                        "② 稳血跳板级 · 升 Lv.8".to_string(),
+                        "小 D ~18G 补出二星前排与过渡核稳血即停手存回 50G，全力保经济直冲 Lv.9 解锁 7 费！".to_string(),
+                    )
+                } else {
+                    let c_label = if primary_carry_name.is_empty() {
+                        "4费主C + 主坦".to_string()
+                    } else {
+                        format!("2★{primary_carry_name} + 二星前排")
+                    };
+                    (
+                        "🎯 核心锁血启动级 · 升 Lv.8".to_string(),
+                        format!(
+                            "启动大搜（锁血数学期望 ~{}G）找出【{c_label}】成型锁血，锁住后存回 50G 上 9",
+                            expected_stabilize_gold
+                        ),
+                    )
+                }
+            } else if target_lvl >= 9 {
+                (
+                    format!("🏆 大成封顶级 · 升 Lv.{target_lvl}"),
+                    "补齐 5 费二星橙卡上限（若经济充裕且无同行死卡，可评估卖挂件追三星 4/5/7 费）".to_string(),
+                )
+            } else if has_trait_ladder && target_lvl >= 6 {
+                (
+                    format!("🧬 天梯冲阶过渡级 · 升 Lv.{target_lvl}"),
+                    "在 PVP 回合顺手挂上备战席三羁绊拼图快闪领一档《羁绊天梯》纹章大奖，次轮换回强卡蓄 50G".to_string(),
+                )
+            } else {
+                let idx_num = milestones.len() + 1;
+                (
+                    format!("第 {idx_num} 站过渡人口 · 升 Lv.{target_lvl}"),
+                    format!(
+                        "补羁绊提场面质量保血量，不搜牌继续蓄满 {}G 封顶利息",
+                        factors.interest_cap_gold.max(50)
+                    ),
+                )
+            };
+
+            let ok_flag = if after_g >= min_reserve { " 🟢" } else { "" };
+            milestones.push(LevelUpMilestone {
+                step_tag,
+                target_level: target_lvl,
+                recommended_stage: chosen_row.stage.clone(),
+                xp_deficit_at_stage: xp_def,
+                press_f_count: press_f,
+                spend_gold: spend_g,
+                after_level_gold: after_g,
+                after_level_badge: format!("Lv.{target_lvl} + {after_g}G{ok_flag}"),
+                window_comparison_note: comparison_note,
+                post_level_tactic: post_tactic,
+            });
+
+            cumulative_bought_xp += press_f * xp_dyn.buy_xp_gain;
+            cumulative_spent_gold += spend_g;
+            // 若在 Lv.8 属于核心大搜锁血站，把锁血搜牌开销也计入后续冲 Lv.9 的真实节奏评估！
+            if target_lvl == 8 && primary_carry_cost >= 4 {
+                let roll_budget_used = if unlock_7_target.is_some() {
+                    14.min(after_g.max(0))
+                } else {
+                    expected_stabilize_gold.min(after_g.max(0))
+                };
+                cumulative_spent_gold += roll_budget_used;
+            }
+            last_chosen_idx = if chosen_row.stage == cur_stage {
+                c_idx
+            } else {
+                (c_idx + 1).min(rows.len())
+            };
+        }
+
+        // 5. 生成【本回合 F 键即时精确指令】（综合自动升级防呆、低费黄金概率窗、复利跨档损耗与无损余钱垫经验）
+        let passive_this_turn =
+            xp_dyn.passive_xp_per_round + factors.expected_extra_xp_per_round.floor() as i32;
+        let current_turn = if cur_lvl >= max_lvl {
+            CurrentTurnXpDirective {
+                kind: CurrentTurnXpActionKind::HoldForInterestOrReroll,
+                headline: format!("🏆 已达满级 Lv.{cur_lvl} · 全部经济用于搜二星五费或追三星高费"),
+                press_f_count: 0,
+                spend_gold: 0,
+                after_action_badge: format!("Lv.{cur_lvl} + {}G", board.gold),
+                reason_detail: "人口已封顶，无需再买经验。".to_string(),
+            }
+        } else if let Some(m1) = milestones.first()
+            && m1.recommended_stage == cur_stage
+            && m1.press_f_count > 0
+            && board.gold >= m1.spend_gold
+        {
+            CurrentTurnXpDirective {
+                kind: CurrentTurnXpActionKind::LevelUpNow,
+                headline: format!(
+                    "🟢 本回合立即升 Lv.{}！按 {} 下 F（花 {}G）➔ {}",
+                    m1.target_level, m1.press_f_count, m1.spend_gold, m1.after_level_badge
+                ),
+                press_f_count: m1.press_f_count,
+                spend_gold: m1.spend_gold,
+                after_action_badge: m1.after_level_badge.clone(),
+                reason_detail: m1.post_level_tactic.clone(),
+            }
+        } else if cur_rem_xp > 0 && cur_rem_xp <= passive_this_turn {
+            CurrentTurnXpDirective {
+                kind: CurrentTurnXpActionKind::HoldForAutoLevel,
+                headline: format!(
+                    "🛑 本回合严禁按 F！仅差 {cur_rem_xp}XP，下回合初免费自动升 Lv.{}（白省 {}G）",
+                    cur_lvl + 1,
+                    xp_dyn.buy_gold_cost
+                ),
+                press_f_count: 0,
+                spend_gold: 0,
+                after_action_badge: format!("现 Lv.{cur_lvl} + {}G ➔ 下轮免费 Lv.{}", board.gold, cur_lvl + 1),
+                reason_detail: format!(
+                    "本局每轮自然涨 +{passive_this_turn}XP，现在按 F 会直接溢出浪费整整 {}G 本金与利息！",
+                    xp_dyn.buy_gold_cost
+                ),
+            }
+        } else if reroll_peak_lvl == Some(cur_lvl) {
+            CurrentTurnXpDirective {
+                kind: CurrentTurnXpActionKind::HoldForInterestOrReroll,
+                headline: format!(
+                    "🛑 赌三星黄金概率窗禁按 F！保持 Lv.{cur_lvl} 卡 {}G 满息慢 D {}费核心",
+                    factors.interest_cap_gold.max(50),
+                    primary_carry_cost
+                ),
+                press_f_count: 0,
+                spend_gold: 0,
+                after_action_badge: format!("Lv.{cur_lvl} + {}G (刷卡概率 {:.0}%)", board.gold, kb.get_shop_odd(cur_lvl, primary_carry_cost) * 100.0),
+                reason_detail: "提前升人口会稀释低费核心刷新率；等核心成 3★ 后再一键补人口。".to_string(),
+            }
+        } else {
+            // 精密检验能否用【既不掉本回合整十利息、也不耽误下回合跨更高整十利息档】的无损余钱提前按 F 垫经验！
+            let cap_g = if factors.disable_interest {
+                factors.recommended_gold_floor
+            } else {
+                factors.interest_cap_gold.max(factors.recommended_gold_floor)
+            };
+            let buy_c = xp_dyn.buy_gold_cost;
+            let buy_x = xp_dyn.buy_xp_gain;
+            let safe_xp_room = (cur_rem_xp - passive_this_turn).max(0);
+            let max_f_no_overshoot = safe_xp_room / buy_x;
+
+            let mut safe_pump_f = 0;
+            if max_f_no_overshoot > 0 && board.gold >= buy_c {
+                if board.gold >= cap_g + buy_c {
+                    // 已超满息封顶线：超出封顶线的余钱全可无损垫 F！
+                    safe_pump_f = ((board.gold - cap_g) / buy_c).min(max_f_no_overshoot);
+                } else if !factors.disable_interest && board.gold % 10 >= buy_c && board.gold % 10 != 9 {
+                    // 爬坡期 (<50G)：校验花掉 buy_c 后，下回合自然金币是否仍与不花时处于同一整十利息档！
+                    let cur_int = (board.gold / 10).min(factors.max_interest);
+                    let est_next_no_pump = board.gold + 5 + cur_int;
+                    let est_next_with_pump = (board.gold - buy_c) + 5 + cur_int;
+                    let next_int_same = (est_next_no_pump / 10).min(factors.max_interest)
+                        == (est_next_with_pump / 10).min(factors.max_interest);
+                    if next_int_same {
+                        safe_pump_f = 1;
+                    }
+                }
+            }
+
+            if safe_pump_f > 0 {
+                let spend = safe_pump_f * buy_c;
+                let rem_g = board.gold - spend;
+                let new_rem_xp = (cur_rem_xp - safe_pump_f * buy_x).max(0);
+                CurrentTurnXpDirective {
+                    kind: CurrentTurnXpActionKind::PreLevelPump,
+                    headline: format!(
+                        "🔵 本回合可用无损余钱按 {safe_pump_f} 下 F 垫经验（花 {spend}G 剩 {rem_g}G，0 利息损失！）"
+                    ),
+                    press_f_count: safe_pump_f,
+                    spend_gold: spend,
+                    after_action_badge: format!(
+                        "Lv.{cur_lvl} (差{new_rem_xp}XP) + {rem_g}G"
+                    ),
+                    reason_detail: format!(
+                        "花 {spend}G 既不掉本回合整十利息档，也不影响下回合跨档，提前将距 Lv.{} 的经验缺口压缩至 {new_rem_xp}XP。",
+                        cur_lvl + 1
+                    ),
+                }
+            } else {
+                let next_m_txt = milestones
+                    .first()
+                    .map(|m| format!("蓄力至【{} 升 Lv.{}】", m.recommended_stage, m.target_level))
+                    .unwrap_or_else(|| "纯蓄满息".to_string());
+                let why = if !factors.disable_interest && board.gold < cap_g && board.gold % 10 == 9 {
+                    format!(
+                        "当前 {}G 尾数为 9：只要本场 PVP 获胜 +1G 即可当场跨上 {}G 档多吃 +1G 利息，切勿按 F 破档！",
+                        board.gold,
+                        ((board.gold / 10) + 1) * 10
+                    )
+                } else if !factors.disable_interest && board.gold < cap_g {
+                    format!(
+                        "当前处于爬 {}G 满息复利坡关键期：保留 {}G 下回合可更快跨入下一档整十利息，比提前零散按 F 多赚复利。",
+                        cap_g, board.gold
+                    )
+                } else {
+                    "保留金币等待目标启动回合一次性拉升搜牌。".to_string()
+                };
+                CurrentTurnXpDirective {
+                    kind: CurrentTurnXpActionKind::HoldForInterestOrReroll,
+                    headline: format!("🛑 本回合禁按 F 存钱吃息 · {next_m_txt}"),
+                    press_f_count: 0,
+                    spend_gold: 0,
+                    after_action_badge: format!("Lv.{cur_lvl} + {}G", board.gold),
+                    reason_detail: why,
+                }
+            }
+        };
+
+        let hud_level_plan_line = if milestones.is_empty() {
+            current_turn.headline.clone()
+        } else {
+            milestones
+                .iter()
+                .map(|m| {
+                    format!(
+                        "{}升Lv.{}(按{}F➔Lv.{}+{}G)",
+                        m.recommended_stage,
+                        m.target_level,
+                        m.press_f_count,
+                        m.target_level,
+                        m.after_level_gold
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ➔ ")
+        };
+
+        AutoLevelPlanReport {
+            pace_archetype_label,
+            auto_sensing_summary,
+            current_turn,
+            milestones,
+            special_trait_unlock_plan,
+            hud_level_plan_line,
+        }
+    }
+
+    pub fn xp_deficit_to_level(
+        kb: &KnowledgeBase,
+        cur_lvl: u8,
+        cur_xp: i32,
+        target_lvl: u8,
+    ) -> i32 {
+        if cur_lvl >= target_lvl {
+            return 0;
+        }
+        let first_req = (kb.level_xp_threshold(cur_lvl + 1) - cur_xp).max(0);
+        let mut total = first_req;
+        for l in (cur_lvl + 1)..target_lvl {
+            total += kb.level_xp_threshold(l + 1);
+        }
+        total
+    }
+
+    pub fn cost_to_reach_target_level(
+        kb: &KnowledgeBase,
+        xp_dyn: &EffectiveXpDynamics,
+        cur_lvl: u8,
+        cur_xp: i32,
+        target_lvl: u8,
+    ) -> i32 {
+        let def = Self::xp_deficit_to_level(kb, cur_lvl, cur_xp, target_lvl);
+        if def <= 0 {
+            0
+        } else {
+            let presses = (def + xp_dyn.buy_xp_gain - 1) / xp_dyn.buy_xp_gain;
+            presses * xp_dyn.buy_gold_cost
+        }
     }
 }

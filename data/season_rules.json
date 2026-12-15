@@ -10,12 +10,35 @@
     "7": 9
   },
   "active_unique_champions_default": {
+    "1": 14,
+    "2": 13,
+    "3": 13,
+    "4": 13,
     "5": 9,
     "7": 1
   },
   "copies_for_three_star": 9,
   "reroll_cost": 2,
   "shop_slots": 5,
+  "econ_rules": {
+    "base_max_interest": 5,
+    "pvp_win_coin": 1,
+    "pve_preserves_and_pays_streak": true,
+    "streak_brackets": [
+      { "min_streak": 3, "max_streak": 4, "bonus_gold": 1 },
+      { "min_streak": 5, "max_streak": 5, "bonus_gold": 2 },
+      { "min_streak": 6, "max_streak": 99, "bonus_gold": 3 }
+    ],
+    "pve_orb_expected_gold": {
+      "1-2": [1, 2, 4],
+      "1-3": [1, 2, 5],
+      "1-4": [2, 3, 6],
+      "2-7": [2, 4, 10],
+      "3-7": [3, 5, 12],
+      "4-7": [4, 6, 15],
+      "5-7": [4, 6, 16]
+    }
+  },
   "xp_rules": {
     "max_level": 10,
     "base_passive_xp_per_round": 2,

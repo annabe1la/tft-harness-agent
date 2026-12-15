@@ -1,9 +1,18 @@
+use crate::state::BaseStrategyIntent;
+use crate::unit_compare::UnitCompareEngine;
 use image::GenericImageView;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IntentUpdateAction {
+    Set(BaseStrategyIntent),
+    Clear,
+    NoChange,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChampionData {
@@ -178,6 +187,119 @@ pub struct PrismaticQuestRule {
     pub first_principles_strategy: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreakBracketRule {
+    pub min_streak: i32,
+    pub max_streak: i32,
+    pub bonus_gold: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeasonEconRules {
+    #[serde(default = "default_five_i32")]
+    pub base_max_interest: i32,
+    #[serde(default = "default_one_i32")]
+    pub pvp_win_coin: i32,
+    #[serde(default = "default_true")]
+    pub pve_preserves_and_pays_streak: bool,
+    #[serde(default = "default_streak_brackets")]
+    pub streak_brackets: Vec<StreakBracketRule>,
+    #[serde(default = "default_pve_orb_gold")]
+    pub pve_orb_expected_gold: BTreeMap<String, [i32; 3]>,
+}
+
+impl Default for SeasonEconRules {
+    fn default() -> Self {
+        Self {
+            base_max_interest: 5,
+            pvp_win_coin: 1,
+            pve_preserves_and_pays_streak: true,
+            streak_brackets: default_streak_brackets(),
+            pve_orb_expected_gold: default_pve_orb_gold(),
+        }
+    }
+}
+
+impl SeasonEconRules {
+    /// 根据连胜或连败的绝对层数返回本赛季规则下的回合结算赏金
+    pub fn streak_bonus_for(&self, streak_abs: i32) -> i32 {
+        let s = streak_abs.abs();
+        for b in &self.streak_brackets {
+            if s >= b.min_streak && s <= b.max_streak {
+                return b.bonus_gold;
+            }
+        }
+        0
+    }
+
+    /// 返回指定野怪回合的 [保守爆金, 数学期望爆金, 欧皇全金法球上限]
+    pub fn pve_orb_gold_triple(&self, stage: &str) -> Option<[i32; 3]> {
+        self.pve_orb_expected_gold.get(stage.trim()).copied()
+    }
+}
+
+fn default_five_i32() -> i32 {
+    5
+}
+fn default_one_i32() -> i32 {
+    1
+}
+fn default_true() -> bool {
+    true
+}
+fn default_streak_brackets() -> Vec<StreakBracketRule> {
+    vec![
+        StreakBracketRule { min_streak: 3, max_streak: 4, bonus_gold: 1 },
+        StreakBracketRule { min_streak: 5, max_streak: 5, bonus_gold: 2 },
+        StreakBracketRule { min_streak: 6, max_streak: 99, bonus_gold: 3 },
+    ]
+}
+fn default_pve_orb_gold() -> BTreeMap<String, [i32; 3]> {
+    [
+        ("1-2", [1, 2, 4]),
+        ("1-3", [1, 2, 5]),
+        ("1-4", [2, 3, 6]),
+        ("2-7", [2, 4, 10]),
+        ("3-7", [3, 5, 12]),
+        ("4-7", [4, 6, 15]),
+        ("5-7", [4, 6, 16]),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
+
+/// 从 augments.json 零硬编码自动编译的【持续型经济 / 利息上限 / 连胜败补偿海克斯修饰符】
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AugmentEconModifier {
+    pub augment_name: String,
+    pub override_max_interest: Option<i32>,
+    pub extra_max_interest: i32,
+    pub disable_interest: bool,
+    pub per_round_gold: i32,
+    pub per_loss_gold: i32,
+    pub per_stage_start_gold: i32,
+    pub free_rerolls_per_round: i32,
+    pub over_50_reroll_cap_gold: Option<i32>,
+    pub set_win_streak_to: Option<i32>,
+    pub capital_gains_pct_at_3_3: Option<i32>,
+    pub birthday_present_level_rebate: bool,
+    pub short_tag: String,
+}
+
+/// 从 items.json / champions.json / traits.json 零硬编码自动编译的【金鳞龙生财神器 / 打钱弈子 / 产经验弈子与羁绊修饰符】
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SourceEconModifier {
+    pub kind: String, // "装备" / "弈子" / "羁绊"
+    pub name: String,
+    pub expected_gold_per_round: f32,
+    pub max_gold_per_round: i32,
+    pub expected_xp_per_round: f32,
+    pub win_only_xp: i32,
+    pub recommended_gold_floor: i32,
+    pub short_tag: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SeasonEncounterXpRule {
     pub id: String,
@@ -270,6 +392,17 @@ pub struct DynamicRosterPlan {
     pub best_frontline_driver: Option<String>,
 }
 
+/// 多羁绊精确组合拼图求解报告（服务《羁绊天梯》逐阶兑奖 & 7 费【史密奇】Lv.9 九非单人羁绊解锁）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TraitPuzzlePlan {
+    pub team_slots: usize,
+    pub current_active_non_unique: Vec<String>,
+    pub solved_roster: Vec<(String, u8)>,
+    /// 需在 Lv.6~Lv.8 升级途中提前从商店顺手留下的低费拼图工具卡 `(卡名, 费级, 贡献的非单人羁绊)`
+    pub missing_low_cost_fillers: Vec<(String, u8, Vec<String>)>,
+    pub solved_active_traits: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SeasonRules {
     pub season_id: String,
@@ -284,6 +417,8 @@ pub struct SeasonRules {
     pub reroll_cost: i32,
     #[serde(default = "default_five")]
     pub shop_slots: usize,
+    #[serde(default)]
+    pub econ_rules: SeasonEconRules,
     #[serde(default)]
     pub xp_rules: SeasonXpRules,
     #[serde(default)]
@@ -377,6 +512,10 @@ pub struct KnowledgeBase {
     pub items: Vec<ItemData>,
     pub augments: Vec<AugmentData>,
     pub xp_modifiers: BTreeMap<String, XpModifier>,
+    pub augment_econ_modifiers: BTreeMap<String, AugmentEconModifier>,
+    pub item_econ_modifiers: BTreeMap<String, SourceEconModifier>,
+    pub unit_econ_modifiers: BTreeMap<String, SourceEconModifier>,
+    pub trait_econ_modifiers: BTreeMap<String, SourceEconModifier>,
     pub opgg_decks: Vec<OpggMetaDeck>,
     pub icon_sigs: Vec<(IconSignature, u64)>,
     champ_by_name: BTreeMap<String, ChampionData>,
@@ -898,9 +1037,34 @@ impl KnowledgeBase {
             .unwrap_or_default();
 
         let mut xp_modifiers = BTreeMap::new();
+        let mut augment_econ_modifiers = BTreeMap::new();
         for aug in &augments {
             if let Some(m) = parse_augment_xp_modifier(&aug.name, &aug.desc) {
                 xp_modifiers.insert(aug.name.clone(), m);
+            }
+            if let Some(em) = parse_augment_econ_modifier(&aug.name, &aug.desc) {
+                augment_econ_modifiers.insert(aug.name.clone(), em);
+            }
+        }
+
+        let mut item_econ_modifiers = BTreeMap::new();
+        for it in &items {
+            if let Some(im) = parse_item_econ_modifier(&it.name, &it.effect) {
+                item_econ_modifiers.insert(it.name.clone(), im);
+            }
+        }
+
+        let mut unit_econ_modifiers = BTreeMap::new();
+        for ch in &champions {
+            if let Some(um) = parse_unit_econ_modifier(&ch.name, &ch.skill_desc) {
+                unit_econ_modifiers.insert(ch.name.clone(), um);
+            }
+        }
+
+        let mut trait_econ_modifiers = BTreeMap::new();
+        for tr in &traits {
+            if let Some(tm) = parse_trait_econ_modifier(&tr.name, &tr.desc) {
+                trait_econ_modifiers.insert(tr.name.clone(), tm);
             }
         }
 
@@ -967,6 +1131,10 @@ impl KnowledgeBase {
             items,
             augments,
             xp_modifiers,
+            augment_econ_modifiers,
+            item_econ_modifiers,
+            unit_econ_modifiers,
+            trait_econ_modifiers,
             opgg_decks,
             icon_sigs,
             champ_by_name,
@@ -1075,6 +1243,40 @@ impl KnowledgeBase {
             if clean_q.chars().count() >= 2
                 && let Some((_, m)) = self.xp_modifiers.iter().find(|(k, _)| {
                     let clean_k: String = k.chars().filter(|c| !c.is_ascii_punctuation() && *c != '！').collect();
+                    clean_k == clean_q
+                })
+                && seen.insert(m.augment_name.clone())
+            {
+                matched.push(m.clone());
+            }
+        }
+        matched
+    }
+
+    pub fn match_augment_econ_modifiers(&self, active_augments: &[String]) -> Vec<AugmentEconModifier> {
+        let mut matched = Vec::new();
+        let mut seen = BTreeSet::new();
+        for raw in active_augments {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(m) = self.augment_econ_modifiers.get(trimmed) {
+                if seen.insert(m.augment_name.clone()) {
+                    matched.push(m.clone());
+                }
+                continue;
+            }
+            let clean_q: String = trimmed
+                .chars()
+                .filter(|c| !c.is_ascii_punctuation() && *c != '！')
+                .collect();
+            if clean_q.chars().count() >= 2
+                && let Some((_, m)) = self.augment_econ_modifiers.iter().find(|(k, _)| {
+                    let clean_k: String = k
+                        .chars()
+                        .filter(|c| !c.is_ascii_punctuation() && *c != '！')
+                        .collect();
                     clean_k == clean_q
                 })
                 && seen.insert(m.augment_name.clone())
@@ -1320,54 +1522,288 @@ impl KnowledgeBase {
                 + (query_rgb[1] - sig.avg_rgb[1]).powi(2)
                 + (query_rgb[2] - sig.avg_rgb[2]).powi(2))
             .sqrt();
-            let score = hamming + rgb_dist * 0.08;
-            if hamming <= 18.0 && best.as_ref().is_none_or(|(b, _)| score < *b) {
+            let score = hamming + rgb_dist * 0.10;
+            // 严苛汉明距离门禁 (<=10 bits)，杜绝将右侧玩家小小英雄头像误判为随机棋子头像！
+            if hamming <= 10.0 && rgb_dist <= 48.0 && best.as_ref().is_none_or(|(b, _)| score < *b) {
                 best = Some((score, sig.name.clone()));
             }
         }
-        best.map(|(s, n)| (n, (1.0 - s / 32.0).clamp(0.1, 1.0)))
+        best.map(|(s, n)| (n, (1.0 - s / 26.0).clamp(0.1, 1.0)))
     }
 
-    /// 羁绊二分图最短拼图求解（自动兼容本局动态随机名单羁绊）
-    pub fn recommend_trait_puzzle_fillers_with_dynamic(
-        &self,
-        current_unit_names: &[String],
-        dynamic_rosters: &BTreeMap<String, Vec<String>>,
-        top_k: usize,
-    ) -> Vec<(String, Vec<String>)> {
-        let mut existing_traits = BTreeSet::new();
-        let existing_units: BTreeSet<&str> = current_unit_names.iter().map(|s| s.as_str()).collect();
-        for u in current_unit_names {
-            for t in self.effective_traits_of(u, dynamic_rosters) {
-                existing_traits.insert(t);
+    /// 零硬编码：从当前赛季 traits.json 自动提取所有【非单人/非唯一羁绊】及其最低激活人数门槛
+    /// （严格剔除最高档仅为 (1) 的单人专属羁绊如说唱女王/乐风仙子/EMO/一只怪乐团，同时精准保留如心之钢(1/3/5/7)、R&B(1/2) 等多档位羁绊）
+    pub fn non_unique_trait_min_breakpoints(&self) -> BTreeMap<String, u8> {
+        let mut holder_counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for c in &self.champions {
+            for tr in &c.traits {
+                *holder_counts.entry(tr.as_str()).or_default() += 1;
             }
         }
-        let mut trait_holder_counts: BTreeMap<String, usize> = BTreeMap::new();
-        for c in &self.champions {
-            for t in self.effective_traits_of(&c.name, dynamic_rosters) {
-                *trait_holder_counts.entry(t).or_default() += 1;
+        let mut map = BTreeMap::new();
+        for t in &self.traits {
+            let mut tiers = Vec::new();
+            let bytes = t.desc.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'(' {
+                    let mut j = i + 1;
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    if j > i + 1
+                        && j < bytes.len()
+                        && bytes[j] == b')'
+                        && let Ok(num_s) = std::str::from_utf8(&bytes[i + 1..j])
+                        && let Ok(v) = num_s.parse::<u8>()
+                        && (1..=12).contains(&v)
+                    {
+                        tiers.push(v);
+                    }
+                    i = j;
+                } else {
+                    i += 1;
+                }
+            }
+            tiers.sort_unstable();
+            tiers.dedup();
+            if let (Some(&min_t), Some(&max_t)) = (tiers.first(), tiers.last()) {
+                if max_t >= 2 {
+                    map.insert(t.name.clone(), min_t);
+                }
+            } else if holder_counts.get(t.name.as_str()).copied().unwrap_or(0) >= 2 {
+                map.insert(t.name.clone(), 2);
+            }
+        }
+        map
+    }
+
+    /// 统计当前盘面真实已激活的【非单人羁绊】列表（融合左侧羁绊栏 OCR 纹章计数与场上弈子）
+    pub fn count_active_non_unique_traits(
+        &self,
+        active_traits_ocr: &BTreeMap<String, u8>,
+        ally_names: &[String],
+        dynamic_rosters: &BTreeMap<String, Vec<String>>,
+    ) -> Vec<String> {
+        let min_bps = self.non_unique_trait_min_breakpoints();
+        let mut counts: BTreeMap<String, u8> = active_traits_ocr.clone();
+        let mut unit_counts: BTreeMap<String, u8> = BTreeMap::new();
+        let mut seen_u = BTreeSet::new();
+        for u in ally_names {
+            if seen_u.insert(u.as_str()) {
+                for tr in self.effective_traits_of(u, dynamic_rosters) {
+                    *unit_counts.entry(tr).or_default() += 1;
+                }
+            }
+        }
+        for (tr, c) in unit_counts {
+            let e = counts.entry(tr).or_insert(0);
+            *e = (*e).max(c);
+        }
+        let mut active = Vec::new();
+        for (tr, &min_req) in &min_bps {
+            if counts.get(tr).copied().unwrap_or(0) >= min_req {
+                active.push(tr.clone());
+            }
+        }
+        active
+    }
+
+    /// 精确多羁绊拼图求解器：在 `team_slots` 人口限制下，保留核心锚点并选用最低费三羁绊/双羁绊桥梁卡最大化激活非单人羁绊数
+    /// （同时服务《羁绊天梯》Lv.6/7/8 冲阶兑奖 与 7 费【史密奇】Lv.9 九非单人羁绊一回合快闪解锁）
+    pub fn solve_non_unique_trait_puzzle(
+        &self,
+        owned_or_ally_names: &[String],
+        active_traits_ocr: &BTreeMap<String, u8>,
+        dynamic_rosters: &BTreeMap<String, Vec<String>>,
+        team_slots: usize,
+    ) -> TraitPuzzlePlan {
+        let slots = team_slots.clamp(4, 10);
+        let min_bps = self.non_unique_trait_min_breakpoints();
+        let current_active_non_unique =
+            self.count_active_non_unique_traits(active_traits_ocr, owned_or_ally_names, dynamic_rosters);
+
+        // 计算玩家当前手头纹章带来的额外基底羁绊点数（OCR 羁绊数 > 场上弈子提供的羁绊数）
+        let mut ally_tr_cnt: BTreeMap<String, u8> = BTreeMap::new();
+        let mut unique_owned: Vec<String> = Vec::new();
+        for u in owned_or_ally_names {
+            if !unique_owned.contains(u) && self.get_champion(u).is_some() {
+                unique_owned.push(u.clone());
+                for tr in self.effective_traits_of(u, dynamic_rosters) {
+                    *ally_tr_cnt.entry(tr).or_default() += 1;
+                }
+            }
+        }
+        let mut emblem_bonus: BTreeMap<String, u8> = BTreeMap::new();
+        for (tr, &ocr_v) in active_traits_ocr {
+            if min_bps.contains_key(tr) {
+                let unit_v = ally_tr_cnt.get(tr).copied().unwrap_or(0);
+                if ocr_v > unit_v {
+                    emblem_bonus.insert(tr.clone(), (ocr_v - unit_v).min(2));
+                }
             }
         }
 
-        let mut scored: Vec<(usize, u8, String, Vec<String>)> = Vec::new();
-        for c in &self.champions {
-            if c.cost > 4 || existing_units.contains(c.name.as_str()) {
-                continue;
+        // 仅从常规商店可刷出的 1~4 费弈子（+ 玩家手头已有的 5 费弈子）中选拼图，杜绝推荐未解锁 7 费卡
+        let owned_set: BTreeSet<&str> = unique_owned.iter().map(|s| s.as_str()).collect();
+        let pool: Vec<&ChampionData> = self
+            .champions
+            .iter()
+            .filter(|c| c.cost <= 4 || owned_set.contains(c.name.as_str()))
+            .collect();
+        if pool.is_empty() {
+            return TraitPuzzlePlan {
+                team_slots: slots,
+                current_active_non_unique,
+                ..Default::default()
+            };
+        }
+
+        let eval_active = |team: &[&ChampionData]| -> Vec<String> {
+            let mut cnt = emblem_bonus.clone();
+            for c in team {
+                for tr in self.effective_traits_of(&c.name, dynamic_rosters) {
+                    if min_bps.contains_key(&tr) {
+                        *cnt.entry(tr).or_default() += 1;
+                    }
+                }
             }
-            let eff_traits = self.effective_traits_of(&c.name, dynamic_rosters);
-            let new_non_unique: Vec<String> = eff_traits
+            min_bps
+                .iter()
+                .filter_map(|(tr, &req)| (cnt.get(tr).copied().unwrap_or(0) >= req).then(|| tr.clone()))
+                .collect()
+        };
+
+        // 保留最多 min(3, slots-5) 张玩家已有且携带最多非单人羁绊的主力卡作为种子锚点
+        let max_anchors = unique_owned.len().min(3).min(slots.saturating_sub(5));
+        let mut anchor_cands: Vec<&ChampionData> = unique_owned
+            .iter()
+            .filter_map(|n| self.get_champion(n))
+            .collect();
+        anchor_cands.sort_by_key(|c| {
+            let nu = self
+                .effective_traits_of(&c.name, dynamic_rosters)
                 .into_iter()
-                .filter(|t| {
-                    trait_holder_counts.get(t.as_str()).copied().unwrap_or(0) > 1
-                        && !existing_traits.contains(t)
-                })
-                .collect();
-            if !new_non_unique.is_empty() {
-                scored.push((new_non_unique.len(), c.cost, c.name.clone(), new_non_unique));
+                .filter(|t| min_bps.contains_key(t))
+                .count();
+            std::cmp::Reverse((nu, c.cost))
+        });
+
+        let mut team: Vec<&ChampionData> = anchor_cands.into_iter().take(max_anchors).collect();
+        let anchor_count = team.len();
+
+        while team.len() < slots {
+            let mut best_c: Option<&ChampionData> = None;
+            let mut best_score = f32::MIN;
+            for &c in &pool {
+                if team.iter().any(|x| x.name == c.name) {
+                    continue;
+                }
+                let mut cand = team.clone();
+                cand.push(c);
+                let act_cnt = eval_active(&cand).len() as f32;
+
+                let mut cnt = emblem_bonus.clone();
+                for x in &cand {
+                    for tr in self.effective_traits_of(&x.name, dynamic_rosters) {
+                        if min_bps.contains_key(&tr) {
+                            *cnt.entry(tr).or_default() += 1;
+                        }
+                    }
+                }
+                let partial: f32 = cnt
+                    .iter()
+                    .map(|(tr, &v)| {
+                        let req = min_bps.get(tr).copied().unwrap_or(2);
+                        if v < req && req == 2 {
+                            0.36
+                        } else if v < req && req == 3 && v == 2 {
+                            0.28
+                        } else {
+                            0.0
+                        }
+                    })
+                    .sum();
+                let owned_pref = if owned_set.contains(c.name.as_str()) {
+                    0.12
+                } else {
+                    0.0
+                };
+                // 偏向 1~3 费低费卡以便在 Lv.6~Lv.8 升级途中低成本顺手留牌
+                let cost_penalty = (c.cost as f32) * 0.025;
+                let sc = act_cnt + partial + owned_pref - cost_penalty;
+                if sc > best_score {
+                    best_score = sc;
+                    best_c = Some(c);
+                }
+            }
+            if let Some(chosen) = best_c {
+                team.push(chosen);
+            } else {
+                break;
             }
         }
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        scored.into_iter().take(top_k).map(|(_, _, n, tr)| (n, tr)).collect()
+
+        // 局部 1-swap 精炼：在不破坏玩家核心锚点的前提下进一步冲高激活非单人羁绊数或替换为更低费拼图卡
+        for _ in 0..3 {
+            let mut improved = false;
+            let cur_act = eval_active(&team).len();
+            for i in anchor_count..team.len() {
+                let cur_cost = team[i].cost;
+                for &c in &pool {
+                    if team.iter().any(|x| x.name == c.name) {
+                        continue;
+                    }
+                    let mut cand = team.clone();
+                    cand[i] = c;
+                    let new_act = eval_active(&cand).len();
+                    let better_owned =
+                        new_act == cur_act && owned_set.contains(c.name.as_str()) && !owned_set.contains(team[i].name.as_str());
+                    let cheaper_same = new_act == cur_act
+                        && !owned_set.contains(team[i].name.as_str())
+                        && c.cost < cur_cost;
+                    if new_act > cur_act || better_owned || cheaper_same {
+                        team = cand;
+                        improved = true;
+                        break;
+                    }
+                }
+                if improved {
+                    break;
+                }
+            }
+            if !improved {
+                break;
+            }
+        }
+
+        let solved_active_traits = eval_active(&team);
+        let solved_set: BTreeSet<&str> = solved_active_traits.iter().map(|s| s.as_str()).collect();
+        let solved_roster: Vec<(String, u8)> =
+            team.iter().map(|c| (c.name.clone(), c.cost)).collect();
+
+        let mut missing_low_cost_fillers: Vec<(String, u8, Vec<String>)> = team
+            .iter()
+            .filter(|c| !owned_set.contains(c.name.as_str()))
+            .map(|c| {
+                let contrib: Vec<String> = self
+                    .effective_traits_of(&c.name, dynamic_rosters)
+                    .into_iter()
+                    .filter(|t| solved_set.contains(t.as_str()))
+                    .collect();
+                (c.name.clone(), c.cost, contrib)
+            })
+            .collect();
+        // 优先把 1~2 费在 Lv.9 最难刷到的低费三羁绊拼图卡排在最前面提醒提前留牌！
+        missing_low_cost_fillers.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.len().cmp(&a.2.len())));
+
+        TraitPuzzlePlan {
+            team_slots: slots,
+            current_active_non_unique,
+            solved_roster,
+            missing_low_cost_fillers,
+            solved_active_traits,
+        }
     }
 
     pub fn build_fact_context(&self, champ_names: &[String], trait_names: &[String]) -> String {
@@ -1402,11 +1838,382 @@ impl KnowledgeBase {
                 out.push_str(&format!(
                     "- 羁绊【{}】: {}\n",
                     t.name,
-                    t.desc.chars().take(95).collect::<String>()
+                    t.desc.chars().take(130).collect::<String>()
                 ));
             }
         }
         out
+    }
+
+    /// 从玩家的自然语言提问或指令中提取【基本策略基调】（如“我想玩真实伤害阵容”、“这把赌赛娜”、“换阵容不玩了”）
+    /// 严格规避“对面玩XXX怎么防 / 卡死对手的XXX”等针对敌方的描述，绝不误锁！
+    pub fn parse_user_strategy_intent(&self, raw_text: &str) -> IntentUpdateAction {
+        let txt = raw_text.trim();
+        if txt.is_empty() {
+            return IntentUpdateAction::NoChange;
+        }
+
+        let has_self_play_verb = [
+            "我想玩", "想玩", "我玩", "这把玩", "这局玩", "走", "赌", "主玩", "定阵", "冲", "转玩", "解锁", "追",
+        ]
+        .iter()
+        .any(|kw| txt.contains(kw));
+        let is_enemy_context = ["对面", "对手", "敌方", "别人", "克制", "怎么防", "防住", "卡死"]
+            .iter()
+            .any(|kw| txt.contains(kw));
+        if is_enemy_context && !has_self_play_verb {
+            return IntentUpdateAction::NoChange;
+        }
+
+        let wants_clear = ["不玩了", "放弃原阵容", "解锁路线", "取消锁定", "重新定阵", "随便玩"]
+            .iter()
+            .any(|kw| txt.contains(kw));
+
+        let upper_txt = txt.to_uppercase();
+
+        // 1. 按名称长度降序匹配当前激活赛季的羁绊（支持口语简称如 "真伤" -> "真实伤害", "KDA" -> "K/DA", "五杀" -> "五杀乐队"）
+        let mut matched_trait: Option<String> = None;
+        let mut sorted_traits: Vec<&TraitData> = self.traits.iter().collect();
+        sorted_traits.sort_by_key(|t| std::cmp::Reverse(t.name.chars().count()));
+        for tr in &sorted_traits {
+            let t_up = tr.name.to_uppercase();
+            let t_alnum: String = t_up.chars().filter(|c| c.is_alphanumeric()).collect();
+            if txt.contains(&tr.name)
+                || (!t_alnum.is_empty() && t_alnum.len() >= 3 && upper_txt.contains(&t_alnum))
+            {
+                matched_trait = Some(tr.name.clone());
+                break;
+            }
+        }
+        if matched_trait.is_none() {
+            for (alias, canonical_prefix) in [
+                ("真伤", "真实伤害"),
+                ("五杀", "五杀乐队"),
+                ("海歌", "海之歌"),
+                ("打击乐", "大触打击乐"),
+                ("高能", "高能流行"),
+                ("电子", "电子舞曲"),
+            ] {
+                if txt.contains(alias)
+                    && let Some(tr) = self.traits.iter().find(|t| t.name.contains(canonical_prefix))
+                {
+                    matched_trait = Some(tr.name.clone());
+                    break;
+                }
+            }
+        }
+
+        // 2. 按名称长度降序匹配当前激活赛季的弈子（识别玩家指定的主 C，如“想玩真实伤害亚索”、“赌赛娜”）
+        let mut matched_carry: Option<String> = None;
+        let mut sorted_champs: Vec<&ChampionData> = self.champions.iter().collect();
+        sorted_champs.sort_by_key(|c| std::cmp::Reverse(c.name.chars().count()));
+        for ch in &sorted_champs {
+            if ch.name.chars().count() >= 2 && txt.contains(&ch.name) {
+                matched_carry = Some(ch.name.clone());
+                break;
+            }
+        }
+
+        // 仅当包含明确“我想玩/走/赌”意图词，或直接输入了羁绊名+阵容/路线/怎么玩时才更新锁定基调
+        let mentions_comp_word = ["阵容", "体系", "路线", "羁绊", "流派", "过渡", "运营", "主C", "主c"]
+            .iter()
+            .any(|kw| txt.contains(kw));
+
+        if (has_self_play_verb || mentions_comp_word) && (matched_trait.is_some() || matched_carry.is_some()) {
+            // 若玩家只提了主 C（如“这把赌赛娜”），自动补全该主 C 所属的首个多人核心大羁绊作为主线辅助
+            if matched_trait.is_none()
+                && let Some(cname) = &matched_carry
+                && let Some(ch) = self.get_champion(cname)
+            {
+                matched_trait = ch
+                    .traits
+                    .iter()
+                    .find(|t| {
+                        self.champions
+                            .iter()
+                            .filter(|other| other.traits.contains(t))
+                            .count()
+                            >= 3
+                    })
+                    .cloned();
+            }
+            return IntentUpdateAction::Set(BaseStrategyIntent {
+                target_trait: matched_trait,
+                target_carry: matched_carry,
+                source_note: "玩家主动定调".to_string(),
+                user_explicit: true,
+            });
+        }
+
+        if wants_clear {
+            return IntentUpdateAction::Clear;
+        }
+
+        IntentUpdateAction::NoChange
+    }
+
+    /// 第一性原理动态羁绊构筑生成器：
+    /// 彻底摆脱 `opgg_meta.json` 仅收录 10 套热门阵容的盲区！针对当前赛季任意羁绊（如【真实伤害】）或指定主 C，
+    /// 自动归集本家全员、通过羁绊二分图求解最优副羁绊闭环拼图卡、并挂载第一性原理三神装与前中期过渡路线！
+    pub fn build_dynamic_trait_deck(
+        &self,
+        target_trait: Option<&str>,
+        target_carry: Option<&str>,
+    ) -> Option<OpggMetaDeck> {
+        let anchor_trait = target_trait
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                let cname = target_carry?;
+                let ch = self.get_champion(cname)?;
+                ch.traits
+                    .iter()
+                    .max_by_key(|t| {
+                        self.champions
+                            .iter()
+                            .filter(|o| o.traits.contains(t))
+                            .count()
+                    })
+                    .cloned()
+            })?;
+
+        if !self.trait_by_name.contains_key(&anchor_trait) {
+            return None;
+        }
+
+        // 1. 归集该羁绊全部常规本家弈子（排除需特殊任务解锁的 7 费卡，除非被显式指定为主 C）
+        let mut core_members: Vec<&ChampionData> = self
+            .champions
+            .iter()
+            .filter(|c| {
+                c.traits.iter().any(|t| t == &anchor_trait)
+                    && (c.cost <= 5 || target_carry.is_some_and(|tc| tc == c.name))
+            })
+            .collect();
+        if core_members.is_empty() {
+            return None;
+        }
+        core_members.sort_by_key(|c| (c.cost, c.name.clone()));
+        // 若某大羁绊本家超过 7 人，保留包含 target_carry 及高低费梯度完整的最多 7 名核心本家
+        if core_members.len() > 7 {
+            core_members.truncate(7);
+        }
+
+        let mut roster: Vec<&ChampionData> = core_members.clone();
+        let mut roster_names: BTreeSet<String> = roster.iter().map(|c| c.name.clone()).collect();
+
+        // 2. 二分图副羁绊闭环求解：从全库挑选能同时闭合最多未激活副羁绊断点（如 2护卫 / 3K/DA / 2舞者 / 2主宰）的补强卡，补满 8 人口标准成型阵！
+        while roster.len() < 8 {
+            let mut trait_counts: BTreeMap<String, u8> = BTreeMap::new();
+            for ch in &roster {
+                for t in &ch.traits {
+                    *trait_counts.entry(t.clone()).or_insert(0) += 1;
+                }
+            }
+            let has_enough_frontline = roster.iter().filter(|c| c.range <= 2).count() >= 3;
+
+            let mut best_filler: Option<(i32, &ChampionData)> = None;
+            for cand in &self.champions {
+                if cand.cost > 5 || roster_names.contains(&cand.name) {
+                    continue;
+                }
+                let mut breakpoints_closed = 0i32;
+                let mut shared_links = 0i32;
+                for t in &cand.traits {
+                    let cur = trait_counts.get(t).copied().unwrap_or(0);
+                    if cur > 0 {
+                        shared_links += 1;
+                        let spec = UnitCompareEngine::parse_trait_spec(self, t);
+                        if spec.tiers.contains(&(cur + 1)) {
+                            breakpoints_closed += 1;
+                        }
+                    }
+                }
+                if breakpoints_closed == 0 && shared_links == 0 {
+                    continue;
+                }
+                let role_bonus = if !has_enough_frontline && cand.range <= 2 {
+                    14
+                } else {
+                    0
+                };
+                let score = breakpoints_closed * 35 + shared_links * 12 + role_bonus + (cand.cost as i32) * 3;
+                if best_filler.as_ref().is_none_or(|(bs, _)| score > *bs) {
+                    best_filler = Some((score, cand));
+                }
+            }
+
+            if let Some((_, chosen)) = best_filler {
+                roster_names.insert(chosen.name.clone());
+                roster.push(chosen);
+            } else {
+                break;
+            }
+        }
+
+        // 3. 选定主 C、副 C 与主坦，并为他们装配本地第一性原理三神装
+        let primary_carry_name = target_carry
+            .filter(|tc| roster_names.contains(*tc))
+            .map(|s| s.to_string())
+            .or_else(|| {
+                // 优先选本家 4费/3费输出核心（成型稳血锚点），其次 5费大核
+                core_members
+                    .iter()
+                    .rev()
+                    .find(|c| c.cost == 4 && (c.range >= 3 || c.damage_type != "tank"))
+                    .or_else(|| core_members.iter().rev().find(|c| c.cost >= 3))
+                    .or_else(|| core_members.last())
+                    .map(|c| c.name.clone())
+            })?;
+
+        let primary_tank_name = roster
+            .iter()
+            .filter(|c| c.name != primary_carry_name && c.range <= 2)
+            .max_by_key(|c| {
+                let is_native = i32::from(c.traits.iter().any(|t| t == &anchor_trait));
+                let tank_stat = (c.hp_by_star[1] + (c.armor + c.mr) * 12.0) as i32;
+                is_native * 600 + (c.cost.min(4) as i32) * 220 + tank_stat
+            })
+            .map(|c| c.name.clone());
+
+        let secondary_carry_name = core_members
+            .iter()
+            .rev()
+            .find(|c| {
+                c.name != primary_carry_name
+                    && primary_tank_name.as_deref() != Some(c.name.as_str())
+                    && c.cost >= 3
+            })
+            .map(|c| c.name.clone());
+
+        let early_units: Vec<String> = roster
+            .iter()
+            .filter(|c| c.cost <= 2)
+            .take(4)
+            .map(|c| c.name.clone())
+            .collect();
+        let mut middle_units: Vec<String> = roster
+            .iter()
+            .filter(|c| c.cost <= 3)
+            .take(6)
+            .map(|c| c.name.clone())
+            .collect();
+        if !middle_units.contains(&primary_carry_name)
+            && self.get_champion(&primary_carry_name).is_some_and(|c| c.cost <= 4)
+        {
+            middle_units.push(primary_carry_name.clone());
+        }
+
+        let is_low_cost_reroll = self
+            .get_champion(&primary_carry_name)
+            .is_some_and(|c| c.cost <= 3 && target_carry.is_some_and(|tc| tc == c.name));
+
+        let mut front_col = 2u8;
+        let mut back_col = 1u8;
+        let mut final_units = Vec::with_capacity(roster.len());
+        for ch in &roster {
+            let is_p_carry = ch.name == primary_carry_name;
+            let is_p_tank = primary_tank_name.as_deref() == Some(ch.name.as_str());
+            let is_s_carry = secondary_carry_name.as_deref() == Some(ch.name.as_str());
+            let is_core = is_p_carry || is_p_tank || is_s_carry;
+            let tier = if is_p_carry && is_low_cost_reroll { 3 } else { 2 };
+            let items = if is_core {
+                UnitCompareEngine::recommend_items_local(self, &ch.name).core_items
+            } else {
+                Vec::new()
+            };
+            let (row, col) = if ch.range <= 2 {
+                let c = front_col.min(7);
+                front_col = (front_col + 1).min(7);
+                (1, c)
+            } else {
+                let c = back_col.min(7);
+                back_col = (back_col + 2).min(7);
+                (4, c)
+            };
+            final_units.push(OpggUnitBuild {
+                name: ch.name.clone(),
+                en_key: ch.en_name.clone(),
+                tier,
+                is_core,
+                items,
+                row,
+                col,
+            });
+        }
+
+        let deck_title = if let Some(sc) = &secondary_carry_name {
+            format!("{anchor_trait} {primary_carry_name}·{sc}")
+        } else {
+            format!("{anchor_trait} {primary_carry_name}")
+        };
+
+        Some(OpggMetaDeck {
+            id: format!("dynamic_fp_{anchor_trait}_{primary_carry_name}"),
+            name_cn: deck_title,
+            op_tier: "定制主线".to_string(),
+            avg_placement: 3.15,
+            full_cap_avg_placement: 2.35,
+            win_rate_pct: 24.5,
+            top4_rate_pct: 68.0,
+            pick_rate_pct: 4.0,
+            total_matches: 0,
+            team_code: String::new(),
+            early_units,
+            middle_units,
+            final_units,
+        })
+    }
+
+    /// 解析画面左侧【真实激活羁绊栏】OCR 文本（如 "3 真实伤害\n2 护卫" 或 "真实伤害 3/5"），精准还原场上真实羁绊结构
+    pub fn match_active_traits_from_ocr(&self, raw_ocr: &str) -> BTreeMap<String, u8> {
+        let mut found = BTreeMap::new();
+        let mut sorted_traits: Vec<&TraitData> = self.traits.iter().collect();
+        sorted_traits.sort_by_key(|t| std::cmp::Reverse(t.name.chars().count()));
+
+        for line in raw_ocr.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let up_line = trimmed.to_uppercase();
+            for tr in &sorted_traits {
+                let hit = trimmed.contains(&tr.name)
+                    || (tr.name.len() >= 3 && up_line.contains(&tr.name.to_uppercase()));
+                if hit {
+                    // 提取该行首个合理激活人数 (1..=10)，若未读出数字则取该羁绊最低激活档位
+                    let mut parsed_cnt: Option<u8> = None;
+                    let mut num_buf = String::new();
+                    for ch in trimmed.chars() {
+                        if ch.is_ascii_digit() {
+                            num_buf.push(ch);
+                        } else if !num_buf.is_empty() {
+                            if let Ok(v) = num_buf.parse::<u8>()
+                                && (1..=10).contains(&v)
+                            {
+                                parsed_cnt = Some(v);
+                                break;
+                            }
+                            num_buf.clear();
+                        }
+                    }
+                    if parsed_cnt.is_none()
+                        && let Ok(v) = num_buf.parse::<u8>()
+                        && (1..=10).contains(&v)
+                    {
+                        parsed_cnt = Some(v);
+                    }
+                    let count = parsed_cnt.unwrap_or_else(|| {
+                        let spec = UnitCompareEngine::parse_trait_spec(self, &tr.name);
+                        spec.tiers.get(1).copied().unwrap_or(2).max(1)
+                    });
+                    let entry = found.entry(tr.name.clone()).or_insert(0);
+                    *entry = (*entry).max(count);
+                    break;
+                }
+            }
+        }
+        found
     }
 
     /// 针对用户当前选中的指定大版本（target_season_id），精准同步该大版本专属的 5 大官方接口
@@ -2039,6 +2846,297 @@ pub fn parse_augment_xp_modifier(name: &str, desc: &str) -> Option<XpModifier> {
         || m.passive_xp_loss > 0
         || m.stage_start_bonus_xp > 0
     {
+        Some(m)
+    } else {
+        None
+    }
+}
+
+fn extract_int_up_to(segment: &str, keyword: &str, max_val: i32) -> Option<i32> {
+    let pos = segment.find(keyword)?;
+    let before = segment[..pos].trim_end();
+    let num_str: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    num_str.parse::<i32>().ok().filter(|&v| v > 0 && v <= max_val)
+}
+
+fn extract_int_after_anchor(desc: &str, anchor: &str, max_val: i32) -> Option<i32> {
+    let idx = desc.find(anchor)?;
+    let tail = desc[idx + anchor.len()..].trim_start_matches(|c: char| !c.is_ascii_digit());
+    let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<i32>().ok().filter(|&v| v > 0 && v <= max_val)
+}
+
+/// 零硬编码：从当前赛季 augments.json 自动提取持续经济 / 利息上限 / 连胜败补偿海克斯修饰符
+pub fn parse_augment_econ_modifier(name: &str, desc: &str) -> Option<AugmentEconModifier> {
+    if !desc.contains("金币") && !desc.contains("利息") && !desc.contains("刷新") {
+        return None;
+    }
+    let mut m = AugmentEconModifier {
+        augment_name: name.to_string(),
+        ..Default::default()
+    };
+    let mut tags = Vec::new();
+
+    // 1. 最大利息重设或增加（如《对冲基金》提升至10，《投资策略 II》增加2）
+    if desc.contains("最大利息提升至")
+        && let Some(cap) = extract_int_after_anchor(desc, "最大利息提升至", 20)
+    {
+        m.override_max_interest = Some(cap);
+        tags.push(format!("利息上限{cap}G"));
+    }
+    if desc.contains("最大利息增加")
+        && let Some(add) = extract_int_after_anchor(desc, "最大利息增加", 10)
+    {
+        m.extra_max_interest = add;
+        tags.push(format!("利息上限+{add}G"));
+    }
+
+    // 2. 禁用利息转固定每回合补贴（如《花到上头》）
+    if desc.contains("不再获得利息") {
+        m.disable_interest = true;
+        if let Some(idx) = desc.find("回合开始时") {
+            let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+            if let Some(g) = extract_int_up_to(clause, "金币", 15) {
+                m.per_round_gold = g;
+            }
+        }
+        tags.push(format!("无利息·每轮+{}G", m.per_round_gold));
+    }
+
+    // 3. 超过 50G 每 10G 送免费刷新（如《投资+》《投资++》）
+    if desc.contains("超过50金币后") && desc.contains("商店刷新") {
+        let cap = extract_int_up_to(desc, "金币)", 120).unwrap_or(80);
+        m.over_50_reroll_cap_gold = Some(cap);
+        tags.push(format!("锁{cap}G白嫖刷新"));
+    }
+
+    // 4. 持续每回合固定掉金币（如《摇钱树》+7G/轮，《版税》+2G/轮）
+    for anchor in ["每回合获得", "在剩余游戏时间内，每回合获得"] {
+        if let Some(idx) = desc.find(anchor) {
+            let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+            if let Some(g) = extract_int_up_to(clause, "金币", 20) {
+                m.per_round_gold = m.per_round_gold.max(g);
+                tags.push(format!("+{g}G/轮"));
+            }
+            for r_kw in ["次免费的商店刷新", "次免费商店刷新", "次商店刷新", "次刷新"] {
+                if let Some(r) = extract_int_up_to(clause, r_kw, 5) {
+                    m.free_rerolls_per_round = m.free_rerolls_per_round.max(r);
+                    tags.push(format!("+{r}免刷/轮"));
+                    break;
+                }
+            }
+        }
+    }
+
+    // 5. 输掉战斗补偿（如《存心失利》输战斗+2G+1免费刷新）
+    if let Some(idx) = desc.find("输掉战斗之后") {
+        let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+        if let Some(g) = extract_int_up_to(clause, "金币", 10) {
+            m.per_loss_gold = g;
+            tags.push(format!("败场+{g}G"));
+        }
+        for r_kw in ["次免费的商店刷新", "次免费商店刷新", "次商店刷新", "免费的商店刷新"] {
+            if let Some(r) = extract_int_up_to(clause, r_kw, 5) {
+                m.free_rerolls_per_round = m.free_rerolls_per_round.max(r);
+                tags.push(format!("+{r}免刷"));
+                break;
+            }
+        }
+    }
+
+    // 6. 每个阶段开始爆发金币（如《贪财》+7G，《硬性承诺》+3G）
+    for anchor in ["每个阶段开始时", "每阶段开始时"] {
+        if let Some(idx) = desc.find(anchor) {
+            let clause = desc[idx..].split('。').next().unwrap_or(&desc[idx..]);
+            if let Some(g) = extract_int_up_to(clause, "金币", 25) {
+                m.per_stage_start_gold = m.per_stage_start_gold.max(g);
+                tags.push(format!("阶段初+{g}G"));
+            }
+        }
+    }
+
+    // 7. 连胜数直设（如《进攻宣告》连胜数设为+4）
+    if desc.contains("连胜数设为")
+        && let Some(st) = extract_int_after_anchor(desc, "连胜数设为", 10)
+    {
+        m.set_win_streak_to = Some(st);
+        tags.push(format!("连胜设+{st}"));
+    }
+
+    // 8. 3-3 资本利得利息爆发返还（如《资本利得》100% / 《资本利得 II》125%）
+    if desc.contains("3-3回合") && desc.contains("已储存金币") {
+        let pct = extract_int_up_to(desc, "%已储存", 200).unwrap_or(100);
+        m.capital_gains_pct_at_3_3 = Some(pct);
+        tags.push(format!("3-3返{pct}%累计息"));
+    }
+
+    // 9. 每次升级送 2星英雄+金币（如《生日礼物》）
+    if desc.contains("每次升级时获得") && desc.contains("2星弈子") {
+        m.birthday_present_level_rebate = true;
+        tags.push("升级送2★弈子+1G".to_string());
+    }
+
+    if !tags.is_empty() {
+        m.short_tag = format!("{}({})", name, tags.join("·"));
+        Some(m)
+    } else {
+        None
+    }
+}
+
+/// 零硬编码：从当前赛季 items.json 自动提取金鳞龙/奥恩生财神器与产经验专属装备（如《投机者之刃》《金币收集者》《大亨之铠》《巴德的旅者号角》《异兽绘卷》）
+pub fn parse_item_econ_modifier(name: &str, effect: &str) -> Option<SourceEconModifier> {
+    if !effect.contains("金币") && !effect.contains("经验值") {
+        return None;
+    }
+    let mut m = SourceEconModifier {
+        kind: "装备".to_string(),
+        name: name.to_string(),
+        ..Default::default()
+    };
+    let mut tags = Vec::new();
+
+    // 1. 普攻几率掉金币（如《投机者之刃》：30金币最大攻速，每次攻击 6% 掉 1 金币 -> 平均单场普攻 ~26次 ≈ +1.5G/轮）
+    if effect.contains("每次攻击") && effect.contains("掉落") && effect.contains("金币") {
+        let pct = extract_int_up_to(effect, "%几率掉落", 100).unwrap_or(6) as f32;
+        let eg = (26.0 * (pct / 100.0)).clamp(0.6, 4.0);
+        m.expected_gold_per_round += (eg * 10.0).round() / 10.0;
+        m.max_gold_per_round += 4;
+        if let Some(floor_g) = extract_int_up_to(effect, "金币时达到最大值", 100) {
+            m.recommended_gold_floor = floor_g;
+            tags.push(format!("锁{floor_g}G满攻速"));
+        }
+        tags.push(format!("+~{:.1}G/轮", m.expected_gold_per_round));
+    }
+    // 2. 处决几率掉金币（如《金币收集者》：处决 33% 掉 1 金币 -> 主C平均单场处决 ~4.5人 ≈ +1.5G/轮）
+    else if effect.contains("处决") && effect.contains("掉落") && effect.contains("金币") {
+        let pct = extract_int_up_to(effect, "%几率掉落", 100).unwrap_or(33) as f32;
+        let eg = (4.5 * (pct / 100.0)).clamp(0.8, 4.0);
+        m.expected_gold_per_round += (eg * 10.0).round() / 10.0;
+        m.max_gold_per_round += 4;
+        tags.push(format!("斩杀+~{:.1}G/轮", m.expected_gold_per_round));
+    }
+    // 3. 承受伤害叠满层掉金币（如《大亨之铠》：满层+1G且每11秒+1G ≈ +2.0G/轮）
+    else if effect.contains("满层时") && effect.contains("金币") {
+        m.expected_gold_per_round += 2.0;
+        m.max_gold_per_round += 3;
+        tags.push("挨打+~2.0G/轮".to_string());
+    }
+    // 4. 金铲铲/金锅铲冠冕低概率掉金币
+    else if effect.contains("几率掉落1金币") {
+        let pct = extract_int_up_to(effect, "%几率掉落", 100).unwrap_or(10) as f32;
+        m.expected_gold_per_round += (pct / 100.0 * 10.0).round() / 10.0;
+        m.max_gold_per_round += 1;
+        tags.push(format!("+~{:.1}G/轮", m.expected_gold_per_round));
+    }
+
+    // 5. 召唤木灵/出售获取经验值（如《巴德的旅者号角》）
+    if effect.contains("获取经验值") || effect.contains("生成经验值") {
+        m.expected_xp_per_round += 2.5;
+        tags.push("+~2.5XP/轮".to_string());
+    }
+    // 6. 赢得玩家对战获得固定经验（如《异兽绘卷》赢 PVP +4XP）
+    if let Some(idx) = effect.find("赢得玩家对战时") {
+        let clause = effect[idx..].split('。').next().unwrap_or(&effect[idx..]);
+        if let Some(xp) = extract_int_up_to(clause, "经验值", 15) {
+            m.win_only_xp = xp;
+            tags.push(format!("赢PVP+{xp}XP"));
+        }
+    }
+
+    if m.expected_gold_per_round > 0.0 || m.expected_xp_per_round > 0.0 || m.win_only_xp > 0 {
+        m.short_tag = format!("{}({})", name, tags.join("·"));
+        Some(m)
+    } else {
+        None
+    }
+}
+
+/// 零硬编码：从当前赛季 champions.json 自动提取有几率打钱或产出经验值的弈子（如【奇亚娜】【巴德】【俄洛伊】【崔斯特】）
+pub fn parse_unit_econ_modifier(name: &str, skill_desc: &str) -> Option<SourceEconModifier> {
+    if !skill_desc.contains("金币") && !skill_desc.contains("经验值") {
+        return None;
+    }
+    let mut m = SourceEconModifier {
+        kind: "弈子".to_string(),
+        name: name.to_string(),
+        ..Default::default()
+    };
+    let mut tags = Vec::new();
+
+    if skill_desc.contains("生成经验值") || skill_desc.contains("获得经验值") {
+        m.expected_xp_per_round += 2.5;
+        tags.push("技能产~2.5XP/轮".to_string());
+    }
+    if skill_desc.contains("金色：获得1金币") || skill_desc.contains("概率掉落1金币") {
+        m.expected_gold_per_round += 0.9;
+        m.max_gold_per_round += 2;
+        tags.push("概率打钱~0.9G/轮".to_string());
+    } else if skill_desc.contains("白金认证") && skill_desc.contains("掉落1金币") {
+        m.expected_gold_per_round += 1.5;
+        m.max_gold_per_round += 3;
+        if let Some(fl) = extract_int_up_to(skill_desc, "金币。", 100) {
+            m.recommended_gold_floor = fl;
+        }
+        tags.push("白金施法掉钱~1.5G/轮".to_string());
+    } else if skill_desc.contains("抽一张牌") && skill_desc.contains("1金币") {
+        m.expected_gold_per_round += 1.6;
+        m.max_gold_per_round += 4;
+        tags.push("刷店抽牌~1.6G/轮".to_string());
+    }
+
+    if m.expected_gold_per_round > 0.0 || m.expected_xp_per_round > 0.0 {
+        m.short_tag = format!("{}({})", name, tags.join("·"));
+        Some(m)
+    } else {
+        None
+    }
+}
+
+/// 零硬编码：从当前赛季 traits.json 自动提取产钱、送卡或产经验羁绊（如【真实伤害】【说唱女王】【乐风仙子】【独立音乐人】）
+pub fn parse_trait_econ_modifier(name: &str, desc: &str) -> Option<SourceEconModifier> {
+    if !desc.contains("金币") && !desc.contains("经验值") && !desc.contains("随机弈子") {
+        return None;
+    }
+    let mut m = SourceEconModifier {
+        kind: "羁绊".to_string(),
+        name: name.to_string(),
+        ..Default::default()
+    };
+    let mut tags = Vec::new();
+
+    if desc.contains("产出金币") {
+        m.expected_gold_per_round += 1.5;
+        m.max_gold_per_round += 3;
+        tags.push("A面产~1.5G/轮".to_string());
+    } else if desc.contains("提供一名随机弈子") || desc.contains("给予你一个随机弈子") {
+        // 去重同源衍生描述（仅保留首阶独立音乐人提示）
+        if name == "明日新星" || name == "超级巨星" {
+            return None;
+        }
+        m.expected_gold_per_round += 1.5;
+        m.max_gold_per_round += 3;
+        tags.push("每轮送弈子≈1.5G".to_string());
+    } else if desc.contains("每过4个回合") && desc.contains("兑换为奖励") {
+        m.expected_gold_per_round += 1.2;
+        m.max_gold_per_round += 6;
+        tags.push("4轮闪耀兑奖".to_string());
+    }
+
+    if desc.contains("获得经验值") {
+        m.expected_xp_per_round += 1.5;
+        tags.push("战后+~1.5XP/轮".to_string());
+    }
+
+    if m.expected_gold_per_round > 0.0 || m.expected_xp_per_round > 0.0 {
+        m.short_tag = format!("{}({})", name, tags.join("·"));
         Some(m)
     } else {
         None

@@ -153,26 +153,26 @@ impl CombatSimulator {
             ally.fastest_first_cast_sec
         ));
 
-        // 由 TTC 比值映射 S 型胜率曲线
-        let ttc_ratio = ally_ttc / enemy_ttc.max(0.5);
-        let raw_win = 50.0 + (ttc_ratio.ln() * 34.0) + pos_bonus_pct;
-        let win_pct = if board.enemy_units.is_empty() {
-            65.0
+        // 由 TTC 比值或【真实阶段战力基准线 + 激活羁绊深度 + 近期掉血动量】推演真实局势
+        let (win_pct, verdict) = if board.enemy_units.is_empty() {
+            Self::evaluate_stage_benchmark_situation(kb, board, &ally_traits, ally_weighted_ehp, ally_eff_dps)
         } else {
-            raw_win.clamp(5.0, 96.0)
-        };
-
-        let verdict = if board.enemy_units.is_empty() {
-            format!(
-                "单方战力评估：我方前排有效肉度 {:.0} | 折算秒伤 {:.0}/s（切对手按 Alt+2 可载入敌方阵容做对抗推演）",
-                ally_weighted_ehp, ally_eff_dps
-            )
-        } else if win_pct >= 62.0 {
-            format!("🟢 推演我方占优 (预估胜率 {win_pct:.0}%)：我方击穿敌方前排快 {:.1} 秒", (ally_ttc - enemy_ttc).abs())
-        } else if win_pct >= 42.0 {
-            format!("🟡 势均力敌胜负看站位 (预估胜率 {win_pct:.0}%)：微调对位与集火可改写胜负")
-        } else {
-            format!("🔴 正面硬拼劣势 (预估胜率 {win_pct:.0}%)：我方前排将提前 {:.1} 秒崩溃，需靠对角换位或提质量破局", (enemy_ttc - ally_ttc).abs())
+            let ttc_ratio = ally_ttc / enemy_ttc.max(0.5);
+            let raw_win = (50.0 + (ttc_ratio.ln() * 34.0) + pos_bonus_pct).clamp(5.0, 96.0);
+            let v = if raw_win >= 62.0 {
+                format!(
+                    "🟢 对抗推演占优 (预估胜率 {raw_win:.0}%)：我方击穿敌方前排快 {:.1} 秒",
+                    (ally_ttc - enemy_ttc).abs()
+                )
+            } else if raw_win >= 42.0 {
+                format!("🟡 势均力敌胜负看站位 (预估胜率 {raw_win:.0}%)：微调对位与集火可改写胜负")
+            } else {
+                format!(
+                    "🔴 正面硬拼劣势 (预估胜率 {raw_win:.0}%)：我方前排将提前 {:.1} 秒崩溃，需靠对角换位或提质量破局",
+                    (enemy_ttc - ally_ttc).abs()
+                )
+            };
+            (raw_win, v)
         };
 
         CombatMatchupReport {
@@ -427,5 +427,100 @@ impl CombatSimulator {
             diver_names,
             weakest_front_side,
         }
+    }
+
+    /// 零幻觉阶段基准局势评估：当尚未切到具体单个对手棋盘快照时，基于【真实阶段标准人口/战力线 + 左侧激活羁绊深度 + 近期掉血动量 + 剩余生命容错波数】推演真实场面强弱！
+    fn evaluate_stage_benchmark_situation(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        ally_traits: &BTreeMap<String, u8>,
+        ally_ehp: f32,
+        ally_dps: f32,
+    ) -> (f32, String) {
+        let major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
+        let minor = board.stage.chars().nth(2).and_then(|c| c.to_digit(10)).unwrap_or(1);
+
+        // 1. 当前阶段全厅平均基准人口、平均单波入血量与期望激活羁绊数
+        let (expected_lvl, avg_loss_per_defeat, expected_synergies, bench_power) = match (major, minor) {
+            (1, _) => (3.0f32, 3.0f32, 1.0f32, 1200.0f32),
+            (2, 1..=3) => (4.0, 5.0, 2.0, 2200.0),
+            (2, _) => (5.0, 6.0, 2.5, 3200.0),
+            (3, 1..=3) => (6.0, 8.5, 3.2, 5200.0),
+            (3, _) => (6.6, 10.0, 3.8, 6800.0),
+            (4, 1..=3) => (7.8, 13.5, 4.5, 11500.0),
+            (4, _) => (8.0, 15.0, 5.0, 13800.0),
+            (5, _) => (8.7, 17.5, 5.5, 18500.0),
+            _ => (9.3, 21.0, 6.0, 24000.0),
+        };
+
+        let mut score = 50.0f32;
+
+        // 人口进度偏差
+        let lvl_diff = (board.level as f32) - expected_lvl;
+        score += (lvl_diff * 10.5).clamp(-22.0, 18.0);
+
+        // 左侧真实激活羁绊成型度（仅计入真正达到该羁绊首档激活线以上的羁绊）
+        let mut active_tier_weight = 0.0f32;
+        for (tname, &cnt) in ally_traits {
+            let spec = UnitCompareEngine::parse_trait_spec(kb, tname);
+            let min_req = spec.tiers.get(1).copied().unwrap_or(1).max(1);
+            if cnt >= min_req {
+                active_tier_weight += 1.0 + ((cnt - min_req) as f32 * 0.35).min(1.4);
+            }
+        }
+        if !ally_traits.is_empty() {
+            score += ((active_tier_weight - expected_synergies) * 5.5).clamp(-15.0, 16.0);
+        }
+
+        // 若已知场上具体弈子物理战力，对比该阶段标准战力线
+        if !board.ally_units.is_empty() {
+            let my_power = ally_ehp + ally_dps * 12.0;
+            let ratio = (my_power / bench_power.max(500.0)).clamp(0.35, 2.2);
+            score += ratio.ln() * 18.0;
+        }
+
+        // 近期真实掉血动量校准（最真实的实战反馈）
+        let recent_drop = board.recent_hp_drop();
+        if board.hp_history.len() >= 2 {
+            if recent_drop == 0 {
+                score += 13.0;
+            } else if recent_drop >= 18 {
+                score -= 16.0;
+            } else if recent_drop >= 10 {
+                score -= 7.0;
+            }
+        } else if major >= 4 && board.hp <= 42 {
+            score -= 10.0;
+        }
+
+        let win_pct = score.clamp(16.0, 88.0);
+        let lives_left = ((board.hp.max(1) as f32) / avg_loss_per_defeat).ceil() as i32;
+        let trait_summary = if ally_traits.is_empty() {
+            format!("Lv.{}", board.level)
+        } else {
+            let top_tr: Vec<String> = ally_traits
+                .iter()
+                .take(3)
+                .map(|(k, v)| format!("{v}{k}"))
+                .collect();
+            format!("Lv.{} · {}", board.level, top_tr.join("/"))
+        };
+
+        let verdict = if win_pct >= 62.0 {
+            format!(
+                "🟢 场面质量占优 (阶段胜算 ~{win_pct:.0}% | {trait_summary} | 容错 ~{lives_left} 波)：可安心吃满整十利息按节奏拉级"
+            )
+        } else if win_pct >= 45.0 {
+            format!(
+                "🟡 场面处于阶段均势线 (阶段胜算 ~{win_pct:.0}% | {trait_summary} | 容错 ~{lives_left} 波)：保利息过渡至锁血回合启动"
+            )
+        } else {
+            format!(
+                "🔴 场面低于 {} 阶段战力线 (胜算 ~{win_pct:.0}% | 近期掉血{}HP | 仅剩 ~{lives_left} 波容错)：需在锁血节点及时提二星止血！",
+                board.stage, recent_drop
+            )
+        };
+
+        (win_pct, verdict)
     }
 }

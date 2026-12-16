@@ -181,18 +181,6 @@ impl HarnessEngine {
             .iter()
             .map(|u| format!("{}({})", u.name, u.role_tag))
             .collect();
-        let shop_hits: Vec<String> = board
-            .shop_cards
-            .iter()
-            .filter(|s| {
-                bundle
-                    .meta_report
-                    .priority_hold_units
-                    .iter()
-                    .any(|h| &h.name == *s)
-            })
-            .cloned()
-            .collect();
 
         let q_header = match user_question.map(str::trim).filter(|s| !s.is_empty()) {
             Some(q) => format!("【玩家主动提问（请第 1 行直接正面回答！）】：{q}\n"),
@@ -202,6 +190,9 @@ impl HarnessEngine {
         let mut involved_champs: Vec<String> = board.shop_cards.clone();
         for u in &board.ally_units {
             involved_champs.push(u.name.clone());
+        }
+        for orb_u in &board.orb_reward_units {
+            involved_champs.push(orb_u.clone());
         }
         for hu in bundle.meta_report.priority_hold_units.iter().take(6) {
             involved_champs.push(hu.name.clone());
@@ -248,14 +239,31 @@ impl HarnessEngine {
             "当前阶段以二星锁血与经济运营为主".to_string()
         };
 
+        let cd = &bundle.meta_report.comp_direction;
+        let top_comp_evidence: Vec<String> = bundle
+            .meta_report
+            .top_recommendations
+            .iter()
+            .take(3)
+            .enumerate()
+            .map(|(i, r)| format!("Top{}: {}({}% | {})", i + 1, r.deck.name_cn, r.match_percent, r.why_this_deck))
+            .collect();
+        let craft_hint_line = cd
+            .anvil_pick_advice
+            .as_deref()
+            .or(cd.immediate_craft_instruction.as_deref())
+            .unwrap_or("暂无可立即两两直合的主C神装散件");
+
         let usr_prompt = format!(
             "{q_header}\
              【当前基本策略基调】{} {}\n\
+             【🧭 这把玩什么 · 实时来牌&野怪爆装定阵罗盘】阶段姿态: {} | {} | Top3证据: {}\n\
+             【🎒 野怪爆装 & 奖励棋子库存】装备席: {:?} | 野怪爆卡/在场奖励卡: {:?} | 合装/锻造指令: {}\n\
              【实时盘面 & 真实扣血容错】阶段 {} | {} | 直升需{}G | 连胜败: {} (+{}G/{}G息上限) | 生命 {}HP ({} · {})\n\
              【全自动上人口全景规划】节奏: {} | 本轮F键指令: {} | 三级路线: {}\n\
              【全源经济节点链 (Lv.人口+持有经济G)】{} | 连胜败铁律: {} | 活跃修正源: {:?}{special_unlock_str}\
              【左侧已激活羁绊】{:?} | 已选强化: {:?}\n\
-             【当前商店】{:?} (命中主线必拿: {:?} | {})\n\
+             【当前商店】{:?} ({} | {})\n\
              【锁血数学期望 & 装备效果】节点: {} | 目标: {:?} | 期望耗资 {}G (P80 {}G，单D命中 {:.1}%) vs 预计净搜牌金 {}G | 效果: {}\n\
              【局势评估】{} | 推荐主线留牌: [{}]\n\
              【后期追三星4/5/7费评估】{three_star_line}\n\
@@ -265,6 +273,12 @@ impl HarnessEngine {
              {skills_md}",
             bundle.meta_report.active_strategy_label,
             bundle.meta_report.augment_flex_tip.as_deref().unwrap_or(""),
+            cd.phase_badge,
+            cd.headline,
+            top_comp_evidence.join(" ; "),
+            board.item_bench,
+            board.orb_reward_units,
+            craft_hint_line,
             board.stage,
             et.current_snapshot_badge,
             ec.level_up_cost_now,
@@ -283,7 +297,7 @@ impl HarnessEngine {
             board.active_traits,
             board.active_augments,
             board.shop_cards,
-            shop_hits,
+            cd.turn_shop_verdict,
             ec.shop_buy_interest_note,
             st.launch_window,
             st.key_targets,
@@ -331,22 +345,26 @@ impl HarnessEngine {
             .first()
             .map(|s| format!("{}: {}", s.stage_window, s.action_plan))
             .unwrap_or_default();
+        let cd = &bundle.meta_report.comp_direction;
+        let craft_part = cd
+            .anvil_pick_advice
+            .as_ref()
+            .or(cd.immediate_craft_instruction.as_ref())
+            .map(|s| format!(" | {s}"))
+            .unwrap_or_default();
         if let Some(q) = user_question.map(str::trim).filter(|s| !s.is_empty()) {
             format!(
-                "▶ 针对「{q}」：{shop_line}{}\n▶ 节奏节点：{step1}\n▶ 应变底线：{}",
+                "▶ 定阵方向：{} ({}){craft_part}\n▶ 针对「{q}」：{shop_line}{}\n▶ 节奏节点：{step1}",
+                cd.headline,
+                cd.phase_badge,
                 bundle.meta_report.primary_goal.action_text,
-                bundle
-                    .meta_report
-                    .if_then_branches
-                    .first()
-                    .cloned()
-                    .unwrap_or_default()
             )
         } else {
             format!(
-                "▶ 本轮动作：{shop_line}{}\n▶ 后续节奏：{step1}\n▶ 对手预警：{}",
+                "▶ 这把推荐玩：{} ({}){craft_part}\n▶ 本轮动作：{shop_line}{}\n▶ 后续节奏：{step1}",
+                cd.headline,
+                cd.phase_badge,
                 bundle.meta_report.primary_goal.action_text,
-                bundle.next_opponent.hud_headline
             )
         }
     }

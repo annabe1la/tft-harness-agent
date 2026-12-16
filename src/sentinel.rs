@@ -10,8 +10,9 @@ pub enum PivotTriggerKind {
     AugmentSelection,        // 2-1 / 3-2 / 4-2 海克斯强化三选一决策点
     HighRollKeyCard,         // 商店提前白嫖高费核心 Key 牌
     DryRollBailout,          // 花费重金仍未 D 到核心牌（非酋霉运止损变阵点）
-    LowHpSurvivalLine,       // 血量跌破 35HP 生死线或单轮惨败血入
-    OpponentThreeStarDenial, // 对手高危囤牌冲三星五费/七费，需紧急卡他牌
+    LowHpSurvivalLine,       // 血量跌破动态容错生死线或单轮惨败血入
+    OpponentThreeStarDenial, // 对手高危囤牌冲三星四费/五费/七费，需紧急卡他牌
+    PvELootCompDirection,    // 野怪法球爆出越级核心奖励棋子或转职纹章，触发定阵罗盘重排
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,6 +211,49 @@ impl TacticalSentinel {
                 };
                 self.active_alert = Some(alert.clone());
                 return Some(alert);
+            }
+        }
+
+        // 6. 野怪爆出转职纹章或前期越级 3/4 费奖励棋子 —— 实时定阵信号提醒
+        for it in board.all_available_items() {
+            if let Some(em_tr) = kb.emblem_trait_of_item(&it) {
+                let key = format!("pve_emblem:{it}");
+                if self.fired_keys.insert(key) {
+                    let alert = PivotAlert {
+                        kind: PivotTriggerKind::PvELootCompDirection,
+                        title: format!("🎁 爆出转职纹章【{it}】· 定阵罗盘已置顶【{em_tr}】"),
+                        detail: format!(
+                            "检出专属纹章【{it}】，实时定阵罗盘已自动锚定【{em_tr}】高阶主线，查看 HUD 了解直合神装与留牌清单"
+                        ),
+                        stage_tag: board.stage.clone(),
+                    };
+                    self.active_alert = Some(alert.clone());
+                    return Some(alert);
+                }
+            }
+        }
+        if board.stage.as_str() <= "2-7" {
+            for orb_u in &board.orb_reward_units {
+                if let Some(ch) = kb.get_champion(orb_u)
+                    && ch.cost >= 3
+                {
+                    let key = format!("pve_orb_unit:{}", ch.name);
+                    if self.fired_keys.insert(key) {
+                        let alert = PivotAlert {
+                            kind: PivotTriggerKind::PvELootCompDirection,
+                            title: format!("🎁 野怪越级爆卡 · {}费【{}】", ch.cost, ch.name),
+                            detail: format!(
+                                "野怪掉落 {}费核心【{}】({})，实时定阵罗盘已结合手头散件刷新本局主推路线",
+                                ch.cost,
+                                ch.name,
+                                ch.traits.join("/")
+                            ),
+                            stage_tag: board.stage.clone(),
+                        };
+                        self.active_alert = Some(alert.clone());
+                        return Some(alert);
+                    }
+                }
             }
         }
 

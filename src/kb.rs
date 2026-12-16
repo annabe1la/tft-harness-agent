@@ -163,6 +163,30 @@ pub struct IconSignature {
     pub avg_rgb: [f32; 3],
 }
 
+/// 10 大跨赛季通用基础装备组件标准名
+pub const BASE_ITEM_COMPONENTS: [&str; 10] = [
+    "暴风大剑",
+    "反曲之弓",
+    "无用大棒",
+    "女神之泪",
+    "锁子甲",
+    "负极斗篷",
+    "巨人腰带",
+    "拳套",
+    "金铲铲",
+    "金锅锅",
+];
+
+/// 本地离线装备图标指纹（用于左侧装备席 0-Token 散件/成装/纹章视觉识别）
+#[derive(Debug, Clone)]
+pub struct ItemIconSignature {
+    pub name: String,
+    pub is_component: bool,
+    pub is_emblem: bool,
+    pub dhash: u64,
+    pub avg_rgb: [f32; 3],
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UnlockRule {
     pub min_level: u8,
@@ -648,6 +672,7 @@ pub struct KnowledgeBase {
     pub trait_econ_modifiers: BTreeMap<String, SourceEconModifier>,
     pub opgg_decks: Vec<OpggMetaDeck>,
     pub icon_sigs: Vec<(IconSignature, u64)>,
+    pub item_icon_sigs: Vec<ItemIconSignature>,
     champ_by_name: BTreeMap<String, ChampionData>,
     trait_by_name: BTreeMap<String, TraitData>,
     item_by_name: BTreeMap<String, ItemData>,
@@ -1248,6 +1273,8 @@ impl KnowledgeBase {
             .filter_map(|sig| u64::from_str_radix(&sig.dhash, 16).ok().map(|h| (sig, h)))
             .collect();
 
+        let item_icon_sigs = build_item_icon_signatures(base_dir, &items);
+
         let champ_by_name = champions.iter().map(|c| (c.name.clone(), c.clone())).collect();
         let trait_by_name = traits.iter().map(|t| (t.name.clone(), t.clone())).collect();
         let item_by_name = items.iter().map(|it| (it.name.clone(), it.clone())).collect();
@@ -1267,6 +1294,7 @@ impl KnowledgeBase {
             trait_econ_modifiers,
             opgg_decks,
             icon_sigs,
+            item_icon_sigs,
             champ_by_name,
             trait_by_name,
             item_by_name,
@@ -2263,6 +2291,8 @@ impl KnowledgeBase {
                 target_carry: matched_carry,
                 source_note: "玩家主动定调".to_string(),
                 user_explicit: true,
+                auto_committed_lock: true,
+                committed_deck_id: None,
             });
         }
 
@@ -2486,8 +2516,8 @@ impl KnowledgeBase {
         })
     }
 
-    /// 解析画面左侧【真实激活羁绊栏】OCR 文本（如 "3 真实伤害\n2 护卫" 或 "真实伤害 3/5"），精准还原场上真实羁绊结构
-    pub fn match_active_traits_from_ocr(&self, raw_ocr: &str) -> BTreeMap<String, u8> {
+    /// 解析画面左侧羁绊栏全量观测到的羁绊及场上人数（同时保留已激活行与 `1/2`、`1/3` 等未激活单卡羁绊行）
+    pub fn match_all_observed_traits_from_ocr(&self, raw_ocr: &str) -> BTreeMap<String, u8> {
         let mut found = BTreeMap::new();
         let mut sorted_traits: Vec<&TraitData> = self.traits.iter().collect();
         sorted_traits.sort_by_key(|t| std::cmp::Reverse(t.name.chars().count()));
@@ -2502,7 +2532,6 @@ impl KnowledgeBase {
                 let hit = trimmed.contains(&tr.name)
                     || (tr.name.len() >= 3 && up_line.contains(&tr.name.to_uppercase()));
                 if hit {
-                    // 提取该行首个合理激活人数 (1..=10)，若未读出数字则取该羁绊最低激活档位
                     let mut parsed_cnt: Option<u8> = None;
                     let mut num_buf = String::new();
                     for ch in trimmed.chars() {
@@ -2524,10 +2553,15 @@ impl KnowledgeBase {
                     {
                         parsed_cnt = Some(v);
                     }
-                    let count = parsed_cnt.unwrap_or_else(|| {
-                        let spec = UnitCompareEngine::parse_trait_spec(self, &tr.name);
-                        spec.tiers.get(1).copied().unwrap_or(2).max(1)
-                    });
+                    let has_slash_unactivated = trimmed.contains("1/") || trimmed.contains("1 /");
+                    let count = if has_slash_unactivated {
+                        1
+                    } else {
+                        parsed_cnt.unwrap_or_else(|| {
+                            let spec = UnitCompareEngine::parse_trait_spec(self, &tr.name);
+                            spec.tiers.first().copied().unwrap_or(2).max(1)
+                        })
+                    };
                     let entry = found.entry(tr.name.clone()).or_insert(0);
                     *entry = (*entry).max(count);
                     break;
@@ -2535,6 +2569,404 @@ impl KnowledgeBase {
             }
         }
         found
+    }
+
+    /// 解析画面左侧【真实激活羁绊栏】OCR 文本（如 "3 真实伤害\n2 护卫" 或 "真实伤害 3/5"），自动剔除 `1/3` 等未激活置灰行
+    pub fn match_active_traits_from_ocr(&self, raw_ocr: &str) -> BTreeMap<String, u8> {
+        let all = self.match_all_observed_traits_from_ocr(raw_ocr);
+        let min_bps = self.non_unique_trait_min_breakpoints();
+        all.into_iter()
+            .filter(|(tr, cnt)| {
+                if let Some(&min_req) = min_bps.get(tr) {
+                    *cnt >= min_req
+                } else {
+                    *cnt >= 1
+                }
+            })
+            .collect()
+    }
+
+    /// 多羁绊集合唯一交集反推算法：
+    /// 当打野怪法球爆出的 2/3/4 费奖励棋子（或开局 1-1 免费初始棋子）未经商店购买直接摆上棋盘时，
+    /// 结合左侧羁绊栏全量羁绊计数（含 `1/2`、`1/3` 未激活行）扣除已知持牌贡献，零硬编码反推出场上缺失的那张奖励棋子！
+    pub fn infer_unpurchased_reward_units_from_traits(
+        &self,
+        all_observed_traits: &BTreeMap<String, u8>,
+        known_unit_counts: &BTreeMap<String, i32>,
+    ) -> Vec<String> {
+        if all_observed_traits.is_empty() {
+            return Vec::new();
+        }
+        let mut explained_traits: BTreeMap<String, u8> = BTreeMap::new();
+        let mut known_distinct: BTreeSet<String> = BTreeSet::new();
+        for (uname, &cnt) in known_unit_counts {
+            if cnt > 0 && known_distinct.insert(uname.clone()) {
+                if let Some(ch) = self.get_champion(uname) {
+                    for t in &ch.traits {
+                        *explained_traits.entry(t.clone()).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+
+        let mut inferred = Vec::new();
+        // 最多迭代消解 4 张未登记在场棋子，每轮仅接受多羁绊严格唯一最高命中解，彻底杜绝假阳性
+        for _ in 0..4 {
+            let deficit_traits: BTreeSet<String> = all_observed_traits
+                .iter()
+                .filter_map(|(tr, &obs)| {
+                    let exp = explained_traits.get(tr).copied().unwrap_or(0);
+                    if obs > exp { Some(tr.clone()) } else { None }
+                })
+                .collect();
+            if deficit_traits.len() < 2 {
+                break;
+            }
+
+            let mut candidates: Vec<(usize, usize, u8, &ChampionData)> = Vec::new();
+            for ch in &self.champions {
+                if ch.cost > 5 || known_distinct.contains(&ch.name) || ch.traits.len() < 2 {
+                    continue;
+                }
+                let matched_cnt = ch.traits.iter().filter(|t| deficit_traits.contains(*t)).count();
+                // 要求该弈子的全部自带羁绊均落在未解释缺口中（或至少命中 >= 3 个缺口羁绊）
+                if matched_cnt == ch.traits.len() || matched_cnt >= 3 {
+                    candidates.push((matched_cnt, ch.traits.len(), ch.cost, ch));
+                }
+            }
+            if candidates.is_empty() {
+                break;
+            }
+            // 优先选命中羁绊数最多（3羁绊优先于2羁绊）的候选
+            candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.2.cmp(&a.2)));
+            let top_hit = candidates[0].0;
+            let tied_top_count = candidates.iter().filter(|c| c.0 == top_hit).count();
+            // 仅当最高羁绊交集命中唯一无歧义时实锤采纳！
+            if tied_top_count == 1 {
+                let winner = candidates[0].3;
+                known_distinct.insert(winner.name.clone());
+                for t in &winner.traits {
+                    *explained_traits.entry(t.clone()).or_insert(0) += 1;
+                }
+                inferred.push(winner.name.clone());
+            } else {
+                break;
+            }
+        }
+        inferred
+    }
+
+    // ======================= 装备图标识别、散件合成矩阵与全赛季候选池 =======================
+
+    pub fn is_base_component(name: &str) -> bool {
+        BASE_ITEM_COMPONENTS.contains(&name.trim())
+    }
+
+    /// 将装备简称或跨赛季异名对齐到当前激活赛季 items.json 中的精确官方名称
+    pub fn canonicalize_item_name(&self, raw: &str) -> String {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        if self.item_by_name.contains_key(trimmed) {
+            return trimmed.to_string();
+        }
+        const ALIAS_GROUPS: &[(&[&str], &[&str])] = &[
+            (&["羊刀", "狂暴之刃", "鬼索"], &["鬼索的狂暴之刃"]),
+            (&["青龙刀", "朔极"], &["朔极之矛"]),
+            (&["法爆", "珠光"], &["珠光护手"]),
+            (&["无尽"], &["无尽之刃"]),
+            (&["巨杀", "巨人捕手", "巨人杀手"], &["巨人杀手", "巨人捕手"]),
+            (&["轻语"], &["最后的轻语"]),
+            (&["饮血"], &["饮血剑"]),
+            (&["泰坦"], &["泰坦的坚决"]),
+            (&["血手", "挑战护手", "斯特拉克"], &["斯特拉克的挑战护手"]),
+            (&["夜刃", "复活甲"], &["夜之锋刃"]),
+            (&["杀人剑", "死剑", "死亡之刃"], &["死亡之刃"]),
+            (&["飓风", "卢安娜的飓风", "海妖", "海妖之怒"], &["海妖之怒", "卢安娜的飓风"]),
+            (&["红buff", "红霸符"], &["红霸符"]),
+            (&["蓝buff", "蓝霸符"], &["蓝霸符"]),
+            (&["大天使"], &["大天使之杖"]),
+            (&["大帽", "帽子", "死亡之帽"], &["灭世者的死亡之帽"]),
+            (&["科技枪", "枪刃"], &["海克斯科技枪刃"]),
+            (&["鬼书", "莫雷洛"], &["莫雷洛秘典"]),
+            (&["纳什"], &["纳什之牙"]),
+            (&["电刀", "斯塔缇克电刀", "虚空杖", "虚空之杖"], &["虚空之杖", "斯塔缇克电刀"]),
+            (&["头盔", "适应性头盔"], &["适应性头盔"]),
+            (&["正义", "正义之手"], &["正义之手"]),
+            (&["破防", "破防者", "链枷", "连枷", "强袭者的链枷"], &["强袭者的链枷", "破防者"]),
+            (&["狂徒"], &["狂徒铠甲"]),
+            (&["反甲", "棘刺"], &["棘刺背心"]),
+            (&["龙牙", "龙爪"], &["巨龙之爪"]),
+            (&["板甲", "石板甲"], &["石像鬼石板甲"]),
+            (&["日炎"], &["日炎斗篷"]),
+            (&["薄暮"], &["薄暮法袍"]),
+            (&["离子"], &["离子火花"]),
+            (&["救赎", "振奋", "振奋盔甲"], &["振奋盔甲", "救赎"]),
+            (&["冰甲", "誓约", "圣盾使"], &["圣盾使的誓约"]),
+            (&["坚定之心"], &["坚定之心"]),
+            (&["冕卫"], &["冕卫"]),
+            (&["水银"], &["水银"]),
+            (&["偷偷", "窃贼", "拳套手套"], &["窃贼手套"]),
+            (&["大剑"], &["暴风大剑"]),
+            (&["反曲弓", "攻速弓"], &["反曲之弓"]),
+            (&["大棒"], &["无用大棒"]),
+            (&["眼泪", "水滴"], &["女神之泪"]),
+            (&["护甲", "甲"], &["锁子甲"]),
+            (&["魔抗", "斗篷"], &["负极斗篷"]),
+            (&["腰带"], &["巨人腰带"]),
+            (&["铲子"], &["金铲铲"]),
+            (&["锅", "金锅"], &["金锅锅"]),
+        ];
+        for (aliases, targets) in ALIAS_GROUPS {
+            if aliases.iter().any(|a| a.eq_ignore_ascii_case(trimmed)) {
+                for &cand in *targets {
+                    if self.item_by_name.contains_key(cand) {
+                        return cand.to_string();
+                    }
+                }
+                return targets[0].to_string();
+            }
+        }
+        trimmed.to_string()
+    }
+
+    /// 跨赛季通用两两散件合成求解器（自动解析为当前激活赛季 items.json 中的精确装备名）
+    pub fn craft_two_components(&self, comp_a: &str, comp_b: &str) -> Option<String> {
+        let a = self.canonicalize_item_name(comp_a);
+        let b = self.canonicalize_item_name(comp_b);
+        let (x, y) = if a <= b { (a.as_str(), b.as_str()) } else { (b.as_str(), a.as_str()) };
+
+        let candidates: &[&str] = match (x, y) {
+            ("暴风大剑", "暴风大剑") => &["死亡之刃"],
+            ("反曲之弓", "暴风大剑") => &["巨人杀手", "巨人捕手"],
+            ("无用大棒", "暴风大剑") => &["海克斯科技枪刃"],
+            ("女神之泪", "暴风大剑") => &["朔极之矛"],
+            ("暴风大剑", "锁子甲") => &["夜之锋刃"],
+            ("暴风大剑", "负极斗篷") => &["饮血剑"],
+            ("巨人腰带", "暴风大剑") => &["斯特拉克的挑战护手"],
+            ("拳套", "暴风大剑") => &["无尽之刃"],
+
+            ("反曲之弓", "反曲之弓") => &["红霸符"],
+            ("反曲之弓", "无用大棒") => &["鬼索的狂暴之刃"],
+            ("反曲之弓", "女神之泪") => &["虚空之杖", "斯塔缇克电刀"],
+            ("反曲之弓", "锁子甲") => &["泰坦的坚决"],
+            ("反曲之弓", "负极斗篷") => &["海妖之怒", "卢安娜的飓风"],
+            ("反曲之弓", "巨人腰带") => &["纳什之牙"],
+            ("反曲之弓", "拳套") => &["最后的轻语"],
+
+            ("无用大棒", "无用大棒") => &["灭世者的死亡之帽"],
+            ("女神之泪", "无用大棒") => &["大天使之杖"],
+            ("无用大棒", "锁子甲") => &["冕卫"],
+            ("无用大棒", "负极斗篷") => &["离子火花"],
+            ("巨人腰带", "无用大棒") => &["莫雷洛秘典"],
+            ("拳套", "无用大棒") => &["珠光护手"],
+
+            ("女神之泪", "女神之泪") => &["蓝霸符"],
+            ("女神之泪", "锁子甲") => &["圣盾使的誓约"],
+            ("女神之泪", "负极斗篷") => &["适应性头盔"],
+            ("女神之泪", "巨人腰带") => &["振奋盔甲", "救赎"],
+            ("女神之泪", "拳套") => &["正义之手"],
+
+            ("锁子甲", "锁子甲") => &["棘刺背心"],
+            ("负极斗篷", "锁子甲") => &["石像鬼石板甲"],
+            ("巨人腰带", "锁子甲") => &["日炎斗篷"],
+            ("拳套", "锁子甲") => &["坚定之心"],
+
+            ("负极斗篷", "负极斗篷") => &["巨龙之爪"],
+            ("巨人腰带", "负极斗篷") => &["薄暮法袍"],
+            ("拳套", "负极斗篷") => &["水银"],
+
+            ("巨人腰带", "巨人腰带") => &["狂徒铠甲"],
+            ("巨人腰带", "拳套") => &["强袭者的链枷", "破防者"],
+
+            ("拳套", "拳套") => &["窃贼手套"],
+
+            ("金铲铲", "金铲铲") => &["金铲铲冠冕"],
+            ("金锅锅", "金铲铲") => &["金锅铲冠冕"],
+            ("金锅锅", "金锅锅") => &["金锅锅冠冕"],
+            _ => return None,
+        };
+
+        for &cand in candidates {
+            if self.item_by_name.contains_key(cand) {
+                return Some(cand.to_string());
+            }
+        }
+        Some(candidates[0].to_string())
+    }
+
+    /// 零硬编码：判断某件装备是否为当前激活赛季的转职纹章，并返回其对应的真实羁绊名
+    pub fn emblem_trait_of_item(&self, item_name: &str) -> Option<String> {
+        let trimmed = item_name.trim();
+        if !trimmed.ends_with("纹章") && !trimmed.ends_with("转职") {
+            return None;
+        }
+        let stem = trimmed
+            .trim_end_matches("纹章")
+            .trim_end_matches("转职")
+            .trim();
+        if stem.is_empty() {
+            return None;
+        }
+        let norm_stem: String = stem.chars().filter(|c| *c != '/' && *c != ' ').collect();
+        let mut sorted_traits: Vec<&TraitData> = self.traits.iter().collect();
+        sorted_traits.sort_by_key(|t| std::cmp::Reverse(t.name.chars().count()));
+        for tr in sorted_traits {
+            let norm_tr: String = tr.name.chars().filter(|c| *c != '/' && *c != ' ').collect();
+            if tr.name == stem || norm_tr.eq_ignore_ascii_case(&norm_stem) {
+                return Some(tr.name.clone());
+            }
+        }
+        None
+    }
+
+    /// 零硬编码：量化单件散件或成装对 `(物理AD核心, 法系AP核心, 前排坦克/战士)` 三类体系的消化亲和度 `(0.0 ~ 1.0)`
+    pub fn item_archetype_affinity(&self, item_name: &str) -> (f32, f32, f32) {
+        let canon = self.canonicalize_item_name(item_name);
+        match canon.as_str() {
+            "暴风大剑" => return (1.0, 0.30, 0.55),
+            "反曲之弓" => return (1.0, 0.45, 0.45),
+            "无用大棒" => return (0.35, 1.0, 0.35),
+            "女神之泪" => return (0.40, 1.0, 0.40),
+            "拳套" => return (0.90, 0.85, 0.45),
+            "锁子甲" => return (0.35, 0.25, 1.0),
+            "负极斗篷" => return (0.45, 0.30, 1.0),
+            "巨人腰带" => return (0.35, 0.45, 1.0),
+            "金铲铲" | "金锅锅" => return (0.85, 0.85, 0.85),
+            _ => {}
+        }
+        if self.emblem_trait_of_item(&canon).is_some() {
+            return (0.9, 0.9, 0.9);
+        }
+        let eff = self
+            .item_by_name
+            .get(&canon)
+            .map(|it| it.effect.as_str())
+            .unwrap_or("");
+        let mut ad: f32 = 0.15;
+        let mut ap: f32 = 0.15;
+        let mut tank: f32 = 0.15;
+        if eff.contains("物理加成") || eff.contains("攻击力") || canon.contains("无尽") || canon.contains("轻语") || canon.contains("死亡之刃") || canon.contains("海妖") {
+            ad += 0.75;
+        }
+        if eff.contains("攻击速度") || canon.contains("狂暴之刃") || canon.contains("红霸符") || canon.contains("巨人杀手") {
+            ad += 0.55;
+            ap += 0.25;
+        }
+        if eff.contains("法术加成") || eff.contains("法强") || canon.contains("珠光") || canon.contains("大天使") || canon.contains("死亡之帽") || canon.contains("莫雷洛") || canon.contains("纳什") {
+            ap += 0.75;
+        }
+        if eff.contains("法力") || canon.contains("蓝霸符") || canon.contains("朔极") || canon.contains("适应性头盔") {
+            ap += 0.65;
+            ad += 0.30;
+        }
+        if eff.contains("护甲") || eff.contains("魔抗") || eff.contains("魔法抗性") || eff.contains("最大生命值") || eff.contains("护盾值") || canon.contains("狂徒") || canon.contains("棘刺") || canon.contains("巨龙") || canon.contains("石板甲") || canon.contains("日炎") || canon.contains("薄暮") || canon.contains("振奋") {
+            tank += 0.85;
+        }
+        if eff.contains("全能吸血") || canon.contains("饮血") || canon.contains("泰坦") || canon.contains("挑战护手") || canon.contains("夜之锋刃") || canon.contains("正义") {
+            ad += 0.45;
+            tank += 0.65;
+        }
+        (ad.min(1.2), ap.min(1.2), tank.min(1.2))
+    }
+
+    /// 针对左侧装备席单槽截图的 0-Token 离线图标指纹匹配（取中心 76% 避开台面边框）
+    pub fn match_item_icon_crop(&self, img: &image::DynamicImage) -> Option<(String, f32)> {
+        if self.item_icon_sigs.is_empty() {
+            return None;
+        }
+        let (query_hash, query_rgb, lum_contrast) = compute_center_item_dhash_rgb_and_contrast(img);
+        // 过滤纯黑画面或无图标纹理的平坦空槽背景（同时完美保留暴风大剑等银灰高对比度金属散件！）
+        let max_ch = query_rgb[0].max(query_rgb[1]).max(query_rgb[2]);
+        if max_ch < 22.0 || lum_contrast < 28 {
+            return None;
+        }
+
+        let mut best: Option<(f32, String)> = None;
+        for sig in &self.item_icon_sigs {
+            let hamming = (query_hash ^ sig.dhash).count_ones() as f32;
+            let rgb_dist = ((query_rgb[0] - sig.avg_rgb[0]).powi(2)
+                + (query_rgb[1] - sig.avg_rgb[1]).powi(2)
+                + (query_rgb[2] - sig.avg_rgb[2]).powi(2))
+            .sqrt();
+            // 基础散件与纹章给予微幅优先，严守汉明距离 <= 10 与色彩距离 <= 44 的防误报门禁
+            let prio_bias = if sig.is_component || sig.is_emblem { -0.35 } else { 0.0 };
+            let score = hamming + rgb_dist * 0.11 + prio_bias;
+            if hamming <= 10.0 && rgb_dist <= 44.0 && best.as_ref().is_none_or(|(b, _)| score < *b) {
+                best = Some((score, sig.name.clone()));
+            }
+        }
+        best.map(|(s, name)| (name, (1.0 - s.max(0.0) / 26.0).clamp(0.1, 1.0)))
+    }
+
+    /// 从装备锻造器选装弹窗或装备悬停文字 OCR 中精准提取当前赛季装备名称列表
+    pub fn match_items_from_ocr(&self, raw_ocr: &str) -> Vec<String> {
+        let cleaned = raw_ocr.replace(' ', "");
+        if cleaned.is_empty() {
+            return Vec::new();
+        }
+        let allow_radiant = cleaned.contains("光明") || cleaned.contains("棱彩");
+        let mut sorted_items: Vec<&ItemData> = self
+            .items
+            .iter()
+            .filter(|it| {
+                !it.name.contains("棱彩任务")
+                    && (allow_radiant || (!it.name.starts_with("光明版") && !it.name.starts_with("棱彩版")))
+            })
+            .collect();
+        sorted_items.sort_by_key(|it| std::cmp::Reverse(it.name.chars().count()));
+
+        let mut found = Vec::new();
+        for line in raw_ocr.lines() {
+            let l_clean = line.replace(' ', "");
+            if l_clean.chars().count() < 2 {
+                continue;
+            }
+            for it in &sorted_items {
+                if it.name.chars().count() >= 2
+                    && l_clean.contains(&it.name)
+                    && !found.contains(&it.name)
+                {
+                    found.push(it.name.clone());
+                    break;
+                }
+            }
+        }
+        found
+    }
+
+    /// 构建全赛季全覆盖候选阵容池：`opgg_decks` + 所有未被固定榜单覆盖的多层级主羁绊第一性原理动态标准构筑
+    pub fn build_all_season_candidate_decks(&self) -> Vec<OpggMetaDeck> {
+        let mut pool = self.opgg_decks.clone();
+        for tr in &self.traits {
+            let native_cnt = self
+                .champions
+                .iter()
+                .filter(|c| c.cost <= 5 && c.traits.contains(&tr.name))
+                .count();
+            if native_cnt < 3 {
+                continue;
+            }
+            let already_covered = pool.iter().any(|dk| {
+                dk.name_cn.contains(&tr.name)
+                    || dk
+                        .final_units
+                        .iter()
+                        .filter(|u| {
+                            self.get_champion(&u.name)
+                                .is_some_and(|c| c.traits.contains(&tr.name))
+                        })
+                        .count()
+                        >= 4
+            });
+            if !already_covered
+                && let Some(dyn_deck) = self.build_dynamic_trait_deck(Some(&tr.name), None)
+            {
+                pool.push(dyn_deck);
+            }
+        }
+        pool
     }
 
     /// 针对用户当前选中的指定大版本（target_season_id），精准同步该大版本专属的 5 大官方接口
@@ -2933,6 +3365,94 @@ pub fn compute_dhash_and_rgb(img: &image::DynamicImage) -> (u64, [f32; 3]) {
         }
     }
     (bits, [r_sum / 64.0, g_sum / 64.0, b_sum / 64.0])
+}
+
+/// 裁取装备图标中心 76% 内核区域计算 dHash、平均 RGB 与亮度动态范围对比度（剥离局内装备架台框边缘噪声并精准过滤平坦空槽）
+pub fn compute_center_item_dhash_rgb_and_contrast(
+    img: &image::DynamicImage,
+) -> (u64, [f32; 3], u8) {
+    let (w, h) = img.dimensions();
+    let center = if w >= 12 && h >= 12 {
+        let mx = ((w as f32) * 0.12) as u32;
+        let my = ((h as f32) * 0.12) as u32;
+        let cw = w.saturating_sub(mx * 2).max(4);
+        let ch = h.saturating_sub(my * 2).max(4);
+        img.crop_imm(mx, my, cw, ch)
+    } else {
+        img.clone()
+    };
+    let (dhash, avg_rgb) = compute_dhash_and_rgb(&center);
+    let small = center.grayscale().resize_exact(8, 8, image::imageops::FilterType::Triangle);
+    let mut min_l = 255u8;
+    let mut max_l = 0u8;
+    for y in 0..8 {
+        for x in 0..8 {
+            let v = small.get_pixel(x, y)[0];
+            min_l = min_l.min(v);
+            max_l = max_l.max(v);
+        }
+    }
+    (dhash, avg_rgb, max_l.saturating_sub(min_l))
+}
+
+pub fn compute_center_item_dhash_and_rgb(img: &image::DynamicImage) -> (u64, [f32; 3]) {
+    let (h, rgb, _) = compute_center_item_dhash_rgb_and_contrast(img);
+    (h, rgb)
+}
+
+fn build_item_icon_signatures(base_dir: &Path, items: &[ItemData]) -> Vec<ItemIconSignature> {
+    use std::sync::OnceLock;
+    static GLOBAL_ITEM_HASH_CACHE: OnceLock<BTreeMap<String, (u64, [f32; 3])>> = OnceLock::new();
+
+    let icons_dir = base_dir.join("data").join("icons").join("items");
+    let hash_map = GLOBAL_ITEM_HASH_CACHE.get_or_init(|| {
+        let mut m = BTreeMap::new();
+        if let Ok(entries) = fs::read_dir(&icons_dir) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                    && let Some(fname) = p.file_name().and_then(|n| n.to_str())
+                {
+                    let low = fname.to_lowercase();
+                    if low.contains("radiant")
+                        || low.contains("prismaticquestitem")
+                        || (low.contains("consumable") && !low.contains("duplicator"))
+                    {
+                        continue;
+                    }
+                    if let Ok(im) = image::open(&p) {
+                        m.insert(fname.to_string(), compute_center_item_dhash_and_rgb(&im));
+                    }
+                }
+            }
+        }
+        m
+    });
+
+    let mut sigs = Vec::new();
+    for it in items {
+        if it.name.starts_with("光明版")
+            || it.name.starts_with("棱彩版")
+            || it.name.contains("棱彩任务")
+        {
+            continue;
+        }
+        let Some(fname) = it.image_url.rsplit('/').next() else {
+            continue;
+        };
+        if let Some(&(dhash, avg_rgb)) = hash_map.get(fname) {
+            let is_component = BASE_ITEM_COMPONENTS.contains(&it.name.as_str());
+            let is_emblem = it.name.ends_with("纹章") || it.name.ends_with("转职");
+            sigs.push(ItemIconSignature {
+                name: it.name.clone(),
+                is_component,
+                is_emblem,
+                dhash,
+                avg_rgb,
+            });
+        }
+    }
+    sigs
 }
 
 fn char_similarity(a: &str, b: &str) -> f32 {

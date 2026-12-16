@@ -59,6 +59,10 @@ pub const ROI_COMBAT_RECAP_AVATARS: NormRect = NormRect(0.895, 0.210, 0.948, 0.7
 pub const ROI_ENEMY_RECAP_AVATARS: NormRect = NormRect(0.942, 0.210, 0.992, 0.780);
 /// 海克斯强化符文三选一中央弹窗标题区域
 pub const ROI_AUGMENT_CARDS: NormRect = NormRect(0.160, 0.220, 0.840, 0.480);
+/// 左侧纵向 10 槽悬浮装备席区域（0-Token 扫描野怪爆出的基础散件、成装、金铲铲/金锅锅与转职纹章）
+pub const ROI_ITEM_RACK: NormRect = NormRect(0.002, 0.215, 0.048, 0.785);
+/// 中央装备锻造器三选一 / 四选一选装弹窗区域
+pub const ROI_ITEM_ANVIL: NormRect = NormRect(0.175, 0.220, 0.825, 0.540);
 
 pub const ATLAS_SLOT_STRIDE: u32 = 96;
 pub const ATLAS_SLOT_COUNT: usize = 12;
@@ -850,18 +854,25 @@ impl VisionPipeline {
             };
         }
 
-        // 局内硬特征门禁：必须检出顶部合法阶段号 X-Y，或底部商店检出合法英雄卡（或海克斯阶段选择）
+        // 局内硬特征门禁：必须检出顶部合法阶段号 X-Y，或底部商店检出合法英雄卡（或海克斯/装备锻造器阶段选择）
+        let has_shop_cards = !detected_shop.is_empty();
         let is_aug_hint = matches!(parsed_stage.as_deref(), Some("2-1" | "3-2" | "4-2"));
-        let detected_augment_choices = if is_aug_hint || (parsed_stage.is_some() && detected_shop.is_empty()) {
+        let detected_augment_choices = if is_aug_hint || (parsed_stage.is_some() && !has_shop_cards) {
             Self::detect_augment_choices(base_dir, kb, img)
+        } else {
+            Vec::new()
+        };
+        let detected_anvil_items = if !has_shop_cards && detected_augment_choices.is_empty() && parsed_stage.is_some() {
+            Self::detect_anvil_item_choices(base_dir, kb, img)
         } else {
             Vec::new()
         };
 
         let is_in_game = parsed_stage.is_some()
             || detected_shop.len() >= 2
-            || (!detected_shop.is_empty() && (parsed_gold.is_some() || parsed_level.is_some()))
-            || !detected_augment_choices.is_empty();
+            || (has_shop_cards && (parsed_gold.is_some() || parsed_level.is_some()))
+            || !detected_augment_choices.is_empty()
+            || detected_anvil_items.len() >= 2;
 
         if !is_in_game {
             return MainVisionExtract {
@@ -1035,7 +1046,7 @@ impl VisionPipeline {
             board.shop_cards = detected_shop;
         }
 
-        // 左侧官方局内【真实激活羁绊栏】识别（仅在我方自身视角、非切看对手棋盘时更新我方真实羁绊；彻底根除旧版把右侧小小英雄头像误匹配为假棋子的 Bug！）
+        // 左侧官方局内【真实激活羁绊栏 + 未激活 1/N 单卡羁绊 + 左侧装备席 + 野怪奖励卡双通道】识别（仅在我方自身视角生效）
         if current_fought_opponent.is_none() {
             let trait_crop = ROI_TRAITS.crop(img);
             let (tw, th) = trait_crop.dimensions();
@@ -1043,6 +1054,10 @@ impl VisionPipeline {
                 let enlarged_traits =
                     trait_crop.resize(tw * 2, th * 2, image::imageops::FilterType::Triangle);
                 if let Some(raw_tr_txt) = Self::ocr_crop(base_dir, &enlarged_traits) {
+                    let all_obs = kb.match_all_observed_traits_from_ocr(&raw_tr_txt);
+                    if !all_obs.is_empty() {
+                        board.all_observed_traits = all_obs;
+                    }
                     let real_traits = kb.match_active_traits_from_ocr(&raw_tr_txt);
                     if !real_traits.is_empty() {
                         let tr_summary: Vec<String> = real_traits
@@ -1053,7 +1068,77 @@ impl VisionPipeline {
                         notes.push(format!("羁绊: {}", tr_summary.join("/")));
                         board.active_traits = real_traits;
                     }
+                    // 通道 A：多羁绊唯一交集反推未经商店购买的野怪法球奖励棋子 / 开局初始棋子
+                    let known_now = board.owned_unit_copies();
+                    let inferred_rewards = kb
+                        .infer_unpurchased_reward_units_from_traits(&board.all_observed_traits, &known_now);
+                    if !inferred_rewards.is_empty() {
+                        let mut newly_added = Vec::new();
+                        for ru in inferred_rewards {
+                            if !board.orb_reward_units.contains(&ru) {
+                                if kb.unit_econ_modifiers.contains_key(&ru)
+                                    && !board.active_econ_units.contains(&ru)
+                                {
+                                    board.active_econ_units.push(ru.clone());
+                                }
+                                newly_added.push(ru.clone());
+                                board.orb_reward_units.push(ru);
+                            }
+                        }
+                        if !newly_added.is_empty() {
+                            notes.push(format!("🎁野怪爆卡/在场: {}", newly_added.join("/")));
+                        }
+                    }
                 }
+            }
+
+            // 通道 B：当右侧切至【战斗伤害统计栏】（此时无玩家血量侧栏）时，扫描我方参战 2D 头像并与左侧已观测羁绊交叉核验（0 假阳性）
+            if sidebar_players.is_empty() && !board.all_observed_traits.is_empty() {
+                let my_recap =
+                    Self::scan_avatar_column_with_stars(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
+                let mut verified_allies = Vec::new();
+                for (uname, star) in my_recap {
+                    if let Some(ch) = kb.get_champion(&uname)
+                        && ch.traits.iter().any(|t| board.all_observed_traits.contains_key(t))
+                    {
+                        if !board.orb_reward_units.contains(&uname)
+                            && !board.tracked_purchased_units.contains_key(&uname)
+                        {
+                            board.orb_reward_units.push(uname.clone());
+                        }
+                        let zone = if ch.range <= 2 {
+                            BoardCellZone::FrontCenter
+                        } else {
+                            BoardCellZone::BackRight
+                        };
+                        verified_allies.push(UnitInstance::new(uname, star, zone));
+                    }
+                }
+                if !verified_allies.is_empty() {
+                    board.ally_units = verified_allies;
+                }
+            }
+
+            // 左侧装备席 0-Token 离线图标指纹扫描（捕获野怪掉落的散件、成装、金铲铲/金锅锅与转职纹章）
+            let rack_items = Self::scan_item_bench_zero_token(kb, img);
+            if !rack_items.is_empty() {
+                for it in &rack_items {
+                    if kb.item_econ_modifiers.contains_key(it)
+                        && !board.active_econ_items.contains(it)
+                    {
+                        board.active_econ_items.push(it.clone());
+                    }
+                }
+                let brief: Vec<String> = rack_items.iter().take(5).cloned().collect();
+                notes.push(format!("🎒装备席: {}", brief.join("+")));
+                board.item_bench = rack_items;
+            }
+
+            if !detected_anvil_items.is_empty() {
+                notes.push(format!("⚒️锻造器: {}", detected_anvil_items.join("/")));
+                board.pending_anvil_items = detected_anvil_items;
+            } else if has_shop_cards && !board.pending_anvil_items.is_empty() {
+                board.pending_anvil_items.clear();
             }
         }
 
@@ -1230,6 +1315,60 @@ impl VisionPipeline {
             matched.push("海克斯强化三选一".into());
         }
         matched
+    }
+
+    /// 嗅探当前画面是否弹出了野怪/海克斯【装备锻造器】三选一 / 四选一面板，提取候选装备列表
+    pub fn detect_anvil_item_choices(
+        base_dir: &Path,
+        kb: &KnowledgeBase,
+        img: &DynamicImage,
+    ) -> Vec<String> {
+        let Some(txt) = Self::ocr_crop(base_dir, &ROI_ITEM_ANVIL.crop(img)) else {
+            return Vec::new();
+        };
+        let found = kb.match_items_from_ocr(&txt);
+        if found.len() >= 2 {
+            found.into_iter().take(4).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// 0-Token 扫描屏幕左侧纵向 10 槽装备架（兼容散件、成装、金铲铲/金锅锅与转职纹章，支持不同槽位同名多件计数）
+    pub fn scan_item_bench_zero_token(kb: &KnowledgeBase, img: &DynamicImage) -> Vec<String> {
+        if kb.item_icon_sigs.is_empty() {
+            return Vec::new();
+        }
+        let rack = ROI_ITEM_RACK.crop(img);
+        let (rw, rh) = rack.dimensions();
+        if rw < 14 || rh < 80 {
+            return Vec::new();
+        }
+        let box_sz = ((rw as f32 * 0.78) as u32).clamp(14, 52).min(rw);
+        let x0 = (rw.saturating_sub(box_sz)) / 2;
+        let step_y = (box_sz * 3 / 5).max(8);
+
+        let mut raw_hits: Vec<(u32, f32, String)> = Vec::new();
+        let mut y = 0;
+        while y + box_sz <= rh {
+            let sub = rack.crop_imm(x0, y, box_sz, box_sz);
+            if let Some((iname, conf)) = kb.match_item_icon_crop(&sub)
+                && conf >= 0.66
+            {
+                // 纵向 NMS 非极大值抑制：同一个物理槽位（间距 < box_sz * 0.85）只保留置信度最高的那一帧；跨槽位允许同名散件（如两把大剑）并存！
+                if let Some(last) = raw_hits.last_mut()
+                    && y.saturating_sub(last.0) < (box_sz * 85 / 100).max(10)
+                {
+                    if conf > last.1 {
+                        *last = (y, conf, iname);
+                    }
+                } else {
+                    raw_hits.push((y, conf, iname));
+                }
+            }
+            y += step_y;
+        }
+        raw_hits.into_iter().take(10).map(|(_, _, n)| n).collect()
     }
 
     /// 单图扫描 WeGame 全场玩家阵容悬浮面板

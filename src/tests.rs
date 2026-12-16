@@ -5,7 +5,7 @@ use crate::economy::{ChaseStatus, ContestedAction, EconomyEngine};
 use crate::harness::HarnessEngine;
 use crate::kb::{KnowledgeBase, TraitData};
 use crate::matchmaking::MatchmakingTracker;
-use crate::meta_advisor::{MetaAdvisor, PrimaryGoalKind};
+use crate::meta_advisor::{CompCommitmentPhase, MetaAdvisor, PrimaryGoalKind};
 use crate::quest_solver::QuestSolver;
 use crate::self_learner::SelfLearner;
 use crate::sentinel::{PivotTriggerKind, TacticalSentinel};
@@ -1706,4 +1706,256 @@ fn test_player_damage_formula_dynamic_tolerance_lives_and_emergency_mode() {
         .evaluate_triggers(&kb, &bleed_board, &MatchmakingTracker::default(), &[])
         .expect("单轮被 8 只棋子满入 -15HP 应立即拉响生存警报");
     assert_eq!(alert.kind, PivotTriggerKind::LowHpSurvivalLine);
+}
+
+#[test]
+fn test_pve_loot_items_orb_reward_units_live_comp_direction_and_3_2_lock_convergence() {
+    let dir = project_dir();
+    let kb = KnowledgeBase::load(&dir);
+
+    // 1. 离线装备图标指纹库 & 散件两两合成与转职纹章零硬编码验证
+    assert!(
+        kb.item_icon_sigs.len() >= 40,
+        "本地装备离线图标指纹库应成功加载基础组件、成装与赛季纹章"
+    );
+    let sword_img = image::open(dir.join("data/icons/items/da_component_bfsword.png"))
+        .expect("本地应存在暴风大剑官方图标");
+    let (matched_sword, conf_sword) = kb
+        .match_item_icon_crop(&sword_img)
+        .expect("暴风大剑图标应 100% 命中离线指纹");
+    assert_eq!(matched_sword, "暴风大剑");
+    assert!(conf_sword >= 0.85);
+
+    for (fname, expected_cn) in [
+        ("da_component_recurvebow.png", "反曲之弓"),
+        ("da_component_needlesslylargerod.png", "无用大棒"),
+        ("da_component_tearofthegoddess.png", "女神之泪"),
+        ("da_component_chainvest.png", "锁子甲"),
+        ("da_component_negatroncloak.png", "负极斗篷"),
+        ("da_component_giantsbelt.png", "巨人腰带"),
+        ("da_component_sparringgloves.png", "拳套"),
+        ("da_component_spatula.png", "金铲铲"),
+        ("da_component_fryingpan.png", "金锅锅"),
+        ("da_truedamage19_emblem.png", "真实伤害纹章"),
+    ] {
+        let im = image::open(dir.join("data/icons/items").join(fname)).unwrap();
+        let (hit_name, _) = kb.match_item_icon_crop(&im).unwrap();
+        assert_eq!(hit_name, expected_cn);
+    }
+    let flat_empty_slot = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        36,
+        36,
+        image::Rgba([45, 52, 64, 255]),
+    ));
+    assert!(
+        kb.match_item_icon_crop(&flat_empty_slot).is_none(),
+        "平坦空装备槽背景绝不能产生误报"
+    );
+
+    assert_eq!(
+        kb.craft_two_components("暴风大剑", "负极斗篷").as_deref(),
+        Some("饮血剑")
+    );
+    assert_eq!(
+        kb.craft_two_components("反曲之弓", "无用大棒").as_deref(),
+        Some("鬼索的狂暴之刃")
+    );
+    assert_eq!(
+        kb.craft_two_components("无用大棒", "拳套").as_deref(),
+        Some("珠光护手")
+    );
+    assert_eq!(
+        kb.emblem_trait_of_item("真实伤害纹章").as_deref(),
+        Some("真实伤害")
+    );
+    // 验证普通装备【离子火花】绝不会被误判为【离子火花纹章】
+    assert_eq!(kb.emblem_trait_of_item("离子火花"), None);
+    assert!(kb.emblem_trait_of_item("离子火花纹章").is_some());
+
+    // 2. 左侧未激活 1/N 多羁绊唯一交集反推单张野怪奖励棋子验证
+    // 动态从当前赛季找一张拥有 3 个羁绊且该 3 羁绊组合在全库唯一的 3~4 费弈子，零赛季硬编码！
+    let unique_3trait_champ = kb
+        .champions
+        .iter()
+        .find(|c| {
+            (3..=4).contains(&c.cost)
+                && c.traits.len() == 3
+                && kb
+                    .champions
+                    .iter()
+                    .filter(|other| other.cost <= 5 && c.traits.iter().all(|t| other.traits.contains(t)))
+                    .count()
+                    == 1
+        })
+        .expect("当前赛季应存在拥有唯一 3 羁绊交集的 3~4 费弈子");
+
+    let simulated_left_ocr = unique_3trait_champ
+        .traits
+        .iter()
+        .map(|t| format!("1/3 {t}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let active_only = kb.match_active_traits_from_ocr(&simulated_left_ocr);
+    let all_obs = kb.match_all_observed_traits_from_ocr(&simulated_left_ocr);
+    assert!(
+        active_only.is_empty() || active_only.len() < all_obs.len(),
+        "未激活的 1/3 行不应全部混入已激活羁绊"
+    );
+    assert_eq!(all_obs.len(), 3);
+    let inferred_units =
+        kb.infer_unpurchased_reward_units_from_traits(&all_obs, &BTreeMap::new());
+    assert_eq!(
+        inferred_units,
+        vec![unique_3trait_champ.name.clone()],
+        "单张野怪法球奖励棋子摆上场后，通过左侧 1/N 未激活羁绊唯一交集必须精准反推出该棋子"
+    );
+
+    // 3. 1~2 阶段灵活看牌爆装实时定阵推荐：法系爆装+法系卡 vs 物理/真伤爆装+奖励卡
+    let ap_carry = kb
+        .champions
+        .iter()
+        .find(|c| c.cost == 4 && c.damage_type == "magic" && c.range >= 3)
+        .expect("应存在 4 费远程法系主 C");
+    let mut ap_board = BoardState::default();
+    ap_board.stage = "2-1".into();
+    ap_board.level = 4;
+    ap_board.gold = 12;
+    ap_board.item_bench = vec![
+        "女神之泪".into(),
+        "无用大棒".into(),
+        "女神之泪".into(),
+        "拳套".into(),
+    ];
+    ap_board.orb_reward_units = vec![ap_carry.name.clone()];
+    ap_board.shop_cards = ap_carry
+        .traits
+        .first()
+        .map(|tr| {
+            kb.champions
+                .iter()
+                .filter(|c| c.cost <= 2 && c.traits.contains(tr))
+                .take(2)
+                .map(|c| c.name.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    ap_board.pending_anvil_items = vec!["锁子甲".into(), "无用大棒".into(), "暴风大剑".into()];
+
+    let ap_bundle = HarnessEngine::build_instant_bundle(
+        &kb,
+        &ap_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        ap_bundle.meta_report.comp_direction.phase,
+        CompCommitmentPhase::EarlyFlexScouting,
+        "2-1 普通开局应保持灵活看牌摇摆期，不提前死锁"
+    );
+    let ap_top1 = ap_bundle
+        .meta_report
+        .top_recommendations
+        .first()
+        .expect("应产出 Top1 推荐阵容");
+    assert!(
+        !ap_top1.craftable_bis.is_empty()
+            && ap_bundle
+                .meta_report
+                .comp_direction
+                .immediate_craft_instruction
+                .is_some(),
+        "手握眼泪+大棒+眼泪+拳套时必须输出立合核心法装公式: {:?}",
+        ap_bundle.meta_report.comp_direction.immediate_craft_instruction
+    );
+    assert!(
+        ap_bundle.meta_report.comp_direction.anvil_pick_advice.is_some(),
+        "弹出锻造器时必须结合 Top1 主推路线给出选装建议"
+    );
+
+    // 4. 全赛季动态候选池 + 3-2 黄金节点自动拍板硬锁（防 3-3+ 普通刷牌左右横跳）验证
+    let mut td_board = BoardState::default();
+    td_board.stage = "2-7".into();
+    td_board.level = 5;
+    td_board.gold = 34;
+    td_board.item_bench = vec![
+        "暴风大剑".into(),
+        "负极斗篷".into(),
+        "反曲之弓".into(),
+        "锁子甲".into(),
+    ];
+    for td_u in ["亚索", "赛娜", "艾克"] {
+        if kb.get_champion(td_u).is_some() {
+            td_board.orb_reward_units.push(td_u.to_string());
+        }
+    }
+    td_board.active_traits.insert("真实伤害".into(), 3);
+
+    let bundle_2_7 = HarnessEngine::build_instant_bundle(
+        &kb,
+        &td_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        bundle_2_7.meta_report.comp_direction.phase,
+        CompCommitmentPhase::GoldenDecisionWindow,
+        "2-7 应处于黄金收窄期，等待 3-2 海克斯后拍板"
+    );
+    let top_2_7_id = bundle_2_7.meta_report.top_recommendations[0].deck.id.clone();
+    assert!(
+        bundle_2_7.meta_report.top_recommendations[0]
+            .deck
+            .name_cn
+            .contains("真实伤害"),
+        "爆出真实伤害核心对子+饮血泰坦散件时，即使不在固定 OP.GG 前列也必须由全赛季候选池推上 Top1: {}",
+        bundle_2_7.meta_report.top_recommendations[0].deck.name_cn
+    );
+
+    // 推进至 3-2 -> 自动拍板硬锁主线！
+    td_board.stage = "3-2".into();
+    let bundle_3_2 = HarnessEngine::build_instant_bundle(
+        &kb,
+        &td_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        bundle_3_2.meta_report.comp_direction.phase,
+        CompCommitmentPhase::LockedMainline
+    );
+    let lock_msg = MetaAdvisor::apply_auto_commitment(&mut td_board, &bundle_3_2.meta_report);
+    assert!(lock_msg.is_some() && td_board.base_intent.auto_committed_lock);
+
+    // 进入 3-5，哪怕普通商店刷出 5 张完全异系的卡牌，已拍板锁定的 Top1 主线绝不乱跳！
+    td_board.stage = "3-5".into();
+    td_board.shop_cards = kb
+        .champions
+        .iter()
+        .filter(|c| c.cost <= 3 && !c.traits.iter().any(|t| t == "真实伤害"))
+        .take(5)
+        .map(|c| c.name.clone())
+        .collect();
+    let bundle_3_5 = HarnessEngine::build_instant_bundle(
+        &kb,
+        &td_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        bundle_3_5.meta_report.top_recommendations[0].deck.id,
+        top_2_7_id,
+        "3-2 自动拍板硬锁后，3-5 普通商店刷出异系卡绝不能把主线冲跳！"
+    );
 }

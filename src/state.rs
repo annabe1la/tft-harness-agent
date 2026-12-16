@@ -75,10 +75,16 @@ pub struct BaseStrategyIntent {
     pub target_trait: Option<String>,
     /// 目标核心主 C 弈子名（如 "亚索"、"赛娜"、"阿卡丽"）
     pub target_carry: Option<String>,
-    /// 基调确立来源（如 "玩家指定路线" / "开局羁绊与海克斯定调"）
+    /// 基调确立来源（如 "玩家指定路线" / "3-2 自动拍板定阵" / "开局来牌爆装动态主推"）
     pub source_note: String,
     /// 是否由玩家明确口头/手动锁定
     pub user_explicit: bool,
+    /// 是否已在 3-2 黄金节点（或 2-1 专属羁绊海克斯/转职纹章）完成自动拍板硬锁，防止 3-3+ 随普通刷牌乱跳
+    #[serde(default)]
+    pub auto_committed_lock: bool,
+    /// 拍板锁定的目标阵容 ID（用于区分同羁绊不同主 C 路线）
+    #[serde(default)]
+    pub committed_deck_id: Option<String>,
 }
 
 impl BaseStrategyIntent {
@@ -173,10 +179,22 @@ pub struct BoardState {
     /// 海克斯三选一界面暂存的候选词条（用于在选定弹窗关闭后的首帧根据金币/经验/羁绊跳变自动归档已选海克斯）
     #[serde(default)]
     pub pending_augment_choices: Vec<String>,
+    /// 左侧装备席库存（野怪法球/选秀掉落的基础散件、未穿戴成装、金铲铲/金锅锅与转职纹章，支持同名多件计数）
+    #[serde(default)]
+    pub item_bench: Vec<String>,
+    /// 野怪/海克斯弹出的装备锻造器三选一/四选一候选装备列表
+    #[serde(default)]
+    pub pending_anvil_items: Vec<String>,
+    /// 非经商店扣费购买、由野怪法球或开局赠送并通过全量羁绊交集/战斗统计头像捕获的奖励棋子名单
+    #[serde(default)]
+    pub orb_reward_units: Vec<String>,
+    /// 左侧羁绊栏全量观测到的羁绊计数（包含已激活与 1/2、1/3 未激活行，专用于野怪单张奖励卡反推）
+    #[serde(default)]
+    pub all_observed_traits: BTreeMap<String, u8>,
 }
 
 impl BoardState {
-    /// 统一聚合我方场上单位星级折算张数 + 备战席散牌 + 商店购牌追踪 + 记牌账本中的全费级持有张数
+    /// 统一聚合我方场上单位星级折算张数 + 备战席散牌 + 野怪法球奖励棋子 + 商店购牌追踪 + 记牌账本中的全费级持有张数
     pub fn owned_unit_copies(&self) -> BTreeMap<String, i32> {
         let mut counts: BTreeMap<String, i32> = BTreeMap::new();
         for u in &self.ally_units {
@@ -184,6 +202,10 @@ impl BoardState {
         }
         for b in &self.bench_units {
             *counts.entry(b.clone()).or_insert(0) += 1;
+        }
+        for orb_u in &self.orb_reward_units {
+            let entry = counts.entry(orb_u.clone()).or_insert(0);
+            *entry = (*entry).max(1);
         }
         for (k, &v) in &self.tracked_purchased_units {
             let entry = counts.entry(k.clone()).or_insert(0);
@@ -194,6 +216,19 @@ impl BoardState {
             *entry = (*entry).max(v);
         }
         counts
+    }
+
+    /// 汇总我方当前全量可用装备池（左侧装备席散件/成装/纹章 + 场上棋子已穿戴成装/散件）
+    pub fn all_available_items(&self) -> Vec<String> {
+        let mut all = self.item_bench.clone();
+        for u in &self.ally_units {
+            for it in &u.items {
+                if !it.trim().is_empty() {
+                    all.push(it.clone());
+                }
+            }
+        }
+        all
     }
 
     /// 记录当前自身阶段与生命值（无外部借用冲突）
@@ -265,6 +300,13 @@ impl BoardState {
         self.inferred_max_interest = None;
         self.inferred_disable_interest = false;
         self.pending_augment_choices.clear();
+        self.item_bench.clear();
+        self.pending_anvil_items.clear();
+        self.orb_reward_units.clear();
+        self.all_observed_traits.clear();
+        self.ally_units.clear();
+        self.bench_units.clear();
+        self.shop_cards.clear();
         self.active_special_quest.clear();
         self.target_three_star.clear();
     }
@@ -307,6 +349,10 @@ impl Default for BoardState {
             inferred_max_interest: None,
             inferred_disable_interest: false,
             pending_augment_choices: Vec::new(),
+            item_bench: Vec::new(),
+            pending_anvil_items: Vec::new(),
+            orb_reward_units: Vec::new(),
+            all_observed_traits: BTreeMap::new(),
         }
     }
 }

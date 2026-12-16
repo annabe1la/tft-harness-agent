@@ -8,14 +8,16 @@ use crate::economy::{
     ThreeStarReport,
 };
 use crate::harness::{FullAnalysisBundle, HarnessEngine, TacticalAdvice};
-use crate::kb::{IntentUpdateAction, KnowledgeBase, OpggUnitBuild};
+use crate::kb::{BASE_ITEM_COMPONENTS, IntentUpdateAction, KnowledgeBase, OpggUnitBuild};
 use crate::llm::LlmClient;
 use crate::matchmaking::{MatchmakingTracker, NextOpponentPrediction};
-use crate::meta_advisor::{DynamicMetaReport, PrimaryGoalKind};
+use crate::meta_advisor::{
+    CompCommitmentPhase, DynamicMetaReport, MetaAdvisor, PrimaryGoalKind,
+};
 use crate::quest_solver::SpecialQuestInsight;
 use crate::self_learner::SelfLearner;
 use crate::sentinel::{PivotTriggerKind, TacticalSentinel};
-use crate::state::{BoardState, ScoutLedger};
+use crate::state::{BaseStrategyIntent, BoardState, ScoutLedger};
 use crate::unit_compare::{RecommendedItemProfile, UnitCompareEngine};
 use crate::vision::{
     CapturedFrameInfo, MainVisionExtract, ScoutVisionExtract, VisionPipeline, WindowCandidate,
@@ -1188,12 +1190,55 @@ impl TftHarnessApp {
         self.meta_report = det.meta_report;
         self.next_opponent = det.next_opponent;
         self.advice = det.advice;
+        if let Some(lock_notice) =
+            MetaAdvisor::apply_auto_commitment(&mut self.board, &self.meta_report)
+        {
+            self.status_banner = lock_notice;
+        }
         self.econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
             &self.kb,
             &self.board,
             self.econ_scenario,
             self.meta_report.stabilization.expected_stabilize_gold,
         );
+    }
+
+    /// 玩家在实时定阵罗盘中一键点选锁定某套推荐路线为主线
+    fn lock_recommended_deck(&mut self, deck_idx: usize) {
+        let Some(rec) = self.meta_report.top_recommendations.get(deck_idx) else {
+            return;
+        };
+        let mut t_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for fu in &rec.deck.final_units {
+            if let Some(ch) = self.kb.get_champion(&fu.name) {
+                for t in &ch.traits {
+                    *t_counts.entry(t.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+        let anchor_trait = t_counts
+            .into_iter()
+            .filter(|(_, c)| *c >= 3)
+            .max_by_key(|(_, c)| *c)
+            .map(|(t, _)| t);
+        let anchor_carry = rec
+            .deck
+            .final_units
+            .iter()
+            .filter(|u| u.is_core || !u.items.is_empty())
+            .max_by_key(|u| self.kb.get_champion(&u.name).map(|c| c.cost).unwrap_or(1))
+            .map(|u| u.name.clone());
+        let deck_name = rec.deck.name_cn.clone();
+        self.board.base_intent = BaseStrategyIntent {
+            target_trait: anchor_trait,
+            target_carry: anchor_carry,
+            source_note: "玩家一键拍板锁定".into(),
+            user_explicit: true,
+            auto_committed_lock: true,
+            committed_deck_id: Some(rec.deck.id.clone()),
+        };
+        self.recompute_local(None);
+        self.status_banner = format!("🔒 已锁定本局主线阵容：【{deck_name}】（上人口规划、留牌清单与锁血期望已同步对齐）");
     }
 
     fn spawn_ask_ai(&mut self, capture_screen: bool, custom_question: Option<String>) {
@@ -1621,6 +1666,7 @@ impl TftHarnessApp {
         let mut trigger_quick_ask = false;
         let mut trigger_clear_hud = false;
         let mut trigger_clear_intent = false;
+        let mut trigger_lock_top1 = false;
         let mut dismiss_alert = false;
         let mut chosen_question: Option<String> = None;
 
@@ -2143,48 +2189,126 @@ impl TftHarnessApp {
                     });
                 }
 
-                // ================== 板块 ⓪·5：全周期基本策略基调 & 3-2/4-2 海克斯弹性变阵栏 ==================
-                ui.container(
-                    Style::column()
-                        .w_fill()
-                        .px(10)
-                        .py(7)
-                        .gap(4)
-                        .bg(Color::hex(0x0c192d).alpha(0.92))
-                        .border(1, Color::hex(0x38bdf8).alpha(0.42))
-                        .rounded(10),
-                )
-                .children(|ui| {
-                    ui.row().w_fill().items_center().gap(6).children(|ui| {
-                        ui.icon(IconName::Layers).size(14).text_color(cyan_col);
-                        ui.text(format_args!(
-                            "🎯 当前主线：{}",
-                            self.meta_report.active_strategy_label
-                        ))
-                        .text_size(11.6)
-                        .font_bold()
-                        .text_color(Color::hex(0xe0f2fe));
-                        ui.spacer();
-                        if !effective_lock
-                            && self.board.base_intent.is_active()
-                            && ui
-                                .button("解锁摇摆")
-                                .ghost()
-                                .small()
-                                .tooltip("解除当前锁定的基本路线，允许按新海克斯与来牌重新自由定阵")
-                                .clicked()
+                // ================== 板块 ⓪·5：🧭 这把玩什么 · 实时来牌&野怪爆装定阵罗盘 ==================
+                {
+                    let cd = &self.meta_report.comp_direction;
+                    let phase_col = match cd.phase {
+                        CompCommitmentPhase::LockedMainline => green_light,
+                        CompCommitmentPhase::GoldenDecisionWindow => amber_light,
+                        CompCommitmentPhase::EarlyFlexScouting => cyan_col,
+                    };
+                    ui.container(
+                        Style::column()
+                            .w_fill()
+                            .px(10)
+                            .py(8)
+                            .gap(4)
+                            .bg(Color::hex(0x0c192d).alpha(0.94))
+                            .border(1, phase_col.alpha(0.48))
+                            .rounded(12),
+                    )
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.icon(IconName::Compass).size(14).text_color(phase_col);
+                            ui.text(format_args!("🧭 {}", cd.headline))
+                                .text_size(11.6)
+                                .font_bold()
+                                .text_color(Color::hex(0xe0f2fe));
+                            ui.spacer();
+                            ui.container(
+                                Style::row()
+                                    .px(6)
+                                    .py(1)
+                                    .bg(phase_col.alpha(0.16))
+                                    .border(1, phase_col.alpha(0.45))
+                                    .rounded(99),
+                            )
+                            .children(|ui| {
+                                ui.text(&cd.phase_badge)
+                                    .text_size(10.2)
+                                    .font_bold()
+                                    .text_color(phase_col);
+                            });
+                            if !effective_lock {
+                                if self.board.base_intent.is_active() {
+                                    if ui
+                                        .button("解锁摇摆")
+                                        .ghost()
+                                        .small()
+                                        .tooltip("解除当前锁定的路线，恢复按来牌与爆装动态重排")
+                                        .clicked()
+                                    {
+                                        clicked_ctrl = true;
+                                        trigger_clear_intent = true;
+                                    }
+                                } else if !self.meta_report.top_recommendations.is_empty()
+                                    && ui
+                                        .button("拍板锁阵")
+                                        .outline()
+                                        .small()
+                                        .tooltip("提前拍板锁死当前 Top1 推荐阵容")
+                                        .clicked()
+                                {
+                                    clicked_ctrl = true;
+                                    trigger_lock_top1 = true;
+                                }
+                            }
+                        });
+
+                        if let Some(top1) = self.meta_report.top_recommendations.first()
+                            && !top1.why_this_deck.is_empty()
                         {
-                            clicked_ctrl = true;
-                            trigger_clear_intent = true;
+                            ui.text(format_args!("🧩 依据：{}", top1.why_this_deck))
+                                .w_fill()
+                                .text_size(11.0)
+                                .text_color(Color::hex(0xcbd5e1));
+                        }
+
+                        if !self.board.item_bench.is_empty() {
+                            ui.row().w_fill().items_center().gap(4).children(|ui| {
+                                ui.text("🎒 装备席：")
+                                    .text_size(10.8)
+                                    .font_medium()
+                                    .text_color(muted_col);
+                                for it in self.board.item_bench.iter().take(9) {
+                                    if let Some(ibmp) = self.item_bitmaps.get(it) {
+                                        ui.image(ibmp).size(15, 15).alt(it).tooltip(it);
+                                    } else {
+                                        ui.text(it).text_size(10.5).text_color(amber_light);
+                                    }
+                                }
+                            });
+                        }
+
+                        if let Some(anvil_msg) = &cd.anvil_pick_advice {
+                            ui.text(anvil_msg)
+                                .w_fill()
+                                .text_size(11.2)
+                                .font_bold()
+                                .text_color(amber_light);
+                        } else if let Some(craft_msg) = &cd.immediate_craft_instruction {
+                            ui.text(craft_msg)
+                                .w_fill()
+                                .text_size(11.1)
+                                .font_medium()
+                                .text_color(green_light);
+                        }
+
+                        if !cd.turn_shop_verdict.is_empty() {
+                            ui.text(&cd.turn_shop_verdict)
+                                .w_fill()
+                                .text_size(11.0)
+                                .text_color(Color::hex(0xbae6fd));
+                        }
+
+                        if let Some(flex_tip) = &self.meta_report.augment_flex_tip {
+                            ui.text(flex_tip)
+                                .w_fill()
+                                .text_size(11.0)
+                                .text_color(amber_light);
                         }
                     });
-                    if let Some(flex_tip) = &self.meta_report.augment_flex_tip {
-                        ui.text(flex_tip)
-                            .w_fill()
-                            .text_size(11.2)
-                            .text_color(amber_light);
-                    }
-                });
+                }
 
                 // ================== 板块 ①：核心定阵 / 霉运止损解惑结论 ==================
                 let (goal_col, goal_icon) = match self.meta_report.primary_goal.kind {
@@ -2582,7 +2706,10 @@ impl TftHarnessApp {
         if trigger_clear_intent {
             self.board.base_intent.clear();
             self.recompute_local(None);
-            self.status_banner = "已解除固定路线锁定，恢复随海克斯与来牌自由动态定阵。".into();
+            self.status_banner = "已解除固定路线锁定，恢复随海克斯、来牌与野怪爆装自由动态定阵。".into();
+        }
+        if trigger_lock_top1 {
+            self.lock_recommended_deck(0);
         }
         if dismiss_alert {
             self.sentinel.active_alert = None;
@@ -2883,11 +3010,14 @@ impl TftHarnessApp {
     }
 
 
-    // ----------------------- Tab 1: 实时捕获/AI问答总控台 + 键帽说明 + 对手行为自动侧写 -----------------------
+    // ----------------------- Tab 1: 实时捕获/AI问答总控台 + 来牌爆装实时定阵罗盘 + 键帽说明 + 对手行为自动侧写 -----------------------
     fn render_tab_guide_and_opponents(&mut self, ui: &mut Ui<'_>) {
         ui.column().w_fill().gap(16).pb(24).children(|ui| {
             // 模块零：显式双模捕获开关 & 实时抓屏缩略图自检 & AI 直通流式问答总控台
             self.render_realtime_capture_and_ai_dock(ui);
+
+            // 模块零点五：🧭 这把玩什么 · 每回合来牌 & 野怪爆卡/爆装实时定阵推荐看板 (含 3-2 自动硬锁与散件微调胶囊)
+            self.render_live_comp_direction_panel(ui);
 
             // 模块一：2×3 立体键帽速查网格
             ui.column().w_fill().gap(10).children(|ui| {
@@ -3119,6 +3249,271 @@ impl TftHarnessApp {
                 }
             });
         });
+    }
+
+    /// 主面板「🧭 这把玩什么 · 实时来牌 & 野怪爆卡/爆装定阵推荐看板」（含 Top 3 动态评分对比、3-2 收敛状态机与散件微调胶囊）
+    fn render_live_comp_direction_panel(&mut self, ui: &mut Ui<'_>) {
+        let mut lock_idx: Option<usize> = None;
+        let mut unlock_intent = false;
+        let mut add_comp: Option<String> = None;
+        let mut remove_bench_idx: Option<usize> = None;
+        let mut clear_bench = false;
+
+        let cd = self.meta_report.comp_direction.clone();
+        let top_recs = self.meta_report.top_recommendations.clone();
+        let has_lock = self.board.base_intent.is_active();
+        let locked_id = self.board.base_intent.committed_deck_id.clone();
+
+        let phase_col = match cd.phase {
+            CompCommitmentPhase::LockedMainline => Color::hex(0x4ade80),
+            CompCommitmentPhase::GoldenDecisionWindow => Color::hex(0xfbbf24),
+            CompCommitmentPhase::EarlyFlexScouting => Color::hex(0x38bdf8),
+        };
+
+        ui.container(
+            Style::column()
+                .w_fill()
+                .p(16)
+                .gap(12)
+                .bg(Color::hex(0x0d1524))
+                .border(1, phase_col.alpha(0.55))
+                .rounded(18),
+        )
+        .children(|ui| {
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.icon(IconName::Compass).size(19).text_color(phase_col);
+                ui.heading("这把玩什么 · 实时来牌 & 野怪爆装定阵罗盘");
+                ui.badge(&cd.phase_badge).primary();
+                ui.spacer();
+                if has_lock
+                    && ui
+                        .button("解除路线锁定 (重新自由定阵)")
+                        .icon(IconName::RotateCcw)
+                        .outline()
+                        .small()
+                        .clicked()
+                {
+                    unlock_intent = true;
+                }
+            });
+
+            ui.text(format_args!(
+                "{}  |  {}",
+                cd.headline, cd.turn_shop_verdict
+            ))
+            .w_fill()
+            .text_size(12.8)
+            .font_medium()
+            .text_color(Color::hex(0xe0f2fe));
+
+            if let Some(ref anvil_tip) = cd.anvil_pick_advice {
+                ui.text(anvil_tip)
+                    .w_fill()
+                    .text_size(12.5)
+                    .font_bold()
+                    .text_color(Color::hex(0xfbbf24));
+            } else if let Some(ref craft_tip) = cd.immediate_craft_instruction {
+                ui.text(craft_tip)
+                    .w_fill()
+                    .text_size(12.4)
+                    .font_bold()
+                    .text_color(Color::hex(0x4ade80));
+            }
+
+            if !self.board.orb_reward_units.is_empty() {
+                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                    ui.text("🎁 已捕获野怪奖励棋子 / 在场单卡：")
+                        .text_size(12.0)
+                        .font_medium()
+                        .text_color(Color::hex(0xfde68a));
+                    for orb_u in &self.board.orb_reward_units {
+                        draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, orb_u, 22);
+                        ui.text(orb_u).text_size(11.8).font_bold();
+                    }
+                });
+            }
+
+            // Top 3 实时定阵候选横向对比卡
+            if !top_recs.is_empty() {
+                ui.row().w_fill().gap(10).items_stretch().children(|ui| {
+                    for (idx, rec) in top_recs.iter().take(3).enumerate() {
+                        let is_locked_this = locked_id.as_deref() == Some(rec.deck.id.as_str())
+                            || (idx == 0 && has_lock && locked_id.is_none());
+                        let accent = if idx == 0 {
+                            Color::hex(0x4ade80)
+                        } else if idx == 1 {
+                            Color::hex(0x38bdf8)
+                        } else {
+                            Color::hex(0x94a3b8)
+                        };
+                        let rank_tag = match (idx, cd.phase) {
+                            (0, CompCommitmentPhase::LockedMainline) => "🔒 本局拍板主线",
+                            (0, _) => "🥇 Top 1 本局主推",
+                            (1, CompCommitmentPhase::LockedMainline) => "🛟 同装系止损备选",
+                            (1, _) => "🥈 Top 2 摇摆备选",
+                            _ => "🥉 Top 3 弹性备选",
+                        };
+
+                        ui.container(
+                            Style::column()
+                                .w(Sizing::FILL)
+                                .p(12)
+                                .gap(7)
+                                .bg(Color::hex(0x09111f))
+                                .border(if idx == 0 { 2 } else { 1 }, accent.alpha(if idx == 0 { 0.72 } else { 0.35 }))
+                                .rounded(12),
+                        )
+                        .children(|ui| {
+                            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                ui.text(rank_tag)
+                                    .text_size(11.2)
+                                    .font_bold()
+                                    .text_color(accent);
+                                ui.spacer();
+                                ui.badge(format_args!("契合 {}%", rec.match_percent));
+                            });
+
+                            ui.text(&rec.deck.name_cn)
+                                .w_fill()
+                                .text_size(13.2)
+                                .font_bold()
+                                .text_color(Color::hex(0xf8fafc));
+
+                            // 核心英雄头像与神装小图标行
+                            ui.flow().w_fill().gap(6).items_center().children(|ui| {
+                                for fu in rec
+                                    .deck
+                                    .final_units
+                                    .iter()
+                                    .filter(|u| u.is_core || !u.items.is_empty())
+                                    .take(4)
+                                {
+                                    ui.row().items_center().gap(2).children(|ui| {
+                                        draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, &fu.name, 26);
+                                        for it in fu.items.iter().take(2) {
+                                            let canon = self.kb.canonicalize_item_name(it);
+                                            if let Some(ibmp) = self.item_bitmaps.get(&canon).or_else(|| self.item_bitmaps.get(it)) {
+                                                ui.image(ibmp).size(13, 13).alt(&canon).tooltip(&canon);
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+
+                            ui.text(&rec.why_this_deck)
+                                .w_fill()
+                                .text_size(11.4)
+                                .text_color(Color::hex(0xcbd5e1));
+
+                            ui.spacer();
+
+                            ui.row().w_fill().items_center().children(|ui| {
+                                if is_locked_this {
+                                    ui.badge("✓ 当前已锁定").success();
+                                } else if ui
+                                    .button(if idx == 0 { "拍板锁为主线" } else { "切换锁为此阵" })
+                                    .outline()
+                                    .small()
+                                    .clicked()
+                                {
+                                    lock_idx = Some(idx);
+                                }
+                            });
+                        });
+                    }
+                });
+            }
+
+            // 装备席实时视觉识别胶囊 & 10 大基础散件 1 秒点选校准条
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(10)
+                    .gap(8)
+                    .bg(Color::hex(0x080f1c))
+                    .border(1, Color::hex(0x1b2c47))
+                    .rounded(10),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                    ui.text("🎒 当前装备席 (自动视觉识别 · 点击已识别图标可移除，点击下方基础散件可手动补录/无游戏模拟定阵)：")
+                        .text_size(11.5)
+                        .text_color(Color::hex(0x94a3b8));
+                    ui.spacer();
+                    if !self.board.item_bench.is_empty()
+                        && ui.button("清空装备席").ghost().small().clicked()
+                    {
+                        clear_bench = true;
+                    }
+                });
+
+                if !self.board.item_bench.is_empty() {
+                    ui.flow().w_fill().gap(6).items_center().children(|ui| {
+                        for (b_idx, it) in self.board.item_bench.iter().enumerate() {
+                            ui.container(
+                                Style::row()
+                                    .px(7)
+                                    .py(3)
+                                    .gap(4)
+                                    .items_center()
+                                    .bg(Color::hex(0x13223a))
+                                    .border(1, Color::hex(0x38bdf8).alpha(0.5))
+                                    .rounded(7),
+                            )
+                            .children(|ui| {
+                                if let Some(ibmp) = self.item_bitmaps.get(it) {
+                                    ui.image(ibmp).size(16, 16).alt(it).tooltip(it);
+                                }
+                                if ui
+                                    .button(format!("{it} ×"))
+                                    .ghost()
+                                    .small()
+                                    .tooltip("点击从装备席移除此件")
+                                    .clicked()
+                                {
+                                    remove_bench_idx = Some(b_idx);
+                                }
+                            });
+                        }
+                    });
+                }
+
+                ui.flow().w_fill().gap(6).items_center().children(|ui| {
+                    ui.text("+ 快捷点选爆装：")
+                        .text_size(11.2)
+                        .text_color(Color::hex(0x64748b));
+                    for comp in BASE_ITEM_COMPONENTS {
+                        ui.row().items_center().gap(2).children(|ui| {
+                            if let Some(ibmp) = self.item_bitmaps.get(comp) {
+                                ui.image(ibmp).size(16, 16).alt(comp).tooltip(comp);
+                            }
+                            if ui.button(comp).outline().small().clicked() {
+                                add_comp = Some(comp.to_string());
+                            }
+                        });
+                    }
+                });
+            });
+        });
+
+        if unlock_intent {
+            self.board.base_intent.clear();
+            self.recompute_local(None);
+            self.status_banner = "已解除路线锁定，恢复随每回合来牌与野怪爆装动态定阵。".into();
+        } else if let Some(idx) = lock_idx {
+            self.lock_recommended_deck(idx);
+        } else if clear_bench {
+            self.board.item_bench.clear();
+            self.recompute_local(None);
+        } else if let Some(r_idx) = remove_bench_idx {
+            if r_idx < self.board.item_bench.len() {
+                self.board.item_bench.remove(r_idx);
+                self.recompute_local(None);
+            }
+        } else if let Some(comp) = add_comp {
+            self.board.item_bench.push(comp);
+            self.recompute_local(None);
+        }
     }
 
     fn render_realtime_capture_and_ai_dock(&mut self, ui: &mut Ui<'_>) {
@@ -6479,6 +6874,23 @@ impl App for TftHarnessApp {
                             self.board.active_econ_units.push(eu);
                         }
                     }
+                    for eit in snap_board.active_econ_items {
+                        if !self.board.active_econ_items.contains(&eit) {
+                            self.board.active_econ_items.push(eit);
+                        }
+                    }
+                    for orb_u in snap_board.orb_reward_units {
+                        if !self.board.orb_reward_units.contains(&orb_u) {
+                            self.board.orb_reward_units.push(orb_u);
+                        }
+                    }
+                    if !snap_board.all_observed_traits.is_empty() {
+                        self.board.all_observed_traits = snap_board.all_observed_traits;
+                    }
+                    if !snap_board.item_bench.is_empty() {
+                        self.board.item_bench = snap_board.item_bench;
+                    }
+                    self.board.pending_anvil_items = snap_board.pending_anvil_items;
                     for aug in snap_board.active_augments {
                         if !self.board.active_augments.contains(&aug) {
                             self.board.active_augments.push(aug);

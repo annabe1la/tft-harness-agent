@@ -7,6 +7,7 @@ use crate::kb::{BenchXpConstraint, IntentUpdateAction, KnowledgeBase, OpggMetaDe
 use crate::matchmaking::NextOpponentPrediction;
 use crate::quest_solver::{QuestActionKind, SpecialQuestInsight};
 use crate::state::{BaseStrategyIntent, BoardState, ScoutLedger};
+use crate::unit_compare::UnitCompareEngine;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,6 +74,41 @@ pub struct BailoutPivotPlan {
     pub advice: String,
 }
 
+/// 三阶段定阵收敛阶段状态机（1~2阶段灵活看牌摇摆 ➔ 2-7爆装收窄 ➔ 最晚 3-2 自动拍板硬锁防乱跳）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum CompCommitmentPhase {
+    #[default]
+    EarlyFlexScouting,    // 1-2 ~ 2-6：灵活看牌与野怪爆装摇摆期（优先合多路线共用打工神装）
+    GoldenDecisionWindow, // 2-7 ~ 3-1：2-7 石头人爆装后收窄准主线，等待 3-2 选海克斯拍板
+    LockedMainline,       // 3-2+（或玩家手动锁定 / 2-1 专属纹章提前锁死）：稳态执行主线，不随普通刷牌乱跳
+}
+
+/// 现有散件可立即两两合成核心神装的配方指令
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CraftableBisAction {
+    pub comp_a: String,
+    pub comp_b: String,
+    pub crafted_item: String,
+    pub target_holder: String,
+    pub is_shared_flex: bool,
+}
+
+/// 「🧭 这把玩什么」实时来牌 & 野怪爆卡/爆装定阵罗盘报告
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LiveCompDirectionReport {
+    pub phase: CompCommitmentPhase,
+    pub phase_badge: String,
+    pub headline: String,
+    /// 当前手头散件最优立即合装指令（1~2 阶段优先推荐 Top1/Top2 共用神装，定阵后直合主 C 三神装）
+    pub immediate_craft_instruction: Option<String>,
+    /// 当弹出装备锻造器三选一 / 四选一时，结合当前 Top1 主推路线给出的精确选装指令
+    pub anvil_pick_advice: Option<String>,
+    /// 本回合商店 5 张牌的拿牌结论（抓哪些主线牌 / 摇摆过渡牌 / 存钱吃息）
+    pub turn_shop_verdict: String,
+    /// 当到达 3-2 黄金节点（或提前获得专属纹章/海克斯）满足自动拍板硬锁时，返回需回写持久化的锁定意图
+    pub auto_commit_intent: Option<BaseStrategyIntent>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RankedDeckRecommendation {
     pub deck: OpggMetaDeck,
@@ -80,12 +116,26 @@ pub struct RankedDeckRecommendation {
     pub matched_units: Vec<String>,
     pub core_build_summary: String,
     pub learned_weight_offset: f32,
+    #[serde(default)]
+    pub match_percent: u8,
+    #[serde(default)]
+    pub shop_buy_now: Vec<String>,
+    #[serde(default)]
+    pub reward_or_pair_hits: Vec<String>,
+    #[serde(default)]
+    pub craftable_bis: Vec<CraftableBisAction>,
+    #[serde(default)]
+    pub matched_existing_items: Vec<String>,
+    #[serde(default)]
+    pub why_this_deck: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DynamicMetaReport {
     /// 当前生效的全周期基本策略基调标签（如 "真实伤害 · 亚索/阿卡丽 (玩家主动定调)"）
     pub active_strategy_label: String,
+    /// 「🧭 这把玩什么」每回合来牌 × 野怪爆卡 × 爆装合成实时定阵罗盘与 3-2 收敛报告
+    pub comp_direction: LiveCompDirectionReport,
     /// 3-2 / 4-2 海克斯与卡池弹性摇摆变阵提示（当海克斯或卡池出现更优路线时动态触发）
     pub augment_flex_tip: Option<String>,
     /// 整十利息阶梯 & 未来 3 回合经济曲线报告
@@ -109,7 +159,8 @@ pub struct DynamicMetaReport {
 pub struct MetaAdvisor;
 
 impl MetaAdvisor {
-    /// 解析当前局面的有效基本策略基调（综合 1.本次玩家提问指令 > 2.本局持久化意图 > 3.场上真实激活的主羁绊自然定阵）
+    /// 解析当前局面的有效基本策略基调（综合 1.本次玩家提问指令 > 2.本局已手动或 3-2 拍板硬锁意图 > 3.场上已开 >=4 人高阶主羁绊）
+    /// 注意：1-2 ~ 3-1 期间仅摆了 2~3 人临时打工羁绊时绝不提前死锁，交给来牌+野怪爆卡+爆装四维引擎公平定阵！
     pub fn resolve_effective_intent(
         kb: &KnowledgeBase,
         board: &BoardState,
@@ -125,10 +176,10 @@ impl MetaAdvisor {
         if board.base_intent.is_active() {
             return board.base_intent.clone();
         }
-        // 前期自然定阵：若左侧羁绊栏已激活 >=2 人的核心特质（非单人独有羁绊），自动将其作为弹性基本路线
+        // 仅当场上某个核心大羁绊已达到 >=4 人中高层级（真正走入该体系而非 2-1 两张 1 费打工仔）时才自然锚定
         let mut best_auto_trait: Option<(u8, String)> = None;
         for (tname, &cnt) in &board.active_traits {
-            if cnt >= 2
+            if cnt >= 4
                 && kb
                     .champions
                     .iter()
@@ -144,11 +195,30 @@ impl MetaAdvisor {
             return BaseStrategyIntent {
                 target_trait: Some(tr),
                 target_carry: None,
-                source_note: format!("场上已激活({cnt})羁绊自动定调"),
+                source_note: format!("场上已成型({cnt})大羁绊锚定"),
                 user_explicit: false,
+                auto_committed_lock: board.stage.as_str() >= "3-2",
+                committed_deck_id: None,
             };
         }
         BaseStrategyIntent::default()
+    }
+
+    /// 将实时定阵罗盘在 3-2 黄金节点（或提前天胡专属纹章/海克斯）产出的自动硬锁结果写回 `BoardState`
+    pub fn apply_auto_commitment(board: &mut BoardState, report: &DynamicMetaReport) -> Option<String> {
+        if board.base_intent.user_explicit || board.base_intent.auto_committed_lock {
+            return None;
+        }
+        if let Some(ref commit) = report.comp_direction.auto_commit_intent {
+            board.base_intent = commit.clone();
+            return Some(format!(
+                "🔒 已在 {} 拍板锁定本局主线：【{}】({})",
+                board.stage,
+                board.base_intent.summary_label(),
+                board.base_intent.source_note
+            ));
+        }
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -167,14 +237,20 @@ impl MetaAdvisor {
         let owned_copies = board.owned_unit_copies();
         let effective_intent = Self::resolve_effective_intent(kb, board, user_question);
 
-        // 1. 计算主线构筑与参考体系（若玩家指定或前期定了任意羁绊如【真实伤害】，即使不在 OP.GG 10套榜内也通过第一性原理现场构建置顶！）
-        let top_recommendations = Self::rank_reference_decks(
+        // 1. 计算主线构筑与参考体系（全赛季候选池 × 来牌越级奖励卡 × 散件两两贪心合装 × 3-2 收敛状态机）
+        let mut top_recommendations = Self::rank_reference_decks(
             kb,
             board,
             &owned_copies,
             ledger,
             learned_offsets,
             &effective_intent,
+        );
+        let comp_direction = Self::build_live_comp_direction_report(
+            kb,
+            board,
+            &effective_intent,
+            &mut top_recommendations,
         );
 
         let active_strategy_label = if effective_intent.is_active() {
@@ -183,8 +259,10 @@ impl MetaAdvisor {
                 effective_intent.summary_label(),
                 effective_intent.source_note
             )
+        } else if let Some(ref commit) = comp_direction.auto_commit_intent {
+            format!("{} ({})", commit.summary_label(), commit.source_note)
         } else if let Some(top) = top_recommendations.first() {
-            format!("{} (按来牌动态契合)", top.deck.name_cn)
+            format!("{} ({})", top.deck.name_cn, comp_direction.phase_badge)
         } else {
             "灵活连胜/连败蓄息待定阵".to_string()
         };
@@ -294,6 +372,7 @@ impl MetaAdvisor {
 
         DynamicMetaReport {
             active_strategy_label,
+            comp_direction,
             augment_flex_tip,
             econ_curve,
             stabilization,
@@ -308,36 +387,39 @@ impl MetaAdvisor {
         }
     }
 
-    /// 识别玩家当前已合成装备的流派方向，用于 D 不到牌时寻找 100% 装备兼容的无同行平替主 C
+    /// 识别玩家当前已合成装备与装备席散件的综合流派方向，用于 D 不到牌时寻找 100% 装备兼容的无同行平替主 C
     pub fn infer_item_archetype(kb: &KnowledgeBase, board: &BoardState) -> ItemArchetype {
-        let mut ad_score = 0;
-        let mut ap_score = 0;
-        let mut bruiser_score = 0;
+        let mut ad_score = 0.0f32;
+        let mut ap_score = 0.0f32;
+        let mut bruiser_score = 0.0f32;
 
-        for u in &board.ally_units {
-            for it in &u.items {
-                if ["狂暴", "羊刀", "轻语", "无尽", "死亡之刃", "红霸符", "巨人捕手"]
-                    .iter()
-                    .any(|k| it.contains(k))
-                {
-                    ad_score += 2;
-                }
-                if ["蓝霸符", "朔极", "青龙刀", "珠光", "法爆", "纳什", "帽子", "大天使", "莫雷洛", "鬼书"]
-                    .iter()
-                    .any(|k| it.contains(k))
-                {
-                    ap_score += 2;
-                }
-                if ["汲取剑", "饮血", "泰坦", "正义", "血手", "斯特拉克", "水银"]
-                    .iter()
-                    .any(|k| it.contains(k))
-                {
-                    bruiser_score += 2;
+        for it in board.all_available_items() {
+            let canon = kb.canonicalize_item_name(&it);
+            if ["狂暴", "羊刀", "轻语", "无尽", "死亡之刃", "红霸符", "巨人捕手", "巨人杀手", "海妖"]
+                .iter()
+                .any(|k| canon.contains(k))
+            {
+                ad_score += 2.2;
+            } else if ["蓝霸符", "朔极", "青龙刀", "珠光", "法爆", "纳什", "帽子", "大天使", "莫雷洛", "鬼书", "虚空之杖"]
+                .iter()
+                .any(|k| canon.contains(k))
+            {
+                ap_score += 2.2;
+            } else if ["汲取剑", "饮血", "泰坦", "正义", "血手", "斯特拉克", "水银"]
+                .iter()
+                .any(|k| canon.contains(k))
+            {
+                bruiser_score += 2.2;
+            } else if KnowledgeBase::is_base_component(&canon) {
+                match canon.as_str() {
+                    "暴风大剑" | "反曲之弓" => ad_score += 1.0,
+                    "无用大棒" | "女神之泪" => ap_score += 1.0,
+                    _ => {}
                 }
             }
         }
 
-        if ad_score == 0 && ap_score == 0 && bruiser_score == 0 {
+        if ad_score < 0.5 && ap_score < 0.5 && bruiser_score < 0.5 {
             if let Some(carry) = board
                 .ally_units
                 .iter()
@@ -356,9 +438,9 @@ impl MetaAdvisor {
             return ItemArchetype::FlexibleTankOrAny;
         }
 
-        if bruiser_score >= ad_score && bruiser_score >= ap_score && bruiser_score > 0 {
+        if bruiser_score >= ad_score && bruiser_score >= ap_score && bruiser_score >= 1.5 {
             ItemArchetype::MeleeBruiser
-        } else if ap_score >= ad_score && ap_score > 0 {
+        } else if ap_score >= ad_score && ap_score > 0.0 {
             ItemArchetype::MagicCaster
         } else {
             ItemArchetype::PhysicalCarry
@@ -1250,6 +1332,204 @@ impl MetaAdvisor {
             .join(" | ")
     }
 
+    /// 评估单套候选阵容与玩家当前装备库存（基础散件两两贪心合成 + 已有成装 + 赛季转职纹章）的消化契合度
+    fn evaluate_deck_item_synergy(
+        kb: &KnowledgeBase,
+        dk: &OpggMetaDeck,
+        deck_trait_counts: &BTreeMap<String, u8>,
+        avail_items: &[String],
+    ) -> (f32, Vec<CraftableBisAction>, Vec<String>, bool) {
+        if avail_items.is_empty() {
+            return (0.0, Vec::new(), Vec::new(), false);
+        }
+
+        // 1. 提取该阵容主 C 与主坦/副 C 的标准神装目标池 (unit_name, is_primary_carry, canon_item)
+        let primary_carry = dk
+            .final_units
+            .iter()
+            .filter(|u| u.is_core || !u.items.is_empty())
+            .max_by_key(|u| {
+                let cost = kb.get_champion(&u.name).map(|c| c.cost).unwrap_or(1);
+                let is_back = kb.get_champion(&u.name).map(|c| u.items.len() * 10 + usize::from(c.range >= 3) * 4).unwrap_or(0);
+                (cost as usize) * 20 + is_back
+            })
+            .or_else(|| dk.final_units.last());
+
+        let primary_carry_name = primary_carry.map(|u| u.name.clone()).unwrap_or_default();
+        let primary_champ = kb.get_champion(&primary_carry_name);
+        // 主 C 需求向量：(ad_need, ap_need, bruiser_tank_need)
+        let carry_need = if let Some(ch) = primary_champ {
+            if ch.range <= 2 && ch.damage_type != "magic" {
+                (0.90f32, 0.20f32, 0.85f32) // 物理近战战士C（亚索/永恩/佛耶戈）
+            } else if ch.damage_type == "magic" {
+                (0.15, 1.0, 0.20) // 法系主C
+            } else {
+                (1.0, 0.20, 0.20) // 物理远程射手主C
+            }
+        } else {
+            (0.6, 0.6, 0.5)
+        };
+
+        let mut bis_targets: Vec<(String, bool, String)> = Vec::new();
+        for fu in &dk.final_units {
+            if !fu.is_core && fu.items.is_empty() {
+                continue;
+            }
+            let is_p = fu.name == primary_carry_name;
+            let raw_list = if fu.items.is_empty() {
+                UnitCompareEngine::recommend_items_local(kb, &fu.name).core_items
+            } else {
+                fu.items.clone()
+            };
+            for it in raw_list {
+                let canon = kb.canonicalize_item_name(&it);
+                if !canon.is_empty() {
+                    bis_targets.push((fu.name.clone(), is_p, canon));
+                }
+            }
+        }
+        // 主 C 神装优先配对
+        bis_targets.sort_by_key(|(_, is_p, _)| std::cmp::Reverse(*is_p));
+
+        let mut loose_comps: Vec<String> = Vec::new();
+        let mut full_items: Vec<String> = Vec::new();
+        for raw in avail_items {
+            let canon = kb.canonicalize_item_name(raw);
+            if canon.is_empty() {
+                continue;
+            }
+            if KnowledgeBase::is_base_component(&canon) {
+                loose_comps.push(canon);
+            } else {
+                full_items.push(canon);
+            }
+        }
+
+        let mut score = 0.0f32;
+        let mut matched_existing = Vec::new();
+        let mut has_matching_emblem = false;
+        let mut satisfied_bis_indices: BTreeSet<usize> = BTreeSet::new();
+
+        // 2. 评估已拥有的成装与转职纹章
+        for fit in &full_items {
+            if let Some(em_tr) = kb.emblem_trait_of_item(fit) {
+                let tr_cnt = deck_trait_counts.get(&em_tr).copied().unwrap_or(0);
+                if dk.name_cn.contains(&em_tr) || tr_cnt >= 3 {
+                    score += 72.0;
+                    has_matching_emblem = true;
+                    matched_existing.push(fit.clone());
+                } else if tr_cnt >= 2 {
+                    score += 22.0;
+                    matched_existing.push(fit.clone());
+                } else {
+                    score -= 10.0;
+                }
+                continue;
+            }
+
+            if let Some((idx, (_, is_p, _))) = bis_targets
+                .iter()
+                .enumerate()
+                .find(|(idx, (_, _, t_it))| !satisfied_bis_indices.contains(idx) && t_it == fit)
+            {
+                satisfied_bis_indices.insert(idx);
+                score += if *is_p { 25.0 } else { 15.0 };
+                matched_existing.push(fit.clone());
+            } else {
+                let (ad_a, ap_a, tk_a) = kb.item_archetype_affinity(fit);
+                let carry_align = ad_a * carry_need.0 + ap_a * carry_need.1;
+                if tk_a >= 0.80 {
+                    // 通用前排肉装任何阵容主坦都能穿
+                    score += 9.5;
+                    matched_existing.push(fit.clone());
+                } else if carry_align >= 0.72 {
+                    score += 11.0;
+                    matched_existing.push(fit.clone());
+                } else if (carry_need.0 >= 0.85 && ap_a >= 0.75 && ad_a <= 0.30)
+                    || (carry_need.1 >= 0.85 && ad_a >= 0.75 && ap_a <= 0.30)
+                {
+                    // 已合成纯法装却看纯物理阵容（或已合纯物理杀人剑/轻语却看纯法阵容）：强力排斥扣分！
+                    score -= 22.0;
+                }
+            }
+        }
+
+        // 3. 散件两两不放回贪心合成求解（优先拼出主 C 三神装，其次主坦/副 C 核心装）
+        let mut used_comp_idx: BTreeSet<usize> = BTreeSet::new();
+        let mut craft_actions: Vec<CraftableBisAction> = Vec::new();
+
+        for pass_primary in [true, false] {
+            for i in 0..loose_comps.len() {
+                if used_comp_idx.contains(&i) {
+                    continue;
+                }
+                for j in (i + 1)..loose_comps.len() {
+                    if used_comp_idx.contains(&j) {
+                        continue;
+                    }
+                    let Some(crafted) = kb.craft_two_components(&loose_comps[i], &loose_comps[j]) else {
+                        continue;
+                    };
+                    if let Some((b_idx, (holder, is_p, _))) = bis_targets
+                        .iter()
+                        .enumerate()
+                        .find(|(b_idx, (_, is_p, t_it))| {
+                            *is_p == pass_primary
+                                && !satisfied_bis_indices.contains(b_idx)
+                                && t_it == &crafted
+                        })
+                    {
+                        used_comp_idx.insert(i);
+                        used_comp_idx.insert(j);
+                        satisfied_bis_indices.insert(b_idx);
+                        score += if *is_p { 26.5 } else { 15.0 };
+                        craft_actions.push(CraftableBisAction {
+                            comp_a: loose_comps[i].clone(),
+                            comp_b: loose_comps[j].clone(),
+                            crafted_item: crafted,
+                            target_holder: holder.clone(),
+                            is_shared_flex: false,
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 4. 评估剩余未配对单散件（包含金铲铲/金锅锅潜在大羁绊上限 & 物理/法系单散件倾向）
+        for (idx, comp) in loose_comps.iter().enumerate() {
+            if used_comp_idx.contains(&idx) {
+                continue;
+            }
+            if comp == "金铲铲" || comp == "金锅锅" {
+                let has_season_emblem = deck_trait_counts.iter().any(|(tr, &cnt)| {
+                    cnt >= 4
+                        && kb
+                            .items
+                            .iter()
+                            .any(|it| kb.emblem_trait_of_item(&it.name).as_deref() == Some(tr.as_str()))
+                });
+                if has_season_emblem {
+                    score += 18.0;
+                }
+                continue;
+            }
+            let (ad_a, ap_a, tk_a) = kb.item_archetype_affinity(comp);
+            let carry_align = ad_a * carry_need.0 + ap_a * carry_need.1 + tk_a * (carry_need.2 * 0.5);
+            if carry_align >= 0.75 {
+                score += 6.5;
+            } else if tk_a >= 0.85 {
+                score += 3.5; // 单腰带/护甲/斗篷前排通用，微加分
+            } else if (carry_need.0 >= 0.85 && ap_a >= 0.90 && ad_a <= 0.42)
+                || (carry_need.1 >= 0.85 && ad_a >= 0.90 && ap_a <= 0.45)
+            {
+                score -= 7.5; // 单散件方向与主 C 完全冲突
+            }
+        }
+
+        (score, craft_actions, matched_existing, has_matching_emblem)
+    }
+
     fn rank_reference_decks(
         kb: &KnowledgeBase,
         board: &BoardState,
@@ -1263,26 +1543,122 @@ impl MetaAdvisor {
             present_names.insert(s.clone());
         }
 
-        let mut ranked: Vec<RankedDeckRecommendation> = kb
-            .opgg_decks
+        // 构建全赛季全覆盖候选池（OP.GG 榜单 + 所有未收录的 3+ 人主羁绊第一性原理构筑）
+        let mut candidate_decks = kb.build_all_season_candidate_decks();
+        if intent.is_active() {
+            let pool_has_exact_intent = candidate_decks.iter().any(|dk| {
+                if let Some(ref cid) = intent.committed_deck_id
+                    && &dk.id == cid
+                {
+                    return true;
+                }
+                let trait_ok = intent.target_trait.as_ref().is_none_or(|tr| {
+                    dk.name_cn.contains(tr)
+                        || dk
+                            .final_units
+                            .iter()
+                            .filter(|u| kb.get_champion(&u.name).is_some_and(|c| c.traits.contains(tr)))
+                            .count()
+                            >= 4
+                });
+                let carry_ok = intent.target_carry.as_ref().is_none_or(|ca| {
+                    dk.final_units
+                        .iter()
+                        .any(|u| &u.name == ca && (u.is_core || !u.items.is_empty()))
+                });
+                trait_ok && carry_ok
+            });
+            if !pool_has_exact_intent
+                && let Some(dyn_deck) = kb.build_dynamic_trait_deck(
+                    intent.target_trait.as_deref(),
+                    intent.target_carry.as_deref(),
+                )
+            {
+                candidate_decks.push(dyn_deck);
+            }
+        }
+
+        let avail_items = board.all_available_items();
+        let is_early_or_mid = board.stage.as_str() <= "3-3";
+        let is_very_early = board.stage.as_str() <= "2-4";
+
+        let mut shop_multiset: BTreeMap<&str, i32> = BTreeMap::new();
+        for s in &board.shop_cards {
+            *shop_multiset.entry(s.as_str()).or_insert(0) += 1;
+        }
+
+        let mut ranked: Vec<RankedDeckRecommendation> = candidate_decks
             .iter()
             .map(|dk| {
                 let mut matched = Vec::new();
-                let mut overlap_score = 0.0f32;
+                let mut shop_buy_now = Vec::new();
+                let mut reward_or_pair_hits = Vec::new();
+                let mut unit_score = 0.0f32;
                 let mut contested_penalty = 0.0f32;
                 let mut intent_trait_count = 0usize;
                 let mut has_intent_carry = false;
 
+                // 统计阵容羁绊分布
+                let mut deck_trait_counts: BTreeMap<String, u8> = BTreeMap::new();
+                for fu in &dk.final_units {
+                    if let Some(ch) = kb.get_champion(&fu.name) {
+                        for t in &ch.traits {
+                            *deck_trait_counts.entry(t.clone()).or_insert(0) += 1;
+                        }
+                    }
+                }
+
+                // 维度 1：来牌、对子、二星、商店现牌与野怪越级奖励卡胡度
                 for fu in &dk.final_units {
                     let owned_cnt = owned_copies.get(&fu.name).copied().unwrap_or(0);
-                    if owned_cnt > 0 || present_names.contains(&fu.name) {
+                    let in_shop_cnt = shop_multiset.get(fu.name.as_str()).copied().unwrap_or(0);
+                    let is_core = fu.is_core || !fu.items.is_empty();
+                    let cost = kb.get_champion(&fu.name).map(|c| c.cost).unwrap_or(1);
+
+                    if owned_cnt > 0 || in_shop_cnt > 0 {
                         matched.push(fu.name.clone());
-                        let base_w = if fu.is_core || !fu.items.is_empty() { 14.0 } else { 6.5 };
-                        let copy_bonus = (owned_cnt.min(6) as f32) * 2.5;
-                        overlap_score += base_w + copy_bonus;
+                        if in_shop_cnt > 0 {
+                            shop_buy_now.push(fu.name.clone());
+                        }
                     }
+                    if owned_cnt > 0 {
+                        let base_w = if is_core { 15.0 } else { 7.0 };
+                        let star_pair_bonus = if owned_cnt >= 3 {
+                            18.0
+                        } else if owned_cnt == 2 {
+                            9.5
+                        } else {
+                            2.5
+                        };
+                        unit_score += base_w + star_pair_bonus;
+
+                        let is_orb_reward = board.orb_reward_units.contains(&fu.name);
+                        if is_orb_reward && cost >= 3 {
+                            // 野怪法球越级爆出 3/4/5 费核心卡：极强开局定阵锚点！
+                            let highroll_w = if is_very_early {
+                                if cost >= 4 { 38.0 } else { 26.0 }
+                            } else if is_early_or_mid && cost >= 4 {
+                                28.0
+                            } else {
+                                12.0
+                            };
+                            unit_score += if is_core { highroll_w } else { highroll_w * 0.55 };
+                            reward_or_pair_hits.push(format!("🎁{cost}费{}", fu.name));
+                        } else if owned_cnt >= 3 {
+                            reward_or_pair_hits.push(format!("{}2★", fu.name));
+                        } else if owned_cnt == 2 {
+                            reward_or_pair_hits.push(format!("{}对子", fu.name));
+                        }
+                    }
+
+                    if in_shop_cnt > 0 {
+                        let shop_w = if is_core { 11.5 } else { 5.5 };
+                        let pair_completion = if owned_cnt + in_shop_cnt >= 2 { 8.5 } else { 0.0 };
+                        unit_score += shop_w * (in_shop_cnt.min(2) as f32) + pair_completion;
+                    }
+
                     let enemy_held = ledger.get_count(&fu.name);
-                    if enemy_held > 0 && (fu.is_core || !fu.items.is_empty()) {
+                    if enemy_held > 0 && is_core {
                         contested_penalty += (enemy_held as f32) * 5.5;
                     }
                     if let Some(t_tr) = &intent.target_trait
@@ -1292,48 +1668,136 @@ impl MetaAdvisor {
                     }
                     if let Some(t_ca) = &intent.target_carry
                         && &fu.name == t_ca
-                        && (fu.is_core || !fu.items.is_empty())
+                        && is_core
                     {
                         has_intent_carry = true;
                     }
                 }
-                for mu in &dk.middle_units {
-                    if present_names.contains(mu) && !matched.contains(mu) {
-                        matched.push(mu.clone());
-                        overlap_score += 3.5;
-                    }
-                }
 
-                // 左侧真实激活羁绊与该套阵容的羁绊重合度加分（取代旧的小小英雄假头像匹配！）
-                let mut deck_trait_counts: BTreeMap<String, u8> = BTreeMap::new();
-                for fu in &dk.final_units {
-                    if let Some(ch) = kb.get_champion(&fu.name) {
-                        for t in &ch.traits {
-                            *deck_trait_counts.entry(t.clone()).or_insert(0) += 1;
+                // 前中期过渡打工牌（early_units & middle_units）来牌与对子胡度
+                if is_early_or_mid {
+                    for eu in &dk.early_units {
+                        let owned_cnt = owned_copies.get(eu).copied().unwrap_or(0);
+                        let in_shop_cnt = shop_multiset.get(eu.as_str()).copied().unwrap_or(0);
+                        if (owned_cnt > 0 || in_shop_cnt > 0) && !matched.contains(eu) {
+                            matched.push(eu.clone());
+                            if in_shop_cnt > 0 && board.stage.as_str() <= "2-6" && !shop_buy_now.contains(eu) {
+                                shop_buy_now.push(eu.clone());
+                            }
+                            unit_score += 5.5 + (owned_cnt.min(3) as f32) * 3.5;
+                            if owned_cnt >= 2 {
+                                reward_or_pair_hits.push(format!(
+                                    "{}{}",
+                                    eu,
+                                    if owned_cnt >= 3 { "2★" } else { "对子" }
+                                ));
+                            }
                         }
                     }
                 }
+                for mu in &dk.middle_units {
+                    let owned_cnt = owned_copies.get(mu).copied().unwrap_or(0);
+                    let in_shop_cnt = shop_multiset.get(mu.as_str()).copied().unwrap_or(0);
+                    if (owned_cnt > 0 || in_shop_cnt > 0) && !matched.contains(mu) {
+                        matched.push(mu.clone());
+                        if in_shop_cnt > 0 && is_early_or_mid && !shop_buy_now.contains(mu) {
+                            shop_buy_now.push(mu.clone());
+                        }
+                        unit_score += 5.0 + (owned_cnt.min(3) as f32) * 3.0;
+                    }
+                }
+
+                // 维度 2：野怪爆装、散件两两贪心合装与赛季转职纹章契合分
+                let (item_score, craftable_bis, matched_existing_items, _has_emblem) =
+                    Self::evaluate_deck_item_synergy(kb, dk, &deck_trait_counts, &avail_items);
+
+                // 维度 3：左侧真实已激活羁绊 + 已选海克斯强化定向协同分
+                let mut trait_aug_score = 0.0f32;
                 for (act_tr, &act_cnt) in &board.active_traits {
                     if let Some(&dk_cnt) = deck_trait_counts.get(act_tr)
                         && dk_cnt >= 2
                     {
-                        overlap_score += (act_cnt.min(dk_cnt) as f32) * 8.5;
+                        trait_aug_score += (act_cnt.min(dk_cnt) as f32) * 8.5;
+                    }
+                }
+                for aug_name in &board.active_augments {
+                    let aug_desc = kb
+                        .augments
+                        .iter()
+                        .find(|a| &a.name == aug_name)
+                        .map(|a| a.desc.as_str())
+                        .unwrap_or("");
+                    for (tr, &dk_cnt) in &deck_trait_counts {
+                        if dk_cnt >= 3 && (aug_name.contains(tr) || aug_desc.contains(tr)) {
+                            trait_aug_score += 75.0;
+                            break;
+                        }
+                    }
+                    if dk.final_units.iter().any(|u| {
+                        (u.is_core || !u.items.is_empty())
+                            && u.name.chars().count() >= 2
+                            && (aug_name.contains(&u.name) || aug_desc.contains(&u.name))
+                    }) {
+                        trait_aug_score += 55.0;
                     }
                 }
 
-                // 玩家意图锚定奖励
+                // 维度 4：玩家手动锁定 / 3-2 自动拍板硬锁锚定 + 版本强度 - 同行争抢惩罚
                 let mut intent_bonus = 0.0f32;
-                if intent.target_trait.as_ref().is_some_and(|t| dk.name_cn.contains(t) || intent_trait_count >= 3) {
-                    intent_bonus += 165.0 + (intent_trait_count as f32) * 12.0;
-                }
-                if has_intent_carry {
-                    intent_bonus += 140.0;
+                if intent.committed_deck_id.as_ref().is_some_and(|cid| cid == &dk.id) {
+                    intent_bonus += 240.0;
+                } else {
+                    if intent
+                        .target_trait
+                        .as_ref()
+                        .is_some_and(|t| dk.name_cn.contains(t) || intent_trait_count >= 3)
+                    {
+                        intent_bonus += 185.0 + (intent_trait_count as f32) * 12.0;
+                    }
+                    if has_intent_carry {
+                        intent_bonus += 150.0;
+                    }
                 }
 
-                let tier_bonus = if dk.op_tier == "OP" { 9.0 } else { 4.0 };
-                let stat_score = ((4.6 - dk.avg_placement).max(0.0) * 16.0) + tier_bonus;
+                let tier_bonus = if dk.op_tier == "OP" { 6.0 } else { 3.5 };
+                let stat_score = ((4.6 - dk.avg_placement).max(0.0) * 9.5) + tier_bonus;
                 let learned_adj = learned_offsets.get(&dk.id).copied().unwrap_or(0.0);
-                let total_score = overlap_score + stat_score + intent_bonus - contested_penalty + learned_adj;
+
+                let raw_physical_fit =
+                    unit_score + item_score + trait_aug_score + stat_score - contested_penalty + learned_adj;
+                let total_score = raw_physical_fit + intent_bonus;
+                let match_percent = (42.0 + raw_physical_fit * 0.42).round().clamp(45.0, 99.0) as u8;
+
+                // 生成简洁高信噪比的一句话证据链
+                let mut reasons = Vec::new();
+                if !reward_or_pair_hits.is_empty() {
+                    reasons.push(format!(
+                        "胡牌[{}]",
+                        reward_or_pair_hits.iter().take(3).cloned().collect::<Vec<_>>().join("/")
+                    ));
+                } else if !matched.is_empty() {
+                    reasons.push(format!(
+                        "来牌[{}]",
+                        matched.iter().take(3).cloned().collect::<Vec<_>>().join("/")
+                    ));
+                }
+                if let Some(c0) = craftable_bis.first() {
+                    reasons.push(format!(
+                        "[+{}+{}]立合{}({})",
+                        c0.comp_a, c0.comp_b, c0.crafted_item, c0.target_holder
+                    ));
+                } else if !matched_existing_items.is_empty() {
+                    reasons.push(format!(
+                        "契合装[{}]",
+                        matched_existing_items.iter().take(2).cloned().collect::<Vec<_>>().join("+")
+                    ));
+                }
+                if !shop_buy_now.is_empty() {
+                    reasons.push(format!("店抓[{}]", shop_buy_now.join("/")));
+                }
+                if reasons.is_empty() {
+                    reasons.push(format!("版本均名 {:.2} · 同行稀少可摇摆", dk.avg_placement));
+                }
 
                 RankedDeckRecommendation {
                     deck: dk.clone(),
@@ -1341,58 +1805,267 @@ impl MetaAdvisor {
                     matched_units: matched,
                     core_build_summary: Self::summarize_deck_cores(dk),
                     learned_weight_offset: learned_adj,
+                    match_percent,
+                    shop_buy_now,
+                    reward_or_pair_hits,
+                    craftable_bis,
+                    matched_existing_items,
+                    why_this_deck: reasons.join(" | "),
                 }
             })
             .collect();
 
-        // 若当前存在基本策略基调（如玩家明确说“想玩真实伤害阵容”或场上已开3真实伤害），而 OP.GG 固定榜中没有对应主羁绊/主C套路，
-        // 立即注入第一性原理动态构筑并置顶为第 1 主线，100% 杜绝推荐无关阵容！
-        if intent.is_active() {
-            let opgg_has_exact_intent = ranked.iter().any(|r| {
-                let trait_ok = intent.target_trait.as_ref().is_none_or(|tr| {
-                    r.deck.name_cn.contains(tr)
-                        || r.deck
-                            .final_units
-                            .iter()
-                            .filter(|u| kb.get_champion(&u.name).is_some_and(|c| c.traits.contains(tr)))
-                            .count()
-                            >= 4
-                });
-                let carry_ok = intent.target_carry.as_ref().is_none_or(|ca| {
-                    r.deck
-                        .final_units
-                        .iter()
-                        .any(|u| &u.name == ca && (u.is_core || !u.items.is_empty()))
-                });
-                trait_ok && carry_ok
-            });
-
-            if !opgg_has_exact_intent
-                && let Some(dyn_deck) = kb.build_dynamic_trait_deck(
-                    intent.target_trait.as_deref(),
-                    intent.target_carry.as_deref(),
-                )
-            {
-                let matched: Vec<String> = dyn_deck
-                    .final_units
-                    .iter()
-                    .filter(|u| present_names.contains(&u.name))
-                    .map(|u| u.name.clone())
-                    .collect();
-                let summary = Self::summarize_deck_cores(&dyn_deck);
-                ranked.push(RankedDeckRecommendation {
-                    deck: dyn_deck,
-                    fit_score: 999.0,
-                    matched_units: matched,
-                    core_build_summary: summary,
-                    learned_weight_offset: 0.0,
-                });
-            }
-        }
-
         ranked.sort_by(|a, b| b.fit_score.total_cmp(&a.fit_score));
         ranked.truncate(3);
         ranked
+    }
+
+    /// 三阶段定阵收敛状态机：
+    /// 1) 1-2 ~ 2-6：灵活看牌摇摆期（标注 Top1 与 Top2 共用打工神装，不提前锁死）；
+    /// 2) 2-7 ~ 3-1：石头人爆装后黄金收窄期；
+    /// 3) 最晚 3-2（或 2-1 专属纹章/专属羁绊海克斯）：自动拍板硬锁主线（`auto_commit_intent`），防止 3-3+ 随普通刷牌乱跳！
+    fn build_live_comp_direction_report(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        intent: &BaseStrategyIntent,
+        top_recs: &mut [RankedDeckRecommendation],
+    ) -> LiveCompDirectionReport {
+        if top_recs.is_empty() {
+            return LiveCompDirectionReport {
+                phase: CompCommitmentPhase::EarlyFlexScouting,
+                phase_badge: "待进局采样".into(),
+                headline: "等待局内商店来牌与野怪爆装信号".into(),
+                immediate_craft_instruction: None,
+                anvil_pick_advice: None,
+                turn_shop_verdict: "等待商店刷新".into(),
+                auto_commit_intent: None,
+            };
+        }
+
+        // 1. 标注 Top1 与 Top2 备选路线共用的高泛用合成神装（1~2 阶段优先合共用装，进退自如！）
+        if top_recs.len() >= 2 {
+            let top2_bis_set: BTreeSet<String> = top_recs[1]
+                .deck
+                .final_units
+                .iter()
+                .flat_map(|u| u.items.iter().map(|it| kb.canonicalize_item_name(it)))
+                .chain(top_recs[1].craftable_bis.iter().map(|c| c.crafted_item.clone()))
+                .collect();
+            for act in &mut top_recs[0].craftable_bis {
+                if top2_bis_set.contains(&act.crafted_item) {
+                    act.is_shared_flex = true;
+                }
+            }
+        }
+
+        let top1 = &top_recs[0];
+        let top2_name = top_recs.get(1).map(|r| r.deck.name_cn.clone());
+
+        // 提取 Top1 的代表主羁绊与主 C（供 3-2 自动拍板硬锁使用）
+        let mut t_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for fu in &top1.deck.final_units {
+            if let Some(ch) = kb.get_champion(&fu.name) {
+                for t in &ch.traits {
+                    *t_counts.entry(t.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+        let anchor_trait = t_counts
+            .into_iter()
+            .filter(|(_, c)| *c >= 3)
+            .max_by_key(|(_, c)| *c)
+            .map(|(t, _)| t);
+        let anchor_carry = top1
+            .deck
+            .final_units
+            .iter()
+            .filter(|u| u.is_core || !u.items.is_empty())
+            .max_by_key(|u| kb.get_champion(&u.name).map(|c| c.cost).unwrap_or(1))
+            .map(|u| u.name.clone());
+
+        // 检查是否拿到了直通 Top1 主羁绊的专属转职纹章或专属羁绊海克斯（允许 2-1 提前铁血锁阵）
+        let avail_items = board.all_available_items();
+        let has_top1_emblem = anchor_trait.as_ref().is_some_and(|tr| {
+            avail_items
+                .iter()
+                .any(|it| kb.emblem_trait_of_item(it).as_deref() == Some(tr.as_str()))
+        });
+        let has_top1_trait_aug = anchor_trait.as_ref().is_some_and(|tr| {
+            board.active_augments.iter().any(|aug| aug.contains(tr))
+        });
+        let has_any_board_signal = !board.shop_cards.is_empty()
+            || !avail_items.is_empty()
+            || !board.active_traits.is_empty()
+            || !board.orb_reward_units.is_empty()
+            || !board.tracked_purchased_units.is_empty()
+            || !board.ally_units.is_empty();
+
+        // 2. 判定三阶段定阵状态与 3-2 自动拍板硬锁
+        let mut auto_commit_intent = None;
+        let (phase, phase_badge) = if intent.user_explicit {
+            (
+                CompCommitmentPhase::LockedMainline,
+                "🔒 玩家已锁主线".to_string(),
+            )
+        } else if intent.auto_committed_lock {
+            (
+                CompCommitmentPhase::LockedMainline,
+                "🔒 3阶段已拍板定阵".to_string(),
+            )
+        } else if has_any_board_signal
+            && ((board.stage.as_str() >= "3-2" && board.pending_augment_choices.is_empty())
+                || (board.stage.as_str() >= "2-1" && (has_top1_emblem || has_top1_trait_aug)))
+        {
+            let lock_reason = if has_top1_emblem {
+                format!("{} 专属转职纹章提前拍板定阵", board.stage)
+            } else if has_top1_trait_aug {
+                format!("{} 专属羁绊海克斯提前拍板定阵", board.stage)
+            } else {
+                format!("{} 黄金节点结合来牌与爆装拍板定阵", board.stage)
+            };
+            auto_commit_intent = Some(BaseStrategyIntent {
+                target_trait: anchor_trait,
+                target_carry: anchor_carry,
+                source_note: lock_reason,
+                user_explicit: false,
+                auto_committed_lock: true,
+                committed_deck_id: Some(top1.deck.id.clone()),
+            });
+            (
+                CompCommitmentPhase::LockedMainline,
+                format!("🔒 {} 已拍板定阵", board.stage),
+            )
+        } else if board.stage.as_str() >= "2-7" {
+            (
+                CompCommitmentPhase::GoldenDecisionWindow,
+                "⚖️ 2-7~3-1 收窄准主线 (3-2拍板)".to_string(),
+            )
+        } else {
+            (
+                CompCommitmentPhase::EarlyFlexScouting,
+                "🧭 1~2阶段 看牌爆装灵活摇摆".to_string(),
+            )
+        };
+
+        // 3. 生成当前最优散件合装指令（前期摇摆优先合 Top1/Top2 共用装）
+        let chosen_craft = if phase == CompCommitmentPhase::EarlyFlexScouting {
+            top1.craftable_bis
+                .iter()
+                .find(|c| c.is_shared_flex)
+                .or_else(|| top1.craftable_bis.first())
+        } else {
+            top1.craftable_bis.first()
+        };
+        let immediate_craft_instruction = chosen_craft.map(|c| {
+            let flex_tag = if c.is_shared_flex && phase != CompCommitmentPhase::LockedMainline {
+                " (双路线通用打工神装)"
+            } else {
+                ""
+            };
+            format!(
+                "⚒️ 立合神装：【{} + {} ➔ {}】给【{}】或同系打工卡{}",
+                c.comp_a, c.comp_b, c.crafted_item, c.target_holder, flex_tag
+            )
+        });
+
+        // 4. 若当前画面弹出了装备锻造器选装面板，模拟每件候选加入装备席后对 Top1 的增量得分并给出必拿建议
+        let anvil_pick_advice = if !board.pending_anvil_items.is_empty() {
+            let mut d_traits = BTreeMap::new();
+            for fu in &top1.deck.final_units {
+                if let Some(ch) = kb.get_champion(&fu.name) {
+                    for t in &ch.traits {
+                        *d_traits.entry(t.clone()).or_insert(0) += 1;
+                    }
+                }
+            }
+            let (base_s, base_crafts, _, _) =
+                Self::evaluate_deck_item_synergy(kb, &top1.deck, &d_traits, &avail_items);
+            let mut best_pick: Option<(f32, String, Option<String>)> = None;
+            for cand in &board.pending_anvil_items {
+                let mut sim_items = avail_items.clone();
+                sim_items.push(cand.clone());
+                let (new_s, new_crafts, _, _) =
+                    Self::evaluate_deck_item_synergy(kb, &top1.deck, &d_traits, &sim_items);
+                let delta = new_s - base_s;
+                let newly_crafted = if new_crafts.len() > base_crafts.len() {
+                    new_crafts
+                        .iter()
+                        .find(|nc| !base_crafts.iter().any(|bc| bc.crafted_item == nc.crafted_item))
+                        .map(|nc| format!("与现有散件直合【{}】给{}", nc.crafted_item, nc.target_holder))
+                } else {
+                    None
+                };
+                if best_pick.as_ref().is_none_or(|(bs, _, _)| delta > *bs) {
+                    best_pick = Some((delta, cand.clone(), newly_crafted));
+                }
+            }
+            best_pick.map(|(_, pick, craft_note)| {
+                if let Some(cn) = craft_note {
+                    format!("⚒️ 锻造器必选【{pick}】：{cn}（契合【{}】）", top1.deck.name_cn)
+                } else {
+                    format!("⚒️ 锻造器优先选【{pick}】：最契合主推【{}】主C/前排装路线", top1.deck.name_cn)
+                }
+            })
+        } else {
+            None
+        };
+
+        // 5. 本回合商店 5 张牌的即时抓牌结论
+        let turn_shop_verdict = if !top1.shop_buy_now.is_empty() {
+            let mut msg = format!("🛒 本轮必抓：[{}]（主线【{}】）", top1.shop_buy_now.join(" / "), top1.deck.name_cn);
+            if phase != CompCommitmentPhase::LockedMainline
+                && let Some(top2) = top_recs.get(1)
+            {
+                let flex_extra: Vec<String> = top2
+                    .shop_buy_now
+                    .iter()
+                    .filter(|u| !top1.shop_buy_now.contains(u))
+                    .cloned()
+                    .collect();
+                if !flex_extra.is_empty() && (board.gold % 10 >= 2 || board.stage.as_str() < "2-3") {
+                    msg.push_str(&format!("；不卡息可顺留摇摆牌 [{}]", flex_extra.join("/")));
+                }
+            }
+            msg
+        } else if phase != CompCommitmentPhase::LockedMainline
+            && let Some(top2) = top_recs.get(1)
+            && !top2.shop_buy_now.is_empty()
+        {
+            format!(
+                "🛒 主线本轮无牌，可暂抓备选【{}】过渡牌：[{}]（若卡整十利息可卖）",
+                top2.deck.name_cn,
+                top2.shop_buy_now.join(" / ")
+            )
+        } else if board.shop_cards.is_empty() {
+            "🛒 等待回合备战商店刷新".to_string()
+        } else {
+            format!(
+                "🛒 当前商店无【{}】体系牌，严禁乱买废卡，存钱保整十利息！",
+                top1.deck.name_cn
+            )
+        };
+
+        let headline = match (&top2_name, phase) {
+            (Some(t2), CompCommitmentPhase::LockedMainline) => format!(
+                "主玩【{}】({}%) · 同装系止损备选【{}】",
+                top1.deck.name_cn, top1.match_percent, t2
+            ),
+            (Some(t2), _) => format!(
+                "主推【{}】({}%) ⇄ 摇摆【{}】",
+                top1.deck.name_cn, top1.match_percent, t2
+            ),
+            (None, _) => format!("主推【{}】(契合度 {}%)", top1.deck.name_cn, top1.match_percent),
+        };
+
+        LiveCompDirectionReport {
+            phase,
+            phase_badge,
+            headline,
+            immediate_craft_instruction,
+            anvil_pick_advice,
+            turn_shop_verdict,
+            auto_commit_intent,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

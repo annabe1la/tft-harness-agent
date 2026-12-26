@@ -3,7 +3,9 @@ use crate::economy::{
     ChaseStatus, ContestedAction, ContestedPoolAlert, EconomicCurveReport, EconomyEngine,
     StabilizationCheckpoint, ThreeStarReport,
 };
-use crate::kb::{BenchXpConstraint, IntentUpdateAction, KnowledgeBase, OpggMetaDeck};
+use crate::kb::{
+    AugmentTacticalCategory, BenchXpConstraint, IntentUpdateAction, KnowledgeBase, OpggMetaDeck,
+};
 use crate::matchmaking::NextOpponentPrediction;
 use crate::quest_solver::{QuestActionKind, SpecialQuestInsight};
 use crate::state::{BaseStrategyIntent, BoardState, ScoutLedger};
@@ -130,12 +132,71 @@ pub struct RankedDeckRecommendation {
     pub why_this_deck: String,
 }
 
+/// 锁血质量标尺四态判定结果（直击玩家“不知道搜到什么程度算稳血可以停手上人口”的痛点）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum QualityGateState {
+    #[default]
+    HoldPaceUntilRollLevel, // 🔵 前中期蓄息过渡期：尚未到发力搜牌等级且血量安全，勿乱D浪费利息
+    KeepRollingNow,         // 🔴 质量尚未稳血：已在发力级（或血量告急），核心未二星/三星，必须继续搜牌
+    SlowRollOnInterest,     // 🟡 卡利息慢搜期：赌狗黄金等级卡50G慢D三星，或仅差单张副核卡30~50G慢补
+    StopRollingGoNextLevel, // 🟢 已达锁血质量：立即停止按D，严禁空搜打崩经济，存钱安心上人口！
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct QualityChecklistItem {
+    pub label: String,
+    pub met: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StabilizationQualityGate {
+    pub state: QualityGateState,
+    pub status_badge: String,
+    pub headline: String,
+    pub checklist: Vec<QualityChecklistItem>,
+    pub action_verdict: String,
+}
+
+/// 海克斯强化三选一单卡裁决档位
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AugmentPickVerdict {
+    #[default]
+    TopPick,    // ★ 首选推荐
+    ViableFlex, // 次选可拿
+    AvoidTrap,  // ⚠️ 避坑不拿
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RankedAugmentOption {
+    pub slot_label: String, // "左卡" / "中卡" / "右卡"
+    pub name: String,
+    pub category_badge: String,
+    pub verdict: AugmentPickVerdict,
+    pub score: f32,
+    pub reason: String,
+}
+
+/// 2-1 / 3-2 / 4-2 海克斯强化三选一智能推荐报告（平时隐藏，识别到选强化时动态置顶弹出）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AugmentChoiceReport {
+    pub is_active: bool,
+    pub stage: String,
+    pub headline: String,
+    pub options: Vec<RankedAugmentOption>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DynamicMetaReport {
     /// 当前生效的全周期基本策略基调标签（如 "真实伤害 · 亚索/阿卡丽 (玩家主动定调)"）
     pub active_strategy_label: String,
     /// 「🧭 这把玩什么」每回合来牌 × 野怪爆卡 × 爆装合成实时定阵罗盘与 3-2 收敛报告
     pub comp_direction: LiveCompDirectionReport,
+    /// 「🛡️ 搜到什么程度停手上人口」锁血质量达标标尺与停手判定报告
+    #[serde(default)]
+    pub quality_gate: StabilizationQualityGate,
+    /// 「✨ 海克斯三选一选哪个」实时强化选择辅助报告
+    #[serde(default)]
+    pub augment_advisor: AugmentChoiceReport,
     /// 3-2 / 4-2 海克斯与卡池弹性摇摆变阵提示（当海克斯或卡池出现更优路线时动态触发）
     pub augment_flex_tip: Option<String>,
     /// 整十利息阶梯 & 未来 3 回合经济曲线报告
@@ -328,6 +389,22 @@ impl MetaAdvisor {
             &econ_curve,
             top_recommendations.first().map(|r| &r.deck),
         );
+        let item_archetype = Self::infer_item_archetype(kb, board);
+        let quality_gate = Self::evaluate_stabilization_quality_gate(
+            kb,
+            board,
+            &owned_copies,
+            matchup,
+            &stabilization,
+            top_recommendations.first().map(|r| &r.deck),
+        );
+        let augment_advisor = Self::evaluate_augment_choice_advisor(
+            kb,
+            board,
+            &effective_intent,
+            item_archetype,
+            &top_recommendations,
+        );
 
         // 7. 裁决核心解惑结论 / 首要战略方向
         let primary_goal = Self::decide_primary_goal(
@@ -373,6 +450,8 @@ impl MetaAdvisor {
         DynamicMetaReport {
             active_strategy_label,
             comp_direction,
+            quality_gate,
+            augment_advisor,
             augment_flex_tip,
             econ_curve,
             stabilization,
@@ -1515,6 +1594,14 @@ impl MetaAdvisor {
                 continue;
             }
             let (ad_a, ap_a, tk_a) = kb.item_archetype_affinity(comp);
+            // Blitz 选秀与野怪开局刚需散件顺位加权（命中第 1/2/3 顺位刚需散件额外提分）
+            if let Some(pos) = dk.carousel_priority.iter().position(|p| p == comp) {
+                score += match pos {
+                    0 => 5.5,
+                    1 => 4.0,
+                    _ => 2.5,
+                };
+            }
             let carry_align = ad_a * carry_need.0 + ap_a * carry_need.1 + tk_a * (carry_need.2 * 0.5);
             if carry_align >= 0.75 {
                 score += 6.5;
@@ -1711,8 +1798,9 @@ impl MetaAdvisor {
                 let (item_score, craftable_bis, matched_existing_items, _has_emblem) =
                     Self::evaluate_deck_item_synergy(kb, dk, &deck_trait_counts, &avail_items);
 
-                // 维度 3：左侧真实已激活羁绊 + 已选海克斯强化定向协同分
+                // 维度 3：左侧真实已激活羁绊 + 已选海克斯强化 / Blitz 绑定专属海克斯定向协同分
                 let mut trait_aug_score = 0.0f32;
+                let mut hit_anchor_aug: Option<String> = None;
                 for (act_tr, &act_cnt) in &board.active_traits {
                     if let Some(&dk_cnt) = deck_trait_counts.get(act_tr)
                         && dk_cnt >= 2
@@ -1727,6 +1815,19 @@ impl MetaAdvisor {
                         .find(|a| &a.name == aug_name)
                         .map(|a| a.desc.as_str())
                         .unwrap_or("");
+                    // 优先检查是否精确命中 Blitz 阵容绑定的核心/英雄专属强化
+                    for anc in &dk.anchor_augments {
+                        let hero_stem = anc.trim_end_matches("专属强化");
+                        let matched_anc = aug_name == anc
+                            || (!hero_stem.is_empty()
+                                && hero_stem != anc
+                                && (aug_name.contains(hero_stem) || aug_desc.contains(hero_stem)));
+                        if matched_anc {
+                            trait_aug_score += 95.0;
+                            hit_anchor_aug = Some(aug_name.clone());
+                            break;
+                        }
+                    }
                     for (tr, &dk_cnt) in &deck_trait_counts {
                         if dk_cnt >= 3 && (aug_name.contains(tr) || aug_desc.contains(tr)) {
                             trait_aug_score += 75.0;
@@ -1741,8 +1842,29 @@ impl MetaAdvisor {
                         trait_aug_score += 55.0;
                     }
                 }
+                // 海克斯三选一弹窗开启时：若某选项命中 Blitz 专属强化，提前提权推荐该套专属路线
+                for pend_aug in &board.pending_augment_choices {
+                    for anc in &dk.anchor_augments {
+                        let hero_stem = anc.trim_end_matches("专属强化");
+                        if pend_aug == anc
+                            || (!hero_stem.is_empty() && hero_stem != anc && pend_aug.contains(hero_stem))
+                        {
+                            trait_aug_score += 46.0;
+                            if hit_anchor_aug.is_none() {
+                                hit_anchor_aug = Some(format!("可选:{pend_aug}"));
+                            }
+                            break;
+                        }
+                    }
+                }
+                // 防误导护栏：若该 Blitz 阵容强依赖英雄专属强化，但 2-1 过后我方并未拿到该专属强化，主动降权防止无强化硬赌
+                let requires_hero_aug = dk.anchor_augments.iter().any(|a| a.contains("专属强化"))
+                    || dk.name_cn.contains("专属强化]");
+                if requires_hero_aug && hit_anchor_aug.is_none() && board.stage.as_str() >= "2-2" {
+                    trait_aug_score -= 34.0;
+                }
 
-                // 维度 4：玩家手动锁定 / 3-2 自动拍板硬锁锚定 + 版本强度 - 同行争抢惩罚
+                // 维度 4：玩家手动锁定 / 3-2 自动拍板硬锁锚定 + 双擎共识与版本强度 - 同行争抢惩罚
                 let mut intent_bonus = 0.0f32;
                 if intent.committed_deck_id.as_ref().is_some_and(|cid| cid == &dk.id) {
                     intent_bonus += 240.0;
@@ -1759,8 +1881,10 @@ impl MetaAdvisor {
                     }
                 }
 
+                let dual_consensus_bonus = if dk.source == "OP.GG+Blitz" { 5.5 } else { 0.0 };
                 let tier_bonus = if dk.op_tier == "OP" { 6.0 } else { 3.5 };
-                let stat_score = ((4.6 - dk.avg_placement).max(0.0) * 9.5) + tier_bonus;
+                let stat_score =
+                    ((4.6 - dk.avg_placement).max(0.0) * 9.5) + tier_bonus + dual_consensus_bonus;
                 let learned_adj = learned_offsets.get(&dk.id).copied().unwrap_or(0.0);
 
                 let raw_physical_fit =
@@ -1768,8 +1892,16 @@ impl MetaAdvisor {
                 let total_score = raw_physical_fit + intent_bonus;
                 let match_percent = (42.0 + raw_physical_fit * 0.42).round().clamp(45.0, 99.0) as u8;
 
-                // 生成简洁高信噪比的一句话证据链
+                // 生成简洁高信噪比的一句话证据链（附来源标识与 Blitz 节奏/刚需散件提示）
                 let mut reasons = Vec::new();
+                if dk.source == "OP.GG+Blitz" {
+                    reasons.push("🔥双源认证".to_string());
+                } else if dk.source == "Blitz" {
+                    reasons.push("⚡Blitz".to_string());
+                }
+                if let Some(ref h_aug) = hit_anchor_aug {
+                    reasons.push(format!("✨符文[{h_aug}]"));
+                }
                 if !reward_or_pair_hits.is_empty() {
                     reasons.push(format!(
                         "胡牌[{}]",
@@ -1791,11 +1923,24 @@ impl MetaAdvisor {
                         "契合装[{}]",
                         matched_existing_items.iter().take(2).cloned().collect::<Vec<_>>().join("+")
                     ));
+                } else if !dk.carousel_priority.is_empty() {
+                    let hit_prio: Vec<String> = avail_items
+                        .iter()
+                        .filter(|it| dk.carousel_priority.contains(it))
+                        .take(2)
+                        .cloned()
+                        .collect();
+                    if !hit_prio.is_empty() {
+                        reasons.push(format!("刚需散件[{}]", hit_prio.join("+")));
+                    }
                 }
                 if !shop_buy_now.is_empty() {
                     reasons.push(format!("店抓[{}]", shop_buy_now.join("/")));
                 }
-                if reasons.is_empty() {
+                if let Some(ptag) = dk.playstyle_tags.first() {
+                    reasons.push(ptag.clone());
+                }
+                if reasons.len() <= 1 {
                     reasons.push(format!("版本均名 {:.2} · 同行稀少可摇摆", dk.avg_placement));
                 }
 
@@ -1890,9 +2035,15 @@ impl MetaAdvisor {
                 .iter()
                 .any(|it| kb.emblem_trait_of_item(it).as_deref() == Some(tr.as_str()))
         });
-        let has_top1_trait_aug = anchor_trait.as_ref().is_some_and(|tr| {
-            board.active_augments.iter().any(|aug| aug.contains(tr))
-        });
+        let has_top1_trait_aug = anchor_trait
+            .as_ref()
+            .is_some_and(|tr| board.active_augments.iter().any(|aug| aug.contains(tr)))
+            || top1.deck.anchor_augments.iter().any(|anc| {
+                let hero_stem = anc.trim_end_matches("专属强化");
+                board.active_augments.iter().any(|aug| {
+                    aug == anc || (!hero_stem.is_empty() && hero_stem != anc && aug.contains(hero_stem))
+                })
+            });
         let has_any_board_signal = !board.shop_cards.is_empty()
             || !avail_items.is_empty()
             || !board.active_traits.is_empty()
@@ -2051,7 +2202,7 @@ impl MetaAdvisor {
                 top1.deck.name_cn, top1.match_percent, t2
             ),
             (Some(t2), _) => format!(
-                "主推【{}】({}%) ⇄ 摇摆【{}】",
+                "主推【{}】({}%) · 摇摆备选【{}】",
                 top1.deck.name_cn, top1.match_percent, t2
             ),
             (None, _) => format!("主推【{}】(契合度 {}%)", top1.deck.name_cn, top1.match_percent),
@@ -2334,6 +2485,728 @@ impl MetaAdvisor {
                     xp_dyn.max_level, board.gold
                 )
             },
+        }
+    }
+
+    /// 评估当前场面距离「锁血停手线」的真实质量达标度：明确告诉玩家该继续搜牌还是立刻停手存钱上人口！
+    pub fn evaluate_stabilization_quality_gate(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        owned_copies: &BTreeMap<String, i32>,
+        matchup: &CombatMatchupReport,
+        stabilization: &StabilizationCheckpoint,
+        top_deck: Option<&OpggMetaDeck>,
+    ) -> StabilizationQualityGate {
+        let cur_lvl = board.level.max(2);
+        let stage_major = board
+            .stage
+            .chars()
+            .next()
+            .and_then(|c| c.to_digit(10))
+            .unwrap_or(2);
+        let win_pct = matchup.win_probability_pct;
+
+        // 辅助查询某英雄当前真实已达成的最高星级（兼顾在场星级与刚从商店买满合成的张数，买满第3张/第9张当场秒响应！）
+        let unit_effective_star = |uname: &str| -> u8 {
+            let board_star = board
+                .ally_units
+                .iter()
+                .filter(|u| u.name == uname)
+                .map(|u| u.star)
+                .max()
+                .unwrap_or(0);
+            let copies = owned_copies.get(uname).copied().unwrap_or(0);
+            let copy_star = if copies >= 9 {
+                3
+            } else if copies >= 3 {
+                2
+            } else if copies >= 1 {
+                1
+            } else {
+                0
+            };
+            board_star.max(copy_star)
+        };
+
+        // 1. 提取当前主推/已锁阵容的【主 C、目标星级、主坦、核心大羁绊、核心发力等级】
+        let mut carry_name = String::new();
+        let mut carry_cost: u8 = 4;
+        let mut carry_req_star: u8 = 2;
+        let mut tank_name = String::new();
+        let mut core_trait_opt: Option<(String, u8)> = None;
+
+        if let Some(dk) = top_deck {
+            let explicit_reroll_tag = dk
+                .playstyle_tags
+                .iter()
+                .any(|t| t.contains("5级慢D") || t.contains("6级慢D") || t.contains("7级慢D"));
+            let has_geared_high_cost = dk.final_units.iter().any(|u| {
+                u.items.len() >= 2 && kb.get_champion(&u.name).is_some_and(|c| c.cost >= 4)
+            });
+
+            // 1) 若玩家/定阵意图已明确锚定主 C 且该主 C 在阵容中，最高优尊重锚定主 C！
+            let intent_carry_unit = board
+                .base_intent
+                .target_carry
+                .as_ref()
+                .and_then(|tc| dk.final_units.iter().find(|u| &u.name == tc));
+
+            if let Some(cu) = intent_carry_unit
+                .or_else(|| {
+                    dk.final_units
+                        .iter()
+                        .filter(|u| u.is_core || !u.items.is_empty())
+                        .max_by_key(|u| {
+                            let cost = kb.get_champion(&u.name).map(|c| c.cost).unwrap_or(1);
+                            let is_true_reroll_hero =
+                                u.tier >= 3 && (explicit_reroll_tag || !has_geared_high_cost);
+                            (is_true_reroll_hero, u.items.len() >= 2, cost, u.items.len())
+                        })
+                })
+                .or_else(|| dk.final_units.first())
+            {
+                carry_name = cu.name.clone();
+                carry_cost = kb.get_champion(&cu.name).map(|c| c.cost).unwrap_or(4);
+                carry_req_star = if cu.tier >= 3
+                    && carry_cost <= 3
+                    && (explicit_reroll_tag || !has_geared_high_cost)
+                {
+                    3
+                } else {
+                    2
+                };
+            }
+
+            // 识别阵容前排主坦（优先识别穿戴防装或高基础生命值的前排坦克，排除近战刺客副 C）
+            if let Some(tu) = dk
+                .final_units
+                .iter()
+                .filter(|u| {
+                    u.name != carry_name
+                        && kb
+                            .get_champion(&u.name)
+                            .is_some_and(|c| c.range <= 2 && c.targeting_pattern != "backline_dive")
+                })
+                .max_by_key(|u| {
+                    let ch = kb.get_champion(&u.name);
+                    let cost = ch.map(|c| c.cost).unwrap_or(1);
+                    let tank_items = u
+                        .items
+                        .iter()
+                        .filter(|it| {
+                            ["狂徒", "反甲", "棘刺", "龙牙", "石像鬼", "板甲", "日炎", "救赎", "冕卫", "心之钢", "薄暮"]
+                                .iter()
+                                .any(|kw| it.contains(kw))
+                        })
+                        .count();
+                    (tank_items, cost, ch.map(|c| c.hp_by_star[1] as i32).unwrap_or(1000))
+                })
+            {
+                tank_name = tu.name.clone();
+            }
+
+            // 识别阵容人数最多的核心羁绊
+            let mut tr_cnt: BTreeMap<String, u8> = BTreeMap::new();
+            for u in &dk.final_units {
+                if let Some(ch) = kb.get_champion(&u.name) {
+                    for t in &ch.traits {
+                        *tr_cnt.entry(t.clone()).or_insert(0) += 1;
+                    }
+                }
+            }
+            if let Some((best_t, cnt)) = tr_cnt.into_iter().max_by_key(|(_, c)| *c) {
+                let spec = UnitCompareEngine::parse_trait_spec(kb, &best_t);
+                let req_tier = spec
+                    .tiers
+                    .iter()
+                    .copied()
+                    .filter(|&x| x > 0 && x <= cnt)
+                    .max()
+                    .unwrap_or(2);
+                if req_tier >= 2 {
+                    core_trait_opt = Some((best_t, req_tier.min(if stage_major <= 3 { 4 } else { req_tier })));
+                }
+            }
+        }
+
+        if carry_name.is_empty() {
+            if let Some(c_int) = &board.base_intent.target_carry {
+                carry_name = c_int.clone();
+                carry_cost = kb.get_champion(c_int).map(|c| c.cost).unwrap_or(4);
+                carry_req_star = if carry_cost <= 3 { 3 } else { 2 };
+            } else if !matchup.ally_stats.primary_carry_name.is_empty()
+                && matchup.ally_stats.primary_carry_name != "未指定主C"
+            {
+                carry_name = matchup.ally_stats.primary_carry_name.clone();
+                carry_cost = kb.get_champion(&carry_name).map(|c| c.cost).unwrap_or(4);
+                carry_req_star = if carry_cost <= 2 { 3 } else { 2 };
+            }
+        }
+
+        let is_reroll_comp = carry_req_star == 3 && carry_cost <= 3;
+        let roll_level = if is_reroll_comp {
+            EconomyEngine::optimal_roll_level(kb, carry_cost)
+        } else {
+            stabilization.target_level.max(8)
+        };
+
+        // 统计场上已有二星总人数与二星前排人数
+        let mut two_star_total = 0usize;
+        let mut two_star_front = 0usize;
+        for u in &board.ally_units {
+            if u.star >= 2 {
+                two_star_total += 1;
+                if u.zone.is_frontline()
+                    || kb.get_champion(&u.name).is_some_and(|c| c.range <= 2)
+                {
+                    two_star_front += 1;
+                }
+            }
+        }
+        for (uname, &cp) in owned_copies {
+            if cp >= 3 && !board.ally_units.iter().any(|u| &u.name == uname && u.star >= 2) {
+                two_star_total += 1;
+                if kb.get_champion(uname).is_some_and(|c| c.range <= 2) {
+                    two_star_front += 1;
+                }
+            }
+        }
+
+        let carry_cur_star = if carry_name.is_empty() {
+            0
+        } else {
+            unit_effective_star(&carry_name)
+        };
+        let tank_cur_star = if tank_name.is_empty() {
+            0
+        } else {
+            unit_effective_star(&tank_name)
+        };
+
+        // 2. 构建可视化达标核查清单 (Checklist)
+        let mut checklist = Vec::new();
+
+        // 若尚处于前期/3阶段过渡且目标是 8 级四费运营阵（此时不要求 2★四费，核查过渡二星质量！）
+        let in_early_mid_transit = !is_reroll_comp && cur_lvl < roll_level && stage_major <= 3;
+
+        let carry_met = if in_early_mid_transit {
+            let req_2s = if stage_major <= 2 { 1 } else { 2 };
+            let ok = two_star_total >= req_2s || carry_cur_star >= 2;
+            checklist.push(QualityChecklistItem {
+                label: format!("过渡战力 ≥{req_2s}张2★(现{two_star_total}张)"),
+                met: ok,
+            });
+            ok
+        } else if !carry_name.is_empty() {
+            let ok = carry_cur_star >= carry_req_star;
+            checklist.push(QualityChecklistItem {
+                label: format!(
+                    "主C {carry_req_star}★{carry_name}(现{})",
+                    if carry_cur_star == 0 {
+                        "未拿".to_string()
+                    } else {
+                        format!("{carry_cur_star}★")
+                    }
+                ),
+                met: ok,
+            });
+            ok
+        } else {
+            let ok = two_star_total >= 3;
+            checklist.push(QualityChecklistItem {
+                label: format!("核心主力 2★(现{two_star_total}张)"),
+                met: ok,
+            });
+            ok
+        };
+
+        let front_met = if in_early_mid_transit {
+            let ok = two_star_front >= 1 || matchup.ally_frontline_ttc_sec >= 8.5;
+            checklist.push(QualityChecklistItem {
+                label: format!("前排 2★打工坦(现{two_star_front}张)"),
+                met: ok,
+            });
+            ok
+        } else if !tank_name.is_empty() {
+            let ok = tank_cur_star >= 2 || two_star_front >= 2;
+            checklist.push(QualityChecklistItem {
+                label: format!(
+                    "前排 2★{tank_name}(现{})",
+                    if tank_cur_star >= 2 {
+                        "2★".to_string()
+                    } else if two_star_front >= 2 {
+                        format!("{two_star_front}张2★坦")
+                    } else if tank_cur_star == 1 {
+                        "1★".to_string()
+                    } else {
+                        "未成".to_string()
+                    }
+                ),
+                met: ok,
+            });
+            ok
+        } else {
+            let ok = two_star_front >= 2;
+            checklist.push(QualityChecklistItem {
+                label: format!("前排 ≥2张2★坦(现{two_star_front}张)"),
+                met: ok,
+            });
+            ok
+        };
+
+        let trait_met = if let Some((ref tr_n, req_c)) = core_trait_opt {
+            let eff_req = if in_early_mid_transit { req_c.min(3) } else { req_c };
+            let cur_c = board.active_traits.get(tr_n).copied().unwrap_or(0);
+            let ok = cur_c >= eff_req || (in_early_mid_transit && !board.active_traits.is_empty());
+            checklist.push(QualityChecklistItem {
+                label: format!("羁绊 {eff_req}{tr_n}(现{cur_c})"),
+                met: ok,
+            });
+            ok
+        } else {
+            true
+        };
+
+        let win_threshold = if stage_major <= 3 { 56.0 } else { 58.0 };
+        let power_met = win_pct >= win_threshold;
+        checklist.push(QualityChecklistItem {
+            label: format!("场面胜率 {win_pct:.0}%≥{win_threshold:.0}%"),
+            met: power_met,
+        });
+
+        // 3. 四态精准裁决：何时继续搜、何时慢D、何时立即停手存钱上人口！
+        let is_emergency = matchup.survival.tier.is_emergency_or_worse();
+        let next_lvl = (cur_lvl + 1).min(kb.max_level());
+
+        if in_early_mid_transit && !is_emergency {
+            if stage_major == 3 && !carry_met && !front_met && win_pct < 42.0 && board.hp < 68 {
+                StabilizationQualityGate {
+                    state: QualityGateState::SlowRollOnInterest,
+                    status_badge: "中期过渡偏弱 · 小补2★止血".into(),
+                    headline: format!(
+                        "当前 Lv.{cur_lvl} 全场一星过脆（胜率仅 {win_pct:.0}%），建议小搜 6~10G 补出 2★打工前排即停手"
+                    ),
+                    checklist,
+                    action_verdict: format!(
+                        "止血后立刻恢复存 50G 利息，切勿在 Lv.{cur_lvl} 深D四费卡！主发力点仍在 Lv.{roll_level}。"
+                    ),
+                }
+            } else {
+                StabilizationQualityGate {
+                    state: QualityGateState::HoldPaceUntilRollLevel,
+                    status_badge: format!("蓄息过渡期 · 直奔 Lv.{roll_level} 再搜"),
+                    headline: format!(
+                        "当前 Lv.{cur_lvl} 未到本阵容发力级（目标 Lv.{roll_level} 开搜），靠自然白嫖与合装过渡"
+                    ),
+                    checklist,
+                    action_verdict: format!(
+                        "严禁在低等级乱按 D 消耗本金！保住整十利息按升级时刻表升至 Lv.{roll_level} 再启动大搜。"
+                    ),
+                }
+            }
+        } else if is_reroll_comp {
+            if carry_met && front_met {
+                StabilizationQualityGate {
+                    state: QualityGateState::StopRollingGoNextLevel,
+                    status_badge: "3★核心已成 · 立即停D上人口".into(),
+                    headline: format!(
+                        "🟢 3★【{carry_name}】已达成锁血（预估胜率 {win_pct:.0}%）！立即停止搜牌！"
+                    ),
+                    checklist,
+                    action_verdict: format!(
+                        "赌狗核心已毕业，继续留 Lv.{cur_lvl} 刷店收益极低；立刻存钱拉升 Lv.{next_lvl} 补高阶羁绊封顶！"
+                    ),
+                }
+            } else if cur_lvl < roll_level && !is_emergency {
+                StabilizationQualityGate {
+                    state: QualityGateState::HoldPaceUntilRollLevel,
+                    status_badge: format!("蓄满50G · 升 Lv.{roll_level} 慢D"),
+                    headline: format!(
+                        "先存满 50G 利息自然升至 Lv.{roll_level}（{carry_cost}费最高概率窗）再卡息慢 D 追 3★{carry_name}"
+                    ),
+                    checklist,
+                    action_verdict: "前期仅顺手留体系牌，不主动花钱刷新商店。".into(),
+                }
+            } else if is_emergency || board.hp <= 34 {
+                StabilizationQualityGate {
+                    state: QualityGateState::KeepRollingNow,
+                    status_badge: "血量告急 · 破息搜出3★救命".into(),
+                    headline: format!(
+                        "🔴 仅剩 {}HP 容错见底，且 3★【{carry_name}】尚未成型，必须破息大搜！",
+                        board.hp
+                    ),
+                    checklist,
+                    action_verdict: format!(
+                        "解除 50G 利息锁，下探至 {}G 底线全力冲出 3★{carry_name} 锁血保命！",
+                        matchup.survival.allowed_roll_gold_floor
+                    ),
+                }
+            } else if carry_cur_star >= 2 && win_pct >= 52.0 {
+                StabilizationQualityGate {
+                    state: QualityGateState::SlowRollOnInterest,
+                    status_badge: "2★已能稳血 · 卡50G慢D追3★".into(),
+                    headline: format!(
+                        "🟡 2★【{carry_name}】当前已能稳住血线（胜率 {win_pct:.0}%），卡 50G 利息慢 D 追三星"
+                    ),
+                    checklist,
+                    action_verdict: format!(
+                        "每回合仅用超出 50G 的利息慢搜【{carry_name}】，切勿破息梭哈（成 3★ 前禁按 F 升人口）！"
+                    ),
+                }
+            } else {
+                StabilizationQualityGate {
+                    state: QualityGateState::KeepRollingNow,
+                    status_badge: "尚未稳血 · 先搜出2★核心止血".into(),
+                    headline: format!(
+                        "🔴 当前【{carry_name}】仅 {carry_cur_star}★ 场面偏弱（胜率 {win_pct:.0}%），先下探至 30G 搜出全二星稳血"
+                    ),
+                    checklist,
+                    action_verdict: format!(
+                        "搜出 2★{carry_name} + 2★前排稳住血量后，再重新存回 50G 慢 D 追三星。"
+                    ),
+                }
+            }
+        } else {
+            // 4费 / 5费标准运营阵（已抵达 Lv.8+ 核心启动级或处于紧急锁血态）
+            if carry_met && front_met && (power_met || trait_met) {
+                if cur_lvl >= kb.max_level() {
+                    StabilizationQualityGate {
+                        state: QualityGateState::StopRollingGoNextLevel,
+                        status_badge: "主力已成型 · 满级追上限".into(),
+                        headline: format!(
+                            "🟢 双核质量已稳血（胜率 {win_pct:.0}%），已满级可补二星五费或盯无同行追三星四/五费"
+                        ),
+                        checklist,
+                        action_verdict: "场面已成型，优先针对下轮对手微调底角站位与破甲集火侧。".into(),
+                    }
+                } else {
+                    StabilizationQualityGate {
+                        state: QualityGateState::StopRollingGoNextLevel,
+                        status_badge: format!("已锁血达标 · 立即停D上 Lv.{next_lvl}"),
+                        headline: format!(
+                            "🟢 2★【{carry_name}】与二星前排已成型（胜率 {win_pct:.0}% 能赢大部分对手）！"
+                        ),
+                        checklist,
+                        action_verdict: format!(
+                            "🛑 立即停止按 D！切勿为了追全员二星把经济D崩，马上存回 50G 利息准备上 Lv.{next_lvl} 补五费上限！"
+                        ),
+                    }
+                }
+            } else if (carry_met || front_met) && win_pct >= 52.0 && !is_emergency && board.hp >= 52 {
+                let missing = if !carry_met {
+                    format!("2★{carry_name}")
+                } else if !tank_name.is_empty() {
+                    format!("2★{tank_name}")
+                } else {
+                    "二星前排".to_string()
+                };
+                StabilizationQualityGate {
+                    state: QualityGateState::SlowRollOnInterest,
+                    status_badge: "半锁血态 · 卡20~30G利息补齐双核".into(),
+                    headline: format!(
+                        "🟡 已出一半核心（血量 {}HP 尚稳），还差【{missing}】即可彻底锁血停手",
+                        board.hp
+                    ),
+                    checklist,
+                    action_verdict: format!(
+                        "保留 20~30G 利息底仓每轮小搜补出【{missing}】，一旦二星立刻停手存钱上 Lv.{next_lvl}！"
+                    ),
+                }
+            } else {
+                let floor_g = if is_emergency || board.hp <= 35 {
+                    0
+                } else {
+                    matchup.survival.allowed_roll_gold_floor.min(20)
+                };
+                let mut gaps = Vec::new();
+                if !carry_met && !carry_name.is_empty() {
+                    gaps.push(format!("2★{carry_name}"));
+                }
+                if !front_met {
+                    if !tank_name.is_empty() {
+                        gaps.push(format!("2★{tank_name}"));
+                    } else {
+                        gaps.push("2★前排主坦".to_string());
+                    }
+                }
+                let gap_txt = if gaps.is_empty() {
+                    "核心二星质量".to_string()
+                } else {
+                    gaps.join(" + ")
+                };
+                StabilizationQualityGate {
+                    state: QualityGateState::KeepRollingNow,
+                    status_badge: "质量未锁血 · 继续大搜提二星".into(),
+                    headline: format!(
+                        "🔴 场面尚未稳血（预估胜率 {win_pct:.0}%），当前急缺【{gap_txt}】！"
+                    ),
+                    checklist,
+                    action_verdict: format!(
+                        "别贪 50G 利息！在 Lv.{cur_lvl} 下探至 {floor_g}G 底线继续搜出【{gap_txt}】（单次按D主C命中率 {:.1}%），搜出后再停手存钱！",
+                        stabilization.primary_carry_roll_hit_pct
+                    ),
+                }
+            }
+        }
+    }
+
+    /// 2-1 / 3-2 / 4-2 海克斯强化三选一实时辅助选择引擎
+    /// 综合：① Blitz/OP.GG 阵容核心强化绑定 + ② 2-1定基调/3-2防纯经济暴毙/4-2拔上限铁律 + ③ 赌狗/速8节奏匹配 + ④ 物法装备防冲突
+    pub fn evaluate_augment_choice_advisor(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        effective_intent: &BaseStrategyIntent,
+        item_archetype: ItemArchetype,
+        top_recommendations: &[RankedDeckRecommendation],
+    ) -> AugmentChoiceReport {
+        let valid_choices: Vec<String> = board
+            .pending_augment_choices
+            .iter()
+            .filter(|c| !c.trim().is_empty() && c.as_str() != "海克斯强化三选一")
+            .take(3)
+            .cloned()
+            .collect();
+
+        if valid_choices.is_empty() {
+            return AugmentChoiceReport::default();
+        }
+
+        let cur_stage = if board.stage.trim().is_empty() || board.stage == "1-1" {
+            "2-1".to_string()
+        } else {
+            board.stage.trim().to_string()
+        };
+        let is_2_1 = cur_stage.starts_with("2-");
+        let is_3_2 = cur_stage.starts_with("3-");
+        let is_4_2 = cur_stage.as_str() >= "4-1";
+
+        // 统计本局此前已拿过的纯经济/经验强化个数（用于 3-2 / 4-2 严防“连拿三经济中期白给暴毙”）
+        let prev_econ_count = board
+            .active_augments
+            .iter()
+            .filter(|a| kb.classify_augment_semantics(a).0.is_pure_econ_or_xp())
+            .count();
+        let prev_combat_count = board
+            .active_augments
+            .iter()
+            .filter(|a| kb.classify_augment_semantics(a).0.is_combat_or_item())
+            .count();
+
+        // 当前主推阵容核心费用与主羁绊集合
+        let top1_opt = top_recommendations.first();
+        let mut main_carry_cost: u8 = 4;
+        let mut main_traits: BTreeSet<String> = BTreeSet::new();
+        if let Some(t1) = top1_opt {
+            if t1.deck.playstyle_tags.iter().any(|t| t.contains("5级慢D") || t.contains("6级慢D")) {
+                main_carry_cost = 2;
+            } else if t1.deck.playstyle_tags.iter().any(|t| t.contains("7级慢D")) {
+                main_carry_cost = 3;
+            }
+            for fu in &t1.deck.final_units {
+                if let Some(ch) = kb.get_champion(&fu.name) {
+                    if fu.tier >= 3 && ch.cost <= 2 {
+                        main_carry_cost = ch.cost;
+                    }
+                    for tr in &ch.traits {
+                        main_traits.insert(tr.clone());
+                    }
+                }
+            }
+        }
+        if let Some(tr_int) = &effective_intent.target_trait {
+            main_traits.insert(tr_int.clone());
+        }
+        if let Some(c_int) = &effective_intent.target_carry
+            && let Some(ch) = kb.get_champion(c_int)
+        {
+            main_carry_cost = ch.cost;
+        }
+        let is_low_cost_reroll = main_carry_cost <= 2;
+
+        let slot_names = ["左卡", "中卡", "右卡"];
+        let mut options: Vec<RankedAugmentOption> = Vec::with_capacity(valid_choices.len());
+
+        for (idx, cand) in valid_choices.iter().enumerate() {
+            let (cat, aug_opt, is_magic_only, is_phys_only) = kb.classify_augment_semantics(cand);
+            let mut score = 50.0f32;
+            let mut reasons: Vec<String> = Vec::new();
+            let mut hard_trap = false;
+
+            // 维度 1：双擎阵容大数据核心强化绑定 / 专属英雄 / 对口纹章
+            let mut hit_deck_name: Option<String> = None;
+            for rec in top_recommendations.iter().take(3) {
+                if rec
+                    .deck
+                    .anchor_augments
+                    .iter()
+                    .any(|aa| aa == cand || aa.contains(cand) || cand.contains(aa))
+                {
+                    hit_deck_name = Some(rec.deck.name_cn.clone());
+                    break;
+                }
+            }
+            if let Some(dk_n) = hit_deck_name {
+                score += 36.0;
+                reasons.push(format!("契合高胜率阵容【{dk_n}】核心推荐强化"));
+            }
+
+            match &cat {
+                AugmentTacticalCategory::HeroSpecific(hero) => {
+                    let copies = board.owned_unit_copies().get(hero).copied().unwrap_or(0);
+                    if is_2_1 || copies >= 2 || effective_intent.target_carry.as_deref() == Some(hero.as_str()) {
+                        score += 28.0 + (copies as f32 * 4.0).min(12.0);
+                        reasons.push(format!("拿了可直接围绕【{hero}】走专属赌三星强阵"));
+                    } else if effective_intent.is_active() {
+                        score -= 34.0;
+                        hard_trap = true;
+                        reasons.push(format!("与当前已定路线冲突（需重头赌【{hero}】）"));
+                    }
+                }
+                AugmentTacticalCategory::TraitEmblem(tr) => {
+                    if tr == "多羁绊纹章" {
+                        score += if is_2_1 || is_3_2 { 22.0 } else { 10.0 };
+                        reasons.push("多羁绊纹章上限极高，后期可直通九五/史密奇".into());
+                    } else if main_traits.contains(tr) || board.active_traits.contains_key(tr) {
+                        score += 30.0;
+                        reasons.push(format!("完美契合当前主线【{tr}】开高阶大羁绊"));
+                    } else if is_2_1 && !effective_intent.user_explicit {
+                        score += 8.0;
+                        reasons.push(format!("2-1 可围绕【{tr}】转职灵活定阵"));
+                    } else {
+                        score -= 28.0;
+                        hard_trap = true;
+                        reasons.push(format!("【{tr}】转职与当前阵容毫无交集"));
+                    }
+                }
+                _ => {}
+            }
+
+            // 维度 2：2-1 定基调 / 3-2 补短板防纯经济暴毙 / 4-2 决战提上限铁律
+            if is_2_1 {
+                match cat {
+                    AugmentTacticalCategory::PureEconomy | AugmentTacticalCategory::FastLevelXp => {
+                        if !is_low_cost_reroll || matches!(cat, AugmentTacticalCategory::PureEconomy) {
+                            score += 15.0;
+                            reasons.push("2-1 经济/经验复利滚雪球收益最大化".into());
+                        }
+                    }
+                    AugmentTacticalCategory::ItemArtifact | AugmentTacticalCategory::CombatPower => {
+                        score += 14.0;
+                        reasons.push("2-1 即战力/装备通用性强，易打连胜保血".into());
+                    }
+                    AugmentTacticalCategory::RerollTempo => {
+                        if is_low_cost_reroll {
+                            score += 24.0;
+                            reasons.push("低费赌狗阵在 2-1 必拿免费刷新提速追三".into());
+                        } else {
+                            score += 6.0;
+                        }
+                    }
+                    _ => {}
+                }
+            } else if is_3_2 {
+                let need_combat_badly = prev_econ_count >= 1 || board.hp < 68 || board.streak_count <= -3;
+                if need_combat_badly {
+                    if cat.is_combat_or_item() {
+                        score += 22.0;
+                        reasons.push(if prev_econ_count >= 1 {
+                            "2-1 已拿经济类，3-2 必补战力/装备稳住中期血线".into()
+                        } else {
+                            format!("当前仅 {}HP 急需补即战力止血锁血", board.hp)
+                        });
+                    } else if cat.is_pure_econ_or_xp() {
+                        score -= 25.0;
+                        hard_trap = true;
+                        reasons.push("避坑：连拿纯经济会导致4阶段毫无战力被满入暴毙".into());
+                    }
+                } else if prev_combat_count >= 1 && board.hp >= 76 && cat.is_pure_econ_or_xp() && !is_low_cost_reroll {
+                    score += 15.0;
+                    reasons.push("血量健康且已有战力符文，3-2 补经济/经验可速冲 8/9 级".into());
+                } else if cat.is_combat_or_item() {
+                    score += 14.0;
+                    reasons.push("3-2 扎实提升中期团战强度".into());
+                }
+            } else if is_4_2 {
+                if cat.is_combat_or_item() {
+                    score += 24.0;
+                    reasons.push("4-2 决胜期必拿即战力/神装直接拔高主C团战上限".into());
+                } else if matches!(cat, AugmentTacticalCategory::PureEconomy) {
+                    score -= 24.0;
+                    hard_trap = true;
+                    reasons.push("4-2 拿纯经济已无回合滚利，严重亏决战战力".into());
+                }
+            }
+
+            // 维度 3：阵容节奏匹配（赌狗禁拿速升经验类，速8运营优选升级类）
+            if is_low_cost_reroll && matches!(cat, AugmentTacticalCategory::FastLevelXp) {
+                score -= 30.0;
+                hard_trap = true;
+                reasons.push("避坑：低费赌三星需压等级卡概率，拿升级符文自毁刷卡率".into());
+            } else if !is_low_cost_reroll && main_carry_cost >= 4 {
+                if matches!(cat, AugmentTacticalCategory::FastLevelXp) && !is_4_2 {
+                    score += 12.0;
+                    reasons.push("完美加速速 8 / 速 9 找高费主 C 节奏".into());
+                }
+                if let Some(a) = aug_opt
+                    && (a.desc.contains("1费") || a.desc.contains("2费"))
+                    && !a.desc.contains("4费")
+                {
+                    score -= 22.0;
+                    hard_trap = true;
+                    reasons.push("仅加成低费卡，与高费运营主线不符".into());
+                }
+            }
+
+            // 维度 4：物 / 法装备流派防冲突
+            if matches!(item_archetype, ItemArchetype::PhysicalCarry | ItemArchetype::MeleeBruiser)
+                && is_magic_only
+            {
+                score -= 24.0;
+                hard_trap = true;
+                reasons.push("属性冲突：当前装备偏物理/战士，纯法强收益极低".into());
+            } else if matches!(item_archetype, ItemArchetype::MagicCaster) && is_phys_only {
+                score -= 24.0;
+                hard_trap = true;
+                reasons.push("属性冲突：当前装备偏法系，纯攻击力/破甲无收益".into());
+            }
+
+            if reasons.is_empty() {
+                reasons.push(format!("{}通用强化，可平稳过渡", cat.short_label()));
+            }
+
+            options.push(RankedAugmentOption {
+                slot_label: slot_names.get(idx).copied().unwrap_or("候选").to_string(),
+                name: cand.clone(),
+                category_badge: cat.short_label().to_string(),
+                verdict: if hard_trap || score < 38.0 {
+                    AugmentPickVerdict::AvoidTrap
+                } else {
+                    AugmentPickVerdict::ViableFlex
+                },
+                score,
+                reason: reasons.join("；"),
+            });
+        }
+
+        options.sort_by(|a, b| b.score.total_cmp(&a.score));
+        if let Some(first) = options.first_mut() {
+            first.verdict = AugmentPickVerdict::TopPick;
+        }
+
+        let headline = if let Some(best) = options.first() {
+            format!(
+                "★ 首选【{}】({}·{})",
+                best.name, best.slot_label, best.category_badge
+            )
+        } else {
+            "海克斯强化三选一推荐".to_string()
+        };
+
+        AugmentChoiceReport {
+            is_active: true,
+            stage: cur_stage,
+            headline,
+            options,
         }
     }
 }

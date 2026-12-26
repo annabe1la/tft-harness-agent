@@ -1,18 +1,21 @@
 use crate::auto_sync::{AutoSyncEngine, AutoSyncReport};
 use crate::combat_sim::{CombatMatchupReport, SurvivalUrgencyTier};
 use crate::config::{
-    AI_HOTKEY_PRESETS, AppConfig, CaptureConfig, normalize_ai_trigger_hotkey, normalize_proxy_url,
+    AI_HOTKEY_PRESETS, AppConfig, BLITZ_RANK_PRESETS, CaptureConfig, normalize_ai_trigger_hotkey,
+    normalize_blitz_rank, normalize_proxy_url,
 };
 use crate::economy::{
     CurrentTurnXpActionKind, EconomyEngine, RealtimeEconTimelineReport, StreakScenario,
     ThreeStarReport,
 };
 use crate::harness::{FullAnalysisBundle, HarnessEngine, TacticalAdvice};
-use crate::kb::{BASE_ITEM_COMPONENTS, IntentUpdateAction, KnowledgeBase, OpggUnitBuild};
+use crate::kb::{
+    BASE_ITEM_COMPONENTS, IntentUpdateAction, KnowledgeBase, OpggMetaDeck, OpggUnitBuild,
+};
 use crate::llm::LlmClient;
 use crate::matchmaking::{MatchmakingTracker, NextOpponentPrediction};
 use crate::meta_advisor::{
-    CompCommitmentPhase, DynamicMetaReport, MetaAdvisor, PrimaryGoalKind,
+    AugmentPickVerdict, CompCommitmentPhase, DynamicMetaReport, MetaAdvisor, QualityGateState,
 };
 use crate::quest_solver::SpecialQuestInsight;
 use crate::self_learner::SelfLearner;
@@ -23,8 +26,8 @@ use crate::vision::{
     CapturedFrameInfo, MainVisionExtract, ScoutVisionExtract, VisionPipeline, WindowCandidate,
 };
 use cpui::{
-    App, AppControl, Appearance, Bitmap, BoxShadow, Color, Gradient, IconName, Locale, Options,
-    Rect, Sizing, Style, Theme, Ui, Waker, Window,
+    App, AppControl, Appearance, Bitmap, Color, Gradient, IconName, Locale, Options, Rect, Sizing,
+    Style, Theme, Ui, Waker, Window,
 };
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -37,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const OVERLAY_WIDTH: f32 = 496.0;
+const OVERLAY_WIDTH: f32 = 512.0;
 
 const MONITOR_CHOICES: [(usize, &str); 3] = [
     (0, "主显示器 #0 (默认游戏主屏)"),
@@ -410,6 +413,7 @@ pub struct TftHarnessApp {
     pub econ_sandbox_expanded: bool,
 
     pub active_tab: usize,
+    pub gallery_source_filter: usize,
     pub deck_search_query: String,
     pub unit_search_query: String,
     pub unit_cost_filter: u8,
@@ -466,6 +470,7 @@ pub struct TftHarnessApp {
     pub overlay_initial_placed: bool,
     pub has_active_playbook: bool,
     pub in_game_detected: bool,
+    pub quit_requested: bool,
 
     tx: Sender<BgMessage>,
     rx: Receiver<BgMessage>,
@@ -550,6 +555,7 @@ impl TftHarnessApp {
             econ_scenario,
             econ_sandbox_expanded: false,
             active_tab: 0,
+            gallery_source_filter: 0,
             deck_search_query: String::new(),
             unit_search_query: String::new(),
             unit_cost_filter: 0,
@@ -603,6 +609,7 @@ impl TftHarnessApp {
             overlay_initial_placed: false,
             has_active_playbook: false,
             in_game_detected: false,
+            quit_requested: false,
             tx,
             rx,
             waker: None,
@@ -818,6 +825,90 @@ impl TftHarnessApp {
 
         thread::spawn(move || {
             match AutoSyncEngine::sync_opgg_decks_realtime(&base_dir, &cur_season, &proxy_url) {
+                Ok((new_kb, rep)) => {
+                    let _ = tx.send(BgMessage::SeasonSynced {
+                        kb: new_kb,
+                        report: rep,
+                        is_manual: true,
+                        clear_chess_sync_flag: false,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgMessage::StatusNotice(e));
+                }
+            }
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
+    /// 独立按钮 2B：实时从 Blitz.gg 统计接口拉取全量阵容（默认 PLATINUM+）并与 OP.GG 智能融合
+    fn spawn_sync_blitz_realtime(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        let base_dir = self.base_dir.clone();
+        let cur_season = self.cfg.active_season_id.clone();
+        let blitz_rank = self.cfg.blitz_rank_filter.clone();
+        let proxy_url = self.cfg.proxy_url.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        self.status_banner = format!(
+            "正在实时连接 Blitz.gg ({}) 拉取全量聚类阵容、选秀散件序与专属海克斯...",
+            normalize_blitz_rank(&blitz_rank)
+        );
+
+        thread::spawn(move || {
+            match AutoSyncEngine::sync_blitz_decks_realtime(
+                &base_dir,
+                &cur_season,
+                &blitz_rank,
+                &proxy_url,
+            ) {
+                Ok((new_kb, rep)) => {
+                    let _ = tx.send(BgMessage::SeasonSynced {
+                        kb: new_kb,
+                        report: rep,
+                        is_manual: true,
+                        clear_chess_sync_flag: false,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(BgMessage::StatusNotice(e));
+                }
+            }
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
+    /// 独立按钮 2C：一键同步 OP.GG + Blitz.gg 双擎最新阵容并完成同核交叉认证
+    fn spawn_sync_dual_decks_realtime(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        let base_dir = self.base_dir.clone();
+        let cur_season = self.cfg.active_season_id.clone();
+        let blitz_rank = self.cfg.blitz_rank_filter.clone();
+        let proxy_url = self.cfg.proxy_url.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        self.status_banner = format!(
+            "正在实时连接 OP.GG + Blitz.gg ({}) 执行双擎阵容同步与同核交叉认证...",
+            normalize_blitz_rank(&blitz_rank)
+        );
+
+        thread::spawn(move || {
+            match AutoSyncEngine::sync_all_meta_decks_realtime(
+                &base_dir,
+                &cur_season,
+                &blitz_rank,
+                &proxy_url,
+            ) {
                 Ok((new_kb, rep)) => {
                     let _ = tx.send(BgMessage::SeasonSynced {
                         kb: new_kb,
@@ -1173,7 +1264,7 @@ impl TftHarnessApp {
         self.spawn_stream_ai(true, None, Some(context));
     }
 
-    fn recompute_local(&mut self, question: Option<&str>) {
+    pub(crate) fn recompute_local(&mut self, question: Option<&str>) {
         let dry_spent = self.sentinel.is_dry_roll_state(&self.board);
         let det = HarnessEngine::build_instant_bundle(
             &self.kb,
@@ -1195,21 +1286,29 @@ impl TftHarnessApp {
         {
             self.status_banner = lock_notice;
         }
-        self.econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
+        self.refresh_econ_timeline();
+    }
+
+    fn refresh_econ_timeline(&mut self) {
+        let carry_hint: Option<(String, u8)> = self
+            .meta_report
+            .priority_hold_units
+            .iter()
+            .find(|u| u.role_tag.contains("主C"))
+            .map(|u| (u.name.clone(), u.cost));
+        self.econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline_for_comp(
             &self.kb,
             &self.board,
             self.econ_scenario,
             self.meta_report.stabilization.expected_stabilize_gold,
+            carry_hint.as_ref().map(|(n, c)| (n.as_str(), *c)),
         );
     }
 
-    /// 玩家在实时定阵罗盘中一键点选锁定某套推荐路线为主线
-    fn lock_recommended_deck(&mut self, deck_idx: usize) {
-        let Some(rec) = self.meta_report.top_recommendations.get(deck_idx) else {
-            return;
-        };
+    /// 将指定参考阵容直接拍板锁定为本局主线策略（供定阵罗盘与 Tab 3 阵容画廊共用）
+    fn apply_deck_as_locked_mainline(&mut self, dk: &OpggMetaDeck) {
         let mut t_counts: BTreeMap<String, usize> = BTreeMap::new();
-        for fu in &rec.deck.final_units {
+        for fu in &dk.final_units {
             if let Some(ch) = self.kb.get_champion(&fu.name) {
                 for t in &ch.traits {
                     *t_counts.entry(t.clone()).or_insert(0) += 1;
@@ -1221,24 +1320,38 @@ impl TftHarnessApp {
             .filter(|(_, c)| *c >= 3)
             .max_by_key(|(_, c)| *c)
             .map(|(t, _)| t);
-        let anchor_carry = rec
-            .deck
+        let anchor_carry = dk
             .final_units
             .iter()
             .filter(|u| u.is_core || !u.items.is_empty())
             .max_by_key(|u| self.kb.get_champion(&u.name).map(|c| c.cost).unwrap_or(1))
             .map(|u| u.name.clone());
-        let deck_name = rec.deck.name_cn.clone();
+        let deck_name = dk.name_cn.clone();
+        let src_tag = dk.source.clone();
         self.board.base_intent = BaseStrategyIntent {
             target_trait: anchor_trait,
             target_carry: anchor_carry,
-            source_note: "玩家一键拍板锁定".into(),
+            source_note: format!("玩家拍板锁定[{src_tag}]"),
             user_explicit: true,
             auto_committed_lock: true,
-            committed_deck_id: Some(rec.deck.id.clone()),
+            committed_deck_id: Some(dk.id.clone()),
         };
         self.recompute_local(None);
-        self.status_banner = format!("🔒 已锁定本局主线阵容：【{deck_name}】（上人口规划、留牌清单与锁血期望已同步对齐）");
+        self.status_banner = format!(
+            "🔒 已锁定本局主线阵容：【{deck_name}】({src_tag}) · 上人口规划、留牌清单与锁血期望已同步对齐"
+        );
+    }
+
+    /// 玩家在实时定阵罗盘中一键点选锁定某套推荐路线为主线
+    fn lock_recommended_deck(&mut self, deck_idx: usize) {
+        if let Some(dk) = self
+            .meta_report
+            .top_recommendations
+            .get(deck_idx)
+            .map(|r| r.deck.clone())
+        {
+            self.apply_deck_as_locked_mainline(&dk);
+        }
     }
 
     fn spawn_ask_ai(&mut self, capture_screen: bool, custom_question: Option<String>) {
@@ -1623,23 +1736,31 @@ impl TftHarnessApp {
         self.auto_clear_hud_on_game_over("已清空 HUD 提示面板与旧局记牌，进入新对局待命态。");
     }
 
-    // ======================= Window 2: 多回合战术剧本 & 按需解惑悬浮窗 =======================
+    // ======================= Window 2: 多回合战术剧本 & 按需解惑悬浮窗 (全流式防挤压 + 高 DPI 工作区自适应) =======================
+    #[cfg(test)]
+    pub fn render_overlay_for_test(&mut self, ui: &mut Ui<'_>) {
+        self.render_overlay(ui);
+    }
+
     fn render_overlay(&mut self, ui: &mut Ui<'_>) {
+        let monitor_work_area = ui.window_monitor().map(|m| m.work_area);
         if !self.overlay_initial_placed
-            && let Some(mon) = ui.window_monitor()
+            && let Some(area) = monitor_work_area
         {
-            let area = mon.work_area;
-            let tx = (area.right() - OVERLAY_WIDTH - 18.0).max(12.0);
-            let ty = (area.y + 16.0).max(12.0);
+            let tx = (area.right() - OVERLAY_WIDTH - 16.0).max(10.0);
+            let ty = (area.y + 14.0).max(10.0);
             self.overlay_initial_placed = true;
             ui.set_window_position(tx, ty);
         }
+        let monitor_max_h = monitor_work_area
+            .map(|a| (a.h - 28.0).clamp(320.0, 880.0))
+            .unwrap_or(820.0);
 
         let effective_lock = self.overlay_locked && !self.question_box_open;
         ui.set_click_through(effective_lock);
 
-        let outer_bg = Color::hex(0x070c17).alpha(0.94);
-        let section_bg = Color::hex(0x0d1627).alpha(0.92);
+        let outer_bg = Color::hex(0x070c17).alpha(0.95);
+        let section_bg = Color::hex(0x0d1627).alpha(0.93);
         let is_emergency_mode = (self.in_game_detected || self.has_active_playbook)
             && self.matchup.survival.tier.is_emergency_or_worse();
         let has_pivot_alert = self.sentinel.active_alert.is_some() || is_emergency_mode;
@@ -1675,114 +1796,65 @@ impl TftHarnessApp {
                 Style::column()
                     .w_fill()
                     .p(12)
-                    .gap(8)
+                    .gap(7)
                     .bg(outer_bg)
                     .bg_gradient(Gradient::linear(
                         180.0,
-                        Color::hex(0x111d33).alpha(0.95),
-                        Color::hex(0x070b14).alpha(0.95),
+                        Color::hex(0x111d33).alpha(0.96),
+                        Color::hex(0x070b14).alpha(0.96),
                     ))
                     .border(if has_pivot_alert { 2 } else { 1 }, border_col)
-                    .rounded(20),
+                    .rounded(18),
             )
             .children_with_response(|ui| {
-                // ------------------ 顶栏：品牌徽标 + 盘面胶囊 + 折叠/提问/穿透控制 ------------------
-                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                // ------------------ 顶栏首行：仅放固定品牌短标 + 右侧窗口控制键 (绝不与动态胶囊混排挤压) ------------------
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(6)
+                    .drag_window()
+                    .children(|ui| {
                     if let Some(icon) = &self.app_icon {
                         ui.image(icon)
                             .size(20, 20)
                             .alt("TFT Harness²")
                             .tooltip("TFT Harness² · 海克斯多回合战术参谋");
                     }
-                    if effective_lock {
-                        ui.icon(IconName::Lock).size(13).text_color(cyan_col);
-                    } else {
-                        ui.icon(IconName::Move).size(13).text_color(amber_light);
-                    }
+                    ui.text("TFT Harness²")
+                        .text_size(12.2)
+                        .font_bold()
+                        .text_color(Color::hex(0xf1f5f9))
+                        .truncate();
 
-                    if !self.in_game_detected && !self.has_active_playbook {
-                        ui.container(Style::row().px(9).py(2).bg(Color::hex(0x192740)).rounded(99))
-                            .children(|ui| {
-                                ui.text(format_args!("{} · 未进局待命", self.kb.season_id))
-                                    .text_size(11.0)
-                                    .font_medium()
-                                    .text_color(Color::hex(0xe2e8f0));
-                            });
-                    } else {
-                        let surv_tier = self.matchup.survival.tier;
-                        let hp_fg = match surv_tier {
-                            SurvivalUrgencyTier::LastStandAllIn | SurvivalUrgencyTier::Emergency => {
-                                red_col
-                            }
-                            SurvivalUrgencyTier::Caution => amber_light,
-                            SurvivalUrgencyTier::Healthy => green_light,
-                        };
-                        for (txt, fg, bg) in [
-                            (
-                                format!("{} · {}", self.kb.season_id, self.board.stage),
-                                Color::hex(0xe2e8f0),
-                                Color::hex(0x192740),
-                            ),
-                            (format!("Lv.{}", self.board.level), cyan_col, cyan_col.alpha(0.14)),
-                            (format!("{}G", self.board.gold), amber_light, amber_col.alpha(0.15)),
-                            (
-                                format!(
-                                    "{}HP(~{:.1}波)",
-                                    self.board.hp, self.matchup.survival.expected_tolerance_lives
-                                ),
-                                hp_fg,
-                                hp_fg.alpha(0.16),
-                            ),
-                        ] {
-                            ui.container(Style::row().px(8).py(2).bg(bg).rounded(99))
-                                .children(|ui| {
-                                    ui.text(txt).text_size(11.0).font_medium().text_color(fg);
-                                });
-                        }
-                        if self.board.streak_count != 0
-                            || self.econ_timeline.streak_badge.contains("连")
-                        {
-                            let is_win_s = self.board.streak_count > 0
-                                || self.econ_timeline.streak_badge.contains("连胜");
-                            let s_col = if is_win_s { amber_light } else { cyan_col };
-                            ui.container(
-                                Style::row()
-                                    .px(8)
-                                    .py(2)
-                                    .bg(s_col.alpha(0.16))
-                                    .border(1, s_col.alpha(0.45))
-                                    .rounded(99),
-                            )
-                            .children(|ui| {
-                                ui.text(&self.econ_timeline.streak_badge)
-                                    .text_size(10.8)
-                                    .font_bold()
-                                    .text_color(s_col);
-                            });
-                        }
-                    }
-                    let xp_dyn_hud = EconomyEngine::resolve_xp_dynamics(&self.kb, &self.board);
-                    if xp_dyn_hud.is_accelerated() {
-                        ui.container(
-                            Style::row()
-                                .px(7)
-                                .py(2)
-                                .bg(purple_col.alpha(0.18))
-                                .border(1, purple_col.alpha(0.45))
-                                .rounded(99),
-                        )
-                        .children(|ui| {
-                            ui.text(format_args!(
-                                "⚡+{}XP/轮·{}G={}XP",
-                                xp_dyn_hud.passive_xp_per_round,
-                                xp_dyn_hud.buy_gold_cost,
-                                xp_dyn_hud.buy_xp_gain
-                            ))
-                            .text_size(10.5)
-                            .font_bold()
-                            .text_color(purple_col);
-                        });
-                    }
+                    let mode_col = if effective_lock { cyan_col } else { amber_light };
+                    ui.container(
+                        Style::row()
+                            .px(7)
+                            .py(2)
+                            .gap(4)
+                            .items_center()
+                            .bg(mode_col.alpha(0.15))
+                            .border(1, mode_col.alpha(0.42))
+                            .rounded(99),
+                    )
+                    .children(|ui| {
+                        ui.icon(if effective_lock {
+                            IconName::Lock
+                        } else {
+                            IconName::Move
+                        })
+                        .size(11)
+                        .text_color(mode_col);
+                        ui.text(if effective_lock {
+                            "穿透中 (Alt+L解锁)"
+                        } else {
+                            "可拖动"
+                        })
+                        .text_size(10.5)
+                        .font_medium()
+                        .text_color(mode_col)
+                        .truncate();
+                    });
 
                     ui.spacer();
 
@@ -1839,11 +1911,12 @@ impl TftHarnessApp {
                             self.overlay_locked = true;
                         }
                         if ui
-                            .button("关闭")
+                            .button("隐藏")
                             .icon(IconName::Close)
                             .icon_only()
                             .ghost()
                             .small()
+                            .tooltip("隐藏悬浮窗 (按 Alt+H 可随时重新唤出)")
                             .clicked()
                         {
                             clicked_ctrl = true;
@@ -1852,849 +1925,1054 @@ impl TftHarnessApp {
                     }
                 });
 
-                // ------------------ 动态横幅 A：5 秒自主巡视时间窗倒计时条 ------------------
-                if self.scout_window_cancel.is_some() {
-                    let rem_sec = (self.scout_remaining_ms as f32) / 1000.0;
-                    let total_sec = (self.cfg.scout_window_seconds.max(1)) as f32;
-                    let prog = (rem_sec / total_sec).clamp(0.05, 1.0);
-
-                    ui.container(
-                        Style::column()
-                            .w_fill()
-                            .p(9)
-                            .gap(5)
-                            .bg(green_col.alpha(0.16))
-                            .border(1, green_col)
-                            .rounded(9),
-                    )
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.spinner().size(13);
+                // ------------------ 顶栏次行：ui.flow() 流式自动折行盘面胶囊条 (再多胶囊也绝不挤成竖排叠字) ------------------
+                ui.flow().w_fill().items_center().gap(5).children(|ui| {
+                    if !self.in_game_detected && !self.has_active_playbook {
+                        ui.container(Style::row().px(8).py(2).bg(Color::hex(0x192740)).rounded(99))
+                            .children(|ui| {
+                                ui.text(format_args!("{} · 未进局待命", self.kb.season_id))
+                                    .text_size(10.8)
+                                    .font_medium()
+                                    .text_color(Color::hex(0xe2e8f0))
+                                    .truncate();
+                            });
+                    } else {
+                        let surv_tier = self.matchup.survival.tier;
+                        let hp_fg = match surv_tier {
+                            SurvivalUrgencyTier::LastStandAllIn | SurvivalUrgencyTier::Emergency => {
+                                red_col
+                            }
+                            SurvivalUrgencyTier::Caution => amber_light,
+                            SurvivalUrgencyTier::Healthy => green_light,
+                        };
+                        for (txt, fg, bg) in [
+                            (
+                                format!("{} · {}", self.kb.season_id, self.board.stage),
+                                Color::hex(0xe2e8f0),
+                                Color::hex(0x192740),
+                            ),
+                            (format!("Lv.{}", self.board.level), cyan_col, cyan_col.alpha(0.14)),
+                            (format!("{}G", self.board.gold), amber_light, amber_col.alpha(0.15)),
+                            (
+                                format!(
+                                    "{}HP(~{:.1}波)",
+                                    self.board.hp, self.matchup.survival.expected_tolerance_lives
+                                ),
+                                hp_fg,
+                                hp_fg.alpha(0.16),
+                            ),
+                        ] {
+                            ui.container(Style::row().px(8).py(2).bg(bg).rounded(99))
+                                .children(|ui| {
+                                    ui.text(txt)
+                                        .text_size(10.8)
+                                        .font_medium()
+                                        .text_color(fg)
+                                        .truncate();
+                                });
+                        }
+                        if self.board.streak_count != 0
+                            || self.econ_timeline.streak_badge.contains("连")
+                        {
+                            let is_win_s = self.board.streak_count > 0
+                                || self.econ_timeline.streak_badge.contains("连胜");
+                            let s_col = if is_win_s { amber_light } else { cyan_col };
+                            ui.container(
+                                Style::row()
+                                    .px(8)
+                                    .py(2)
+                                    .bg(s_col.alpha(0.16))
+                                    .border(1, s_col.alpha(0.45))
+                                    .rounded(99),
+                            )
+                            .children(|ui| {
+                                ui.text(&self.econ_timeline.streak_badge)
+                                    .text_size(10.8)
+                                    .font_bold()
+                                    .text_color(s_col)
+                                    .truncate();
+                            });
+                        }
+                    }
+                    let xp_dyn_hud = EconomyEngine::resolve_xp_dynamics(&self.kb, &self.board);
+                    if xp_dyn_hud.is_accelerated() {
+                        ui.container(
+                            Style::row()
+                                .px(7)
+                                .py(2)
+                                .bg(purple_col.alpha(0.18))
+                                .border(1, purple_col.alpha(0.45))
+                                .rounded(99),
+                        )
+                        .children(|ui| {
                             ui.text(format_args!(
-                                "巡视时间窗开启中 ({rem_sec:.1}s) · 已采集 {} 帧 | 局内按 1 / 2 键上下查看对手，再按 Alt+2 结束",
-                                self.scout_captured_count
+                                "⚡+{}XP/轮·{}G={}XP",
+                                xp_dyn_hud.passive_xp_per_round,
+                                xp_dyn_hud.buy_gold_cost,
+                                xp_dyn_hud.buy_xp_gain
                             ))
-                            .text_size(11.5)
+                            .text_size(10.5)
                             .font_bold()
-                            .text_color(green_light);
+                            .text_color(purple_col)
+                            .truncate();
                         });
-                        let bw = OVERLAY_WIDTH - 46.0;
-                        ui.canvas(bw, 5).paint(move |p| {
-                            let (w, h) = p.size();
-                            p.rounded(Rect::new(0.0, 0.0, w, h), 2.5, Color::hex(0x0b1726));
-                            p.rounded(Rect::new(0.0, 0.0, w * prog, h), 2.5, green_light);
-                        });
-                    });
-                }
-
-                // ------------------ 动态横幅 B：后台静默哨兵捕获到的战术突变金色提醒条 ------------------
-                if let Some(alert) = &self.sentinel.active_alert {
-                    let a_col = match alert.kind {
-                        PivotTriggerKind::DryRollBailout
-                        | PivotTriggerKind::LowHpSurvivalLine
-                        | PivotTriggerKind::OpponentThreeStarDenial => red_col,
-                        _ => amber_light,
-                    };
-                    ui.container(
-                        Style::column()
-                            .w_fill()
-                            .p(9)
-                            .gap(4)
-                            .bg(a_col.alpha(0.15))
-                            .border(1, a_col)
-                            .rounded(9),
-                    )
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.icon(IconName::Zap).size(14).text_color(a_col);
-                            ui.text(&alert.title)
-                                .text_size(12.0)
-                                .font_bold()
-                                .text_color(a_col);
-                            ui.spacer();
-                            if !effective_lock {
-                                if ui
-                                    .button(format!("呼叫AI ({})", self.cfg.ai_trigger_hotkey))
-                                    .primary()
-                                    .small()
-                                    .clicked()
-                                {
-                                    clicked_ctrl = true;
-                                    trigger_quick_ask = true;
-                                }
-                                if ui.button("忽略").ghost().small().clicked() {
-                                    clicked_ctrl = true;
-                                    dismiss_alert = true;
-                                }
-                            } else {
-                                ui.badge(format_args!("按 {} 问AI", self.cfg.ai_trigger_hotkey))
-                                    .warning();
-                            }
-                        });
-                        ui.text(&alert.detail).w_fill().text_size(11.5);
-                    });
-                }
-
-                // ------------------ 动态横幅 B2：野怪回合 (1-3/1-4/2-7/3-7/4-7) 0-Token 留牌/卖牌吃息精算条 ------------------
-                let hold_whitelist: Vec<String> = self
-                    .meta_report
-                    .priority_hold_units
-                    .iter()
-                    .map(|u| u.name.clone())
-                    .collect();
-                let denial_locks: Vec<String> = self
-                    .next_opponent
-                    .denial_targets
-                    .iter()
-                    .map(|d| d.unit_name.clone())
-                    .collect();
-                if let Some(pve_plan) = EconomyEngine::evaluate_pve_interest(
-                    &self.kb,
-                    &self.board,
-                    &hold_whitelist,
-                    &denial_locks,
-                ) {
-                    ui.container(
-                        Style::column()
-                            .w_fill()
-                            .p(9)
-                            .gap(4)
-                            .bg(Color::hex(0x06281e).alpha(0.88))
-                            .border(1, green_light.alpha(0.75))
-                            .rounded(9),
-                    )
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text(&pve_plan.headline)
-                                .text_size(12.0)
-                                .font_bold()
-                                .text_color(green_light);
-                            ui.spacer();
-                            ui.badge("0 Token 本地精算").success();
-                        });
-                        ui.text(&pve_plan.detail_advice)
-                            .w_fill()
-                            .text_size(11.2)
-                            .text_color(Color::hex(0xd1fae5));
-                    });
-                }
-
-                // ------------------ 动态横幅 C0：商店现牌必拿绿框即时高亮条 ------------------
-                let shop_must_buys: Vec<String> = self
-                    .board
-                    .shop_cards
-                    .iter()
-                    .filter(|s| {
-                        self.meta_report
-                            .priority_hold_units
-                            .iter()
-                            .any(|h| &h.name == *s)
-                            || self
-                                .next_opponent
-                                .denial_targets
-                                .iter()
-                                .any(|d| &d.unit_name == *s)
-                    })
-                    .cloned()
-                    .collect();
-                if !shop_must_buys.is_empty() {
-                    ui.container(
-                        Style::row()
-                            .w_fill()
-                            .px(10)
-                            .py(7)
-                            .gap(6)
-                            .items_center()
-                            .bg(Color::hex(0x063826).alpha(0.95))
-                            .border(1, green_light)
-                            .rounded(11),
-                    )
-                    .children(|ui| {
-                        ui.icon(IconName::ShoppingBag)
-                            .size(15)
-                            .text_color(green_light);
-                        ui.text(format_args!(
-                            "🛒 当前商店立即拿牌：【{}】",
-                            shop_must_buys.join(" / ")
-                        ))
-                        .w_fill()
-                        .text_size(12.2)
-                        .font_bold()
-                        .text_color(Color::hex(0xecfdf5));
-                    });
-                }
-
-                // ------------------ 动态横幅 C：Alt+Q 悬浮单行提问框 + 4 枚救命困惑胶囊 ------------------
-                if self.question_box_open {
-                    ui.container(
-                        Style::column()
-                            .w_fill()
-                            .p(10)
-                            .gap(7)
-                            .bg(Color::hex(0x10203a))
-                            .border(1, cyan_col)
-                            .rounded(10),
-                    )
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.icon(IconName::Sparkle).size(14).text_color(cyan_col);
-                            ui.text("你当前有什么困惑？（点选胶囊或输入回车，AI 将生成未来多回合解法）")
-                                .text_size(11.5)
-                                .font_bold()
-                                .text_color(cyan_col);
-                        });
-
-                        ui.flow().w_fill().gap(5).children(|ui| {
-                            for pill_q in QUICK_QUESTION_PILLS {
-                                if ui.button(pill_q).outline().small().clicked() {
-                                    clicked_ctrl = true;
-                                    chosen_question = Some(pill_q.to_string());
-                                }
-                            }
-                        });
-
-                        ui.row().w_fill().gap(6).children(|ui| {
-                            let submitted = ui
-                                .text_input(&mut self.user_question_draft)
-                                .autofocus()
-                                .placeholder("输入具体纠结，如：两家同行抢铁男该硬D还是转？回车发送")
-                                .submitted();
-                            if submitted && !self.user_question_draft.trim().is_empty() {
-                                chosen_question = Some(self.user_question_draft.trim().to_string());
-                            }
-                            if ui.button("发送").primary().small().clicked()
-                                && !self.user_question_draft.trim().is_empty()
-                            {
-                                clicked_ctrl = true;
-                                chosen_question = Some(self.user_question_draft.trim().to_string());
-                            }
-                        });
-                    });
-                }
+                    }
+                });
 
                 if self.overlay_collapsed {
                     ui.text(format_args!(
-                        "当前状态: {} · 按 Alt+1 生成剧本 / Alt+Q 提问 / Alt+2 巡视窗",
+                        "当前状态: {} · 按 {} 问AI / Alt+Q 打字提问 / Alt+2 巡视窗",
                         if self.has_active_playbook {
                             self.advice.primary_goal_badge.as_str()
                         } else {
                             "待进局"
-                        }
+                        },
+                        self.cfg.ai_trigger_hotkey
                     ))
                     .w_fill()
-                    .text_size(11.5)
+                    .line_height(17)
+                    .text_size(11.3)
                     .muted();
                     return;
                 }
 
-                // 尚未进入对局且未发起提问时：展示干净纯粹的实机待命舱
-                if !self.has_active_playbook
-                    && !self.ai_streaming
-                    && self.ai_stream_text.is_empty()
-                    && self.ai_error_text.is_none()
-                {
-                    let is_cap_on = self.capture_running.load(Ordering::Relaxed);
-                    ui.container(
-                        Style::column()
-                            .w_fill()
-                            .p(12)
-                            .gap(6)
-                            .bg(section_bg)
-                            .border(1, Color::hex(0x1f314d))
-                            .rounded(12),
-                    )
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.icon(IconName::Sparkle).size(15).text_color(cyan_col);
-                            ui.text(if is_cap_on {
-                                "🟢 实时捕获运行中 · 等待进入 TFT 对局画面"
-                            } else {
-                                "⚪ 待命就绪 · 请在主窗口点击【开启游戏捕获】或【开启屏幕捕获】"
-                            })
-                            .text_size(12.2)
-                            .font_bold()
-                            .text_color(if is_cap_on { green_light } else { cyan_col });
-                        });
-                        ui.text(format_args!(
-                            "• 开启捕获后：后台 0-Token 实时监控阶段、整十利息曲线、真实激活羁绊与商店必买提醒；\n• 按 [{}] 一键触发 AI 流式参谋（或按 Alt+Q 输入我想玩什么阵容定下基本策略基调）；\n• 局内按 1 / 2 键上下查看对手自动记牌；对局结束自动清空本面板。",
-                            self.cfg.ai_trigger_hotkey
-                        ))
-                            .w_fill()
-                            .text_size(11.3)
-                            .text_color(Color::hex(0xcbd5e1));
-                    });
-                    return;
-                }
+                // ------------------ 主体滚动自适应区：在 125%/150% 高 DPI 矮屏下自动封顶支持滚轮，常规高度自然贴合 ------------------
+                let max_body_h = (monitor_max_h - 86.0).max(210.0);
+                ui.scroll().w_fill().max_h(max_body_h).children(|ui| {
+                    ui.column().w_fill().gap(7).children(|ui| {
+                        // 动态横幅 A：5 秒自主巡视时间窗倒计时条
+                        if self.scout_window_cancel.is_some() {
+                            let rem_sec = (self.scout_remaining_ms as f32) / 1000.0;
+                            let total_sec = (self.cfg.scout_window_seconds.max(1)) as f32;
+                            let prog = (rem_sec / total_sec).clamp(0.05, 1.0);
 
-                // ================== 板块 ⓪：实时 AI 流式参谋 & 提问直答舱 (逐字流式刷新，错误直报绝不吞字) ==================
-                if self.ai_streaming
-                    || !self.ai_stream_text.is_empty()
-                    || self.ai_error_text.is_some()
-                {
-                    let stream_border = if self.ai_error_text.is_some() {
-                        amber_col
-                    } else if self.ai_streaming {
-                        cyan_col
-                    } else {
-                        Color::hex(0x38bdf8).alpha(0.55)
-                    };
-                    ui.container(
-                        Style::column()
-                            .w_fill()
-                            .p(10)
-                            .gap(6)
-                            .bg(Color::hex(0x0b192e).alpha(0.95))
-                            .border(1, stream_border)
-                            .rounded(14),
-                    )
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            if self.ai_streaming {
-                                ui.spinner().size(13);
-                            } else {
-                                ui.icon(IconName::Sparkle).size(14).text_color(cyan_col);
-                            }
-                            ui.text(if self.ai_header_label.is_empty() {
-                                "💬 实时 AI 战术参谋"
-                            } else {
-                                self.ai_header_label.as_str()
-                            })
-                            .text_size(11.8)
-                            .font_bold()
-                            .text_color(cyan_col);
-                            ui.spacer();
-                            if self.ai_streaming {
-                                ui.badge("实时流式生成中...").primary();
-                            }
-                        });
-
-                        if !self.ai_stream_text.is_empty() {
-                            ui.text(&self.ai_stream_text)
-                                .w_fill()
-                                .text_size(12.2)
-                                .text_color(Color::hex(0xf8fafc));
-                        } else if self.ai_streaming {
-                            ui.text("正在结合当前盘面与对手卡池连接大模型流式推演，首字即将到达...")
-                                .w_fill()
-                                .text_size(11.5)
-                                .text_color(muted_col);
-                        }
-
-                        if let Some(err_msg) = &self.ai_error_text {
-                            ui.text(format_args!("⚠️ 接口提示：{err_msg}"))
-                                .w_fill()
-                                .text_size(11.2)
-                                .text_color(amber_light);
-                        }
-                    });
-                }
-
-                // ================== 板块 ⓪·5：🧭 这把玩什么 · 实时来牌&野怪爆装定阵罗盘 ==================
-                {
-                    let cd = &self.meta_report.comp_direction;
-                    let phase_col = match cd.phase {
-                        CompCommitmentPhase::LockedMainline => green_light,
-                        CompCommitmentPhase::GoldenDecisionWindow => amber_light,
-                        CompCommitmentPhase::EarlyFlexScouting => cyan_col,
-                    };
-                    ui.container(
-                        Style::column()
-                            .w_fill()
-                            .px(10)
-                            .py(8)
-                            .gap(4)
-                            .bg(Color::hex(0x0c192d).alpha(0.94))
-                            .border(1, phase_col.alpha(0.48))
-                            .rounded(12),
-                    )
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.icon(IconName::Compass).size(14).text_color(phase_col);
-                            ui.text(format_args!("🧭 {}", cd.headline))
-                                .text_size(11.6)
-                                .font_bold()
-                                .text_color(Color::hex(0xe0f2fe));
-                            ui.spacer();
                             ui.container(
-                                Style::row()
-                                    .px(6)
-                                    .py(1)
-                                    .bg(phase_col.alpha(0.16))
-                                    .border(1, phase_col.alpha(0.45))
-                                    .rounded(99),
+                                Style::column()
+                                    .w_fill()
+                                    .p(9)
+                                    .gap(5)
+                                    .bg(green_col.alpha(0.16))
+                                    .border(1, green_col)
+                                    .rounded(9),
                             )
                             .children(|ui| {
-                                ui.text(&cd.phase_badge)
-                                    .text_size(10.2)
+                                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.spinner().size(13);
+                                    ui.text(format_args!(
+                                        "巡视时间窗开启中 ({rem_sec:.1}s) · 已采集 {} 帧 | 局内按 1/2 查看对手",
+                                        self.scout_captured_count
+                                    ))
+                                    .w_fill()
+                                    .text_size(11.4)
                                     .font_bold()
-                                    .text_color(phase_col);
+                                    .text_color(green_light);
+                                });
+                                let bw = OVERLAY_WIDTH - 48.0;
+                                ui.canvas(bw, 5).paint(move |p| {
+                                    let (w, h) = p.size();
+                                    p.rounded(Rect::new(0.0, 0.0, w, h), 2.5, Color::hex(0x0b1726));
+                                    p.rounded(Rect::new(0.0, 0.0, w * prog, h), 2.5, green_light);
+                                });
                             });
-                            if !effective_lock {
-                                if self.board.base_intent.is_active() {
-                                    if ui
-                                        .button("解锁摇摆")
-                                        .ghost()
-                                        .small()
-                                        .tooltip("解除当前锁定的路线，恢复按来牌与爆装动态重排")
-                                        .clicked()
+                        }
+
+                        // 动态横幅 B：后台静默哨兵捕获到的战术突变提醒条 (标题与正文独立满宽，绝不与按钮互挤)
+                        if let Some(alert) = &self.sentinel.active_alert {
+                            let a_col = match alert.kind {
+                                PivotTriggerKind::DryRollBailout
+                                | PivotTriggerKind::LowHpSurvivalLine
+                                | PivotTriggerKind::OpponentThreeStarDenial => red_col,
+                                _ => amber_light,
+                            };
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(9)
+                                    .gap(4)
+                                    .bg(a_col.alpha(0.15))
+                                    .border(1, a_col)
+                                    .rounded(9),
+                            )
+                            .children(|ui| {
+                                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.icon(IconName::Zap).size(14).text_color(a_col);
+                                    ui.text("战术转折提醒")
+                                        .text_size(11.2)
+                                        .font_bold()
+                                        .text_color(a_col);
+                                    ui.spacer();
+                                    if !effective_lock {
+                                        if ui
+                                            .button(format!("问AI ({})", self.cfg.ai_trigger_hotkey))
+                                            .primary()
+                                            .small()
+                                            .clicked()
+                                        {
+                                            clicked_ctrl = true;
+                                            trigger_quick_ask = true;
+                                        }
+                                        if ui.button("忽略").ghost().small().clicked() {
+                                            clicked_ctrl = true;
+                                            dismiss_alert = true;
+                                        }
+                                    } else {
+                                        ui.badge(format_args!("按 {} 问AI", self.cfg.ai_trigger_hotkey))
+                                            .warning();
+                                    }
+                                });
+                                ui.text(&alert.title)
+                                    .w_fill()
+                                    .line_height(17)
+                                    .text_size(11.8)
+                                    .font_bold()
+                                    .text_color(a_col);
+                                ui.text(&alert.detail)
+                                    .w_fill()
+                                    .line_height(17)
+                                    .text_size(11.3);
+                            });
+                        }
+
+                        // 动态横幅 B2：野怪回合 0-Token 留牌/卖牌吃息精算条
+                        let hold_whitelist: Vec<String> = self
+                            .meta_report
+                            .priority_hold_units
+                            .iter()
+                            .map(|u| u.name.clone())
+                            .collect();
+                        let denial_locks: Vec<String> = self
+                            .next_opponent
+                            .denial_targets
+                            .iter()
+                            .map(|d| d.unit_name.clone())
+                            .collect();
+                        if let Some(pve_plan) = EconomyEngine::evaluate_pve_interest(
+                            &self.kb,
+                            &self.board,
+                            &hold_whitelist,
+                            &denial_locks,
+                        ) {
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(9)
+                                    .gap(4)
+                                    .bg(Color::hex(0x06281e).alpha(0.88))
+                                    .border(1, green_light.alpha(0.75))
+                                    .rounded(9),
+                            )
+                            .children(|ui| {
+                                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.text("野怪回合利息精算")
+                                        .text_size(11.2)
+                                        .font_bold()
+                                        .text_color(green_light);
+                                    ui.spacer();
+                                    ui.badge("0 Token 本地精算").success();
+                                });
+                                ui.text(&pve_plan.headline)
+                                    .w_fill()
+                                    .line_height(17)
+                                    .text_size(11.8)
+                                    .font_bold()
+                                    .text_color(green_light);
+                                ui.text(&pve_plan.detail_advice)
+                                    .w_fill()
+                                    .line_height(17)
+                                    .text_size(11.2)
+                                    .text_color(Color::hex(0xd1fae5));
+                            });
+                        }
+
+                        // 计算当前商店立即可抓的目标牌（主线留牌 + 卡对手追三目标）
+                        let shop_must_buys: Vec<String> = self
+                            .board
+                            .shop_cards
+                            .iter()
+                            .filter(|s| {
+                                self.meta_report
+                                    .priority_hold_units
+                                    .iter()
+                                    .any(|h| &h.name == *s)
+                                    || self
+                                        .next_opponent
+                                        .denial_targets
+                                        .iter()
+                                        .any(|d| &d.unit_name == *s)
+                            })
+                            .cloned()
+                            .collect();
+
+                        // 动态横幅 C：Alt+Q 悬浮提问框 + 4 枚救命困惑胶囊
+                        if self.question_box_open {
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(10)
+                                    .gap(7)
+                                    .bg(Color::hex(0x10203a))
+                                    .border(1, cyan_col)
+                                    .rounded(10),
+                            )
+                            .children(|ui| {
+                                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.icon(IconName::Sparkle).size(14).text_color(cyan_col);
+                                    ui.text("输入当前困惑或点选胶囊（回车发送）：")
+                                        .w_fill()
+                                        .text_size(11.4)
+                                        .font_bold()
+                                        .text_color(cyan_col);
+                                });
+
+                                ui.flow().w_fill().gap(5).children(|ui| {
+                                    for pill_q in QUICK_QUESTION_PILLS {
+                                        if ui.button(pill_q).outline().small().clicked() {
+                                            clicked_ctrl = true;
+                                            chosen_question = Some(pill_q.to_string());
+                                        }
+                                    }
+                                });
+
+                                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.container(Style::row().w(Sizing::FILL)).children(|ui| {
+                                        let submitted = ui
+                                            .text_input(&mut self.user_question_draft)
+                                            .autofocus()
+                                            .placeholder("如：两家同行抢主C该硬D还是转？回车发送")
+                                            .submitted();
+                                        if submitted && !self.user_question_draft.trim().is_empty() {
+                                            chosen_question =
+                                                Some(self.user_question_draft.trim().to_string());
+                                        }
+                                    });
+                                    if ui.button("发送").primary().small().clicked()
+                                        && !self.user_question_draft.trim().is_empty()
                                     {
                                         clicked_ctrl = true;
-                                        trigger_clear_intent = true;
+                                        chosen_question =
+                                            Some(self.user_question_draft.trim().to_string());
                                     }
-                                } else if !self.meta_report.top_recommendations.is_empty()
-                                    && ui
-                                        .button("拍板锁阵")
-                                        .outline()
-                                        .small()
-                                        .tooltip("提前拍板锁死当前 Top1 推荐阵容")
-                                        .clicked()
-                                {
-                                    clicked_ctrl = true;
-                                    trigger_lock_top1 = true;
-                                }
-                            }
-                        });
-
-                        if let Some(top1) = self.meta_report.top_recommendations.first()
-                            && !top1.why_this_deck.is_empty()
-                        {
-                            ui.text(format_args!("🧩 依据：{}", top1.why_this_deck))
-                                .w_fill()
-                                .text_size(11.0)
-                                .text_color(Color::hex(0xcbd5e1));
-                        }
-
-                        if !self.board.item_bench.is_empty() {
-                            ui.row().w_fill().items_center().gap(4).children(|ui| {
-                                ui.text("🎒 装备席：")
-                                    .text_size(10.8)
-                                    .font_medium()
-                                    .text_color(muted_col);
-                                for it in self.board.item_bench.iter().take(9) {
-                                    if let Some(ibmp) = self.item_bitmaps.get(it) {
-                                        ui.image(ibmp).size(15, 15).alt(it).tooltip(it);
-                                    } else {
-                                        ui.text(it).text_size(10.5).text_color(amber_light);
-                                    }
-                                }
+                                });
                             });
                         }
 
-                        if let Some(anvil_msg) = &cd.anvil_pick_advice {
-                            ui.text(anvil_msg)
-                                .w_fill()
-                                .text_size(11.2)
-                                .font_bold()
-                                .text_color(amber_light);
-                        } else if let Some(craft_msg) = &cd.immediate_craft_instruction {
-                            ui.text(craft_msg)
-                                .w_fill()
-                                .text_size(11.1)
-                                .font_medium()
-                                .text_color(green_light);
-                        }
-
-                        if !cd.turn_shop_verdict.is_empty() {
-                            ui.text(&cd.turn_shop_verdict)
-                                .w_fill()
-                                .text_size(11.0)
-                                .text_color(Color::hex(0xbae6fd));
-                        }
-
-                        if let Some(flex_tip) = &self.meta_report.augment_flex_tip {
-                            ui.text(flex_tip)
-                                .w_fill()
-                                .text_size(11.0)
-                                .text_color(amber_light);
-                        }
-                    });
-                }
-
-                // ================== 板块 ①：核心定阵 / 霉运止损解惑结论 ==================
-                let (goal_col, goal_icon) = match self.meta_report.primary_goal.kind {
-                    PrimaryGoalKind::BailoutPivot => (red_col, IconName::Refresh),
-                    PrimaryGoalKind::RollSearch => (amber_light, IconName::Zap),
-                    PrimaryGoalKind::LevelUp => (green_light, IconName::ArrowUpRight),
-                    PrimaryGoalKind::AdjustItems => (purple_col, IconName::Wrench),
-                    PrimaryGoalKind::AdjustPositioning => (cyan_col, IconName::Locate),
-                };
-
-                ui.container(
-                    Style::column()
-                        .w_fill()
-                        .p(10)
-                        .gap(5)
-                        .bg(section_bg)
-                        .bg_gradient(Gradient::linear(90.0, goal_col.alpha(0.17), section_bg))
-                        .border(1, goal_col.alpha(0.48))
-                        .rounded(10),
-                )
-                .children(|ui| {
-                    ui.row().w_fill().items_center().gap(6).children(|ui| {
-                        ui.icon(goal_icon).size(15).text_color(goal_col);
-                        ui.text("核心战略结论")
-                            .text_size(12.0)
-                            .font_medium()
-                            .text_color(muted_col);
-                        ui.container(
-                            Style::row()
-                                .px(8)
-                                .py(2)
-                                .bg(goal_col.alpha(0.18))
-                                .border(1, goal_col.alpha(0.5))
-                                .rounded(999),
-                        )
-                        .children(|ui| {
-                            ui.text(&self.advice.primary_goal_badge)
-                                .text_size(11.5)
-                                .font_bold()
-                                .text_color(goal_col);
-                        });
-                    });
-
-                    ui.text(&self.advice.primary_goal_detail)
-                        .w_fill()
-                        .text_size(12.5)
-                        .text_color(Color::hex(0xf8fafc));
-
-                    if !self.advice.three_star_badge.is_empty() {
-                        let ts_col = if self.advice.three_star_badge.contains("死卡")
-                            || self.advice.three_star_badge.contains("未完成")
-                        {
-                            red_col
-                        } else {
-                            amber_light
-                        };
-                        ui.row().w_fill().items_center().gap(6).pt(2).children(|ui| {
-                            if let Some(rep) = &self.three_star {
-                                draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, &rep.target_name, 20);
-                            } else {
-                                ui.icon(IconName::Layers).size(13).text_color(ts_col);
-                            }
-                            ui.text(&self.advice.three_star_badge)
-                                .w_fill()
-                                .text_size(11.5)
-                                .font_medium()
-                                .text_color(ts_col);
-                        });
-                    }
-
-                    // 实时展示【全自动上人口三级规划 + 本轮 F 键指令 + 全源经济节点 (Lv.人口+持有经济G)】摘要
-                    {
-                        let ec = &self.meta_report.econ_curve;
-                        let st = &self.meta_report.stabilization;
-                        let et = &self.econ_timeline;
-                        let alp = &et.auto_level_plan;
-                        let f_col = match alp.current_turn.kind {
-                            CurrentTurnXpActionKind::EmergencySurvivalRoll => red_col,
-                            CurrentTurnXpActionKind::LevelUpNow => green_light,
-                            CurrentTurnXpActionKind::PreLevelPump => cyan_col,
-                            CurrentTurnXpActionKind::HoldForAutoLevel => amber_light,
-                            CurrentTurnXpActionKind::HoldForInterestOrReroll => Color::hex(0xfca5a5),
-                        };
-                        ui.container(
-                            Style::column()
-                                .w_fill()
-                                .p(7)
-                                .mt(2)
-                                .gap(3)
-                                .bg(Color::hex(0x07101f))
-                                .border(1, Color::hex(0x1f3658))
-                                .rounded(8),
-                        )
-                        .children(|ui| {
-                            ui.text(format_args!(
-                                "💰 实时资产：{} · {} · +{}G/{}G息(余{}G)",
-                                et.current_snapshot_badge,
-                                et.streak_badge,
-                                ec.current_interest,
-                                et.factors.max_interest,
-                                ec.free_modulo_gold
-                            ))
-                            .w_fill()
-                            .text_size(11.0)
-                            .font_bold()
-                            .text_color(Color::hex(0xe0f2fe));
-
-                            ui.text(format_args!(
-                                "❤️ 真实容错：{} · {}",
-                                et.survival.badge_short, et.survival.formula_breakdown
-                            ))
-                            .w_fill()
-                            .text_size(10.8)
-                            .font_medium()
-                            .text_color(match et.survival.tier {
-                                SurvivalUrgencyTier::LastStandAllIn
-                                | SurvivalUrgencyTier::Emergency => red_col,
-                                SurvivalUrgencyTier::Caution => amber_light,
-                                SurvivalUrgencyTier::Healthy => Color::hex(0xa7f3d0),
-                            });
-
-                            ui.text(&alp.current_turn.headline)
-                                .w_fill()
-                                .text_size(11.1)
-                                .font_bold()
-                                .text_color(f_col);
-
-                            ui.text(format_args!("🗺️ 上人口规划：{}", alp.hud_level_plan_line))
-                                .w_fill()
-                                .text_size(10.9)
-                                .font_medium()
-                                .text_color(green_light);
-
-                            if let Some(sp) = &alp.special_trait_unlock_plan {
-                                ui.text(format_args!(
-                                    "{} · 升级途顺手留: [{}]",
-                                    sp.mode_title,
-                                    if sp.pre_hold_detail_badges.is_empty() {
-                                        "拼图已齐".to_string()
-                                    } else {
-                                        sp.pre_hold_detail_badges.join(" / ")
-                                    }
-                                ))
-                                .w_fill()
-                                .text_size(10.8)
-                                .font_bold()
-                                .text_color(purple_col);
-                            }
-
-                            if let Some(s_alert) = &et.streak_tactical_alert {
-                                ui.text(format_args!("⚡ {s_alert}"))
+                        // ================== 动态置顶：✨ 海克斯强化三选一智能推荐 (仅在 2-1/3-2/4-2 检出选强化界面时弹出，选完自动隐藏) ==================
+                        if self.meta_report.augment_advisor.is_active {
+                            let aug_rep = &self.meta_report.augment_advisor;
+                            ui.container(
+                                Style::column()
                                     .w_fill()
-                                    .text_size(10.8)
-                                    .font_medium()
-                                    .text_color(amber_light);
-                            }
+                                    .p(10)
+                                    .gap(6)
+                                    .bg(Color::hex(0x16112d).alpha(0.96))
+                                    .border(2, purple_col)
+                                    .rounded(12),
+                            )
+                            .children(|ui| {
+                                ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.icon(IconName::Sparkle).size(15).text_color(purple_col);
+                                    ui.text(format_args!(
+                                        "海克斯三选一参谋 · {}",
+                                        aug_rep.stage
+                                    ))
+                                    .text_size(11.6)
+                                    .font_bold()
+                                    .text_color(purple_col);
+                                    ui.badge("自动识别推荐").primary();
+                                });
 
-                            if !st.key_targets.is_empty() {
+                                ui.text(&aug_rep.headline)
+                                    .w_fill()
+                                    .line_height(18)
+                                    .text_size(12.2)
+                                    .font_bold()
+                                    .text_color(green_light);
+
+                                for opt in &aug_rep.options {
+                                    let (v_tag, v_col, v_bg) = match opt.verdict {
+                                        AugmentPickVerdict::TopPick => (
+                                            "★ 首选",
+                                            green_light,
+                                            Color::hex(0x063826).alpha(0.85),
+                                        ),
+                                        AugmentPickVerdict::ViableFlex => (
+                                            "次选",
+                                            cyan_col,
+                                            Color::hex(0x0c1b30).alpha(0.85),
+                                        ),
+                                        AugmentPickVerdict::AvoidTrap => (
+                                            "避坑",
+                                            red_col,
+                                            Color::hex(0x2a1019).alpha(0.85),
+                                        ),
+                                    };
+                                    ui.container(
+                                        Style::column()
+                                            .w_fill()
+                                            .px(8)
+                                            .py(5)
+                                            .gap(2)
+                                            .bg(v_bg)
+                                            .border(1, v_col.alpha(0.45))
+                                            .rounded(8),
+                                    )
+                                    .children(|ui| {
+                                        ui.text(format_args!(
+                                            "{v_tag} 【{}】 ({} · {})",
+                                            opt.name, opt.slot_label, opt.category_badge
+                                        ))
+                                        .w_fill()
+                                        .line_height(17)
+                                        .text_size(11.4)
+                                        .font_bold()
+                                        .text_color(v_col);
+                                        ui.text(&opt.reason)
+                                            .w_fill()
+                                            .line_height(16)
+                                            .text_size(10.8)
+                                            .text_color(Color::hex(0xe2e8f0));
+                                    });
+                                }
+                            });
+                        }
+
+                        // 尚未进入对局且未发起提问时：展示干净纯粹的实机待命舱
+                        if !self.has_active_playbook
+                            && !self.in_game_detected
+                            && !self.meta_report.augment_advisor.is_active
+                            && !self.ai_streaming
+                            && self.ai_stream_text.is_empty()
+                            && self.ai_error_text.is_none()
+                        {
+                            let is_cap_on = self.capture_running.load(Ordering::Relaxed);
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(11)
+                                    .gap(6)
+                                    .bg(section_bg)
+                                    .border(1, Color::hex(0x1f314d))
+                                    .rounded(12),
+                            )
+                            .children(|ui| {
+                                ui.text(if is_cap_on {
+                                    "🟢 实时捕获运行中 · 等待进入 TFT 对局画面"
+                                } else {
+                                    "⚪ 待命就绪 · 请在主窗口点击【开启游戏捕获】或【开启屏幕捕获】"
+                                })
+                                .w_fill()
+                                .line_height(18)
+                                .text_size(12.0)
+                                .font_bold()
+                                .text_color(if is_cap_on { green_light } else { cyan_col });
+
                                 ui.text(format_args!(
-                                    "🎲 锁血期望：【{}】D出 {} | 期望 ~{}G (单D命中{:.1}%)",
-                                    st.launch_window,
-                                    st.key_targets.join(" + "),
-                                    st.expected_stabilize_gold,
-                                    st.primary_carry_roll_hit_pct
+                                    "• 局内 100% 自动感知来牌爆装、奇遇经验法则、海克斯推荐与锁血停手线；\n• 按 [{}] 一键呼叫 AI 流式参谋（或按 Alt+Q 打字提问/指定想玩的路线）；\n• 局内按 1 / 2 键查看对手自动记牌；对局结束自动清空本面板。",
+                                    self.cfg.ai_trigger_hotkey
                                 ))
                                 .w_fill()
-                                .text_size(10.9)
-                                .font_medium()
-                                .text_color(Color::hex(0xfde68a));
-                            }
-                        });
-                    }
-                });
+                                .line_height(17)
+                                .text_size(11.2)
+                                .text_color(Color::hex(0xcbd5e1));
+                            });
+                            return;
+                        }
 
-                // ================== 板块 ②：未来 3~5 回合分步时间轴剧本 ==================
-                ui.container(
-                    Style::column()
-                        .w_fill()
-                        .p(10)
-                        .gap(6)
-                        .bg(section_bg)
-                        .border(1, Color::hex(0x1f314d))
-                        .rounded(14),
-                )
-                .children(|ui| {
-                    ui.row().w_fill().items_center().gap(6).children(|ui| {
-                        ui.icon(IconName::Clock).size(15).text_color(cyan_col);
-                        ui.text("未来多回合行动剧本 (抬头对表执行，无需每回合触发)")
-                            .text_size(12.0)
-                            .font_bold();
-                    });
+                        // ================== 按需展示：实时 AI 流式问答直答舱 ==================
+                        if self.ai_streaming
+                            || !self.ai_stream_text.is_empty()
+                            || self.ai_error_text.is_some()
+                        {
+                            let stream_border = if self.ai_error_text.is_some() {
+                                amber_col
+                            } else if self.ai_streaming {
+                                cyan_col
+                            } else {
+                                Color::hex(0x38bdf8).alpha(0.55)
+                            };
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(10)
+                                    .gap(5)
+                                    .bg(Color::hex(0x0b192e).alpha(0.95))
+                                    .border(1, stream_border)
+                                    .rounded(12),
+                            )
+                            .children(|ui| {
+                                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                    if self.ai_streaming {
+                                        ui.spinner().size(13);
+                                    } else {
+                                        ui.icon(IconName::Sparkle).size(14).text_color(cyan_col);
+                                    }
+                                    ui.text(if self.ai_header_label.is_empty() {
+                                        "实时 AI 战术参谋"
+                                    } else {
+                                        self.ai_header_label.as_str()
+                                    })
+                                    .w_fill()
+                                    .truncate()
+                                    .text_size(11.6)
+                                    .font_bold()
+                                    .text_color(cyan_col);
+                                    if self.ai_streaming {
+                                        ui.badge("流式生成中").primary();
+                                    }
+                                });
 
-                    for (idx, step) in self.advice.timeline_steps.iter().enumerate() {
-                        let step_col = match idx {
-                            0 => green_light,
-                            1 => amber_light,
-                            _ => cyan_col,
-                        };
-                        ui.container(
-                            Style::column()
-                                .w_fill()
-                                .px(9)
-                                .py(6)
-                                .gap(3)
-                                .bg(Color::hex(0x09101d))
-                                .border(1, step_col.alpha(0.32))
-                                .rounded(7),
-                        )
-                        .children(|ui| {
-                            ui.text(&step.stage_window)
-                                .text_size(11.5)
-                                .font_bold()
-                                .text_color(step_col);
-                            ui.text(&step.action_plan)
-                                .w_fill()
-                                .text_size(12.0)
-                                .text_color(Color::hex(0xe2e8f0));
-                        });
-                    }
-                });
+                                if !self.ai_stream_text.is_empty() {
+                                    ui.text(&self.ai_stream_text)
+                                        .w_fill()
+                                        .line_height(18)
+                                        .text_size(12.0)
+                                        .text_color(Color::hex(0xf8fafc));
+                                } else if self.ai_streaming {
+                                    ui.text("正在结合当前盘面与对手卡池连接大模型流式推演...")
+                                        .w_fill()
+                                        .line_height(17)
+                                        .text_size(11.4)
+                                        .text_color(muted_col);
+                                }
 
-                // ================== 板块 ③：持续留牌清单 & 运气差 D 不到牌平替止损预案 ==================
-                ui.container(
-                    Style::column()
-                        .w_fill()
-                        .p(10)
-                        .gap(7)
-                        .bg(section_bg)
-                        .border(1, Color::hex(0x1f314d))
-                        .rounded(14),
-                )
-                .children(|ui| {
-                    ui.row().w_fill().items_center().gap(6).children(|ui| {
-                        ui.icon(IconName::ShoppingBag).size(15).text_color(green_light);
-                        ui.text("跨回合持续留牌目标 & 非酋D不到牌止损预案")
-                            .text_size(12.0)
-                            .font_bold();
-                    });
+                                if let Some(err_msg) = &self.ai_error_text {
+                                    ui.text(format_args!("⚠️ 接口提示：{err_msg}"))
+                                        .w_fill()
+                                        .line_height(17)
+                                        .text_size(11.2)
+                                        .text_color(amber_light);
+                                }
+                            });
+                        }
 
-                    if !self.meta_report.priority_hold_units.is_empty() {
-                        ui.flow().w_fill().gap(6).children(|ui| {
-                            for hu in &self.meta_report.priority_hold_units {
-                                let is_salvage = hu.role_tag.contains("平替");
-                                let b_col = if is_salvage {
-                                    amber_col.alpha(0.75)
-                                } else {
-                                    cost_border_color(hu.cost).alpha(0.55)
-                                };
-                                ui.container(
-                                    Style::row()
-                                        .px(6)
-                                        .py(4)
-                                        .gap(6)
-                                        .items_center()
-                                        .bg(Color::hex(0x09101d))
-                                        .border(1, b_col)
-                                        .rounded(8),
-                                )
-                                .children(|ui| {
-                                    draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, &hu.name, 26);
-                                    ui.column().gap(2).children(|ui| {
-                                        ui.text(format_args!("{} · {}", hu.name, hu.role_tag))
-                                            .text_size(11.0)
-                                            .font_medium()
-                                            .text_color(if is_salvage {
-                                                amber_light
+                        // ================== 卡片 1：🧭 玩什么阵容 & 本轮拿牌合装 ==================
+                        {
+                            let cd = &self.meta_report.comp_direction;
+                            let phase_col = match cd.phase {
+                                CompCommitmentPhase::LockedMainline => green_light,
+                                CompCommitmentPhase::GoldenDecisionWindow => amber_light,
+                                CompCommitmentPhase::EarlyFlexScouting => cyan_col,
+                            };
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(10)
+                                    .gap(5)
+                                    .bg(Color::hex(0x0c192d).alpha(0.95))
+                                    .border(1, phase_col.alpha(0.5))
+                                    .rounded(12),
+                            )
+                            .children(|ui| {
+                                ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.icon(IconName::Compass).size(14).text_color(phase_col);
+                                    ui.text("1. 玩什么阵容 & 拿牌合装")
+                                        .text_size(11.6)
+                                        .font_bold()
+                                        .text_color(phase_col);
+                                    ui.container(
+                                        Style::row()
+                                            .px(7)
+                                            .py(1)
+                                            .bg(phase_col.alpha(0.16))
+                                            .border(1, phase_col.alpha(0.45))
+                                            .rounded(99),
+                                    )
+                                    .children(|ui| {
+                                        ui.text(&cd.phase_badge)
+                                            .text_size(10.3)
+                                            .font_bold()
+                                            .text_color(phase_col)
+                                            .truncate();
+                                    });
+                                    ui.spacer();
+                                    if !effective_lock {
+                                        if self.board.base_intent.is_active() {
+                                            if ui
+                                                .button("解锁摇摆")
+                                                .ghost()
+                                                .small()
+                                                .tooltip("解除当前锁定的路线，恢复按来牌与爆装动态重排")
+                                                .clicked()
+                                            {
+                                                clicked_ctrl = true;
+                                                trigger_clear_intent = true;
+                                            }
+                                        } else if !self.meta_report.top_recommendations.is_empty()
+                                            && ui
+                                                .button("拍板锁阵")
+                                                .outline()
+                                                .small()
+                                                .tooltip("提前拍板锁死当前 Top1 推荐阵容")
+                                                .clicked()
+                                        {
+                                            clicked_ctrl = true;
+                                            trigger_lock_top1 = true;
+                                        }
+                                    }
+                                });
+
+                                ui.text(&cd.headline)
+                                    .w_fill()
+                                    .line_height(18)
+                                    .text_size(12.1)
+                                    .font_bold()
+                                    .text_color(Color::hex(0xf0f9ff));
+
+                                if let Some(top1) = self.meta_report.top_recommendations.first()
+                                    && !top1.why_this_deck.is_empty()
+                                {
+                                    ui.text(format_args!("依据：{}", top1.why_this_deck))
+                                        .w_fill()
+                                        .line_height(16)
+                                        .text_size(10.9)
+                                        .text_color(Color::hex(0xcbd5e1));
+                                }
+
+                                // 商店有目标牌时绿框高亮秒抓提示
+                                if !shop_must_buys.is_empty() {
+                                    ui.container(
+                                        Style::row()
+                                            .w_fill()
+                                            .px(8)
+                                            .py(5)
+                                            .gap(6)
+                                            .items_center()
+                                            .bg(Color::hex(0x063826).alpha(0.95))
+                                            .border(1, green_light)
+                                            .rounded(8),
+                                    )
+                                    .children(|ui| {
+                                        ui.icon(IconName::ShoppingBag)
+                                            .size(14)
+                                            .text_color(green_light);
+                                        ui.text(format_args!(
+                                            "当前商店立即拿：【{}】",
+                                            shop_must_buys.join(" / ")
+                                        ))
+                                        .w_fill()
+                                        .line_height(16)
+                                        .text_size(11.6)
+                                        .font_bold()
+                                        .text_color(Color::hex(0xecfdf5));
+                                    });
+                                } else if !cd.turn_shop_verdict.is_empty() {
+                                    ui.text(&cd.turn_shop_verdict)
+                                        .w_fill()
+                                        .line_height(16)
+                                        .text_size(10.9)
+                                        .text_color(Color::hex(0xbae6fd));
+                                }
+
+                                // 紧凑核心留牌头像与推荐装备速览（刷店对照）
+                                if !self.meta_report.priority_hold_units.is_empty() {
+                                    ui.flow().w_fill().gap(5).children(|ui| {
+                                        for hu in self.meta_report.priority_hold_units.iter().take(6) {
+                                            let is_salvage = hu.role_tag.contains("平替");
+                                            let b_col = if is_salvage {
+                                                amber_col.alpha(0.7)
                                             } else {
-                                                Color::hex(0xf1f5f9)
-                                            });
-                                        if !hu.recommended_items.is_empty() {
-                                            ui.row().gap(2).children(|ui| {
-                                                for it in hu.recommended_items.iter().take(3) {
+                                                cost_border_color(hu.cost).alpha(0.55)
+                                            };
+                                            ui.container(
+                                                Style::row()
+                                                    .px(5)
+                                                    .py(3)
+                                                    .gap(4)
+                                                    .items_center()
+                                                    .bg(Color::hex(0x09101d))
+                                                    .border(1, b_col)
+                                                    .rounded(7),
+                                            )
+                                            .children(|ui| {
+                                                draw_champ_avatar(
+                                                    ui,
+                                                    &self.champ_bitmaps,
+                                                    &self.kb,
+                                                    &hu.name,
+                                                    20,
+                                                );
+                                                ui.text(&hu.name)
+                                                    .text_size(10.7)
+                                                    .font_medium()
+                                                    .text_color(if is_salvage {
+                                                        amber_light
+                                                    } else {
+                                                        Color::hex(0xf1f5f9)
+                                                    })
+                                                    .truncate();
+                                                for it in hu.recommended_items.iter().take(2) {
                                                     if let Some(ibmp) = self.item_bitmaps.get(it) {
-                                                        ui.image(ibmp).size(14, 14).alt(it).tooltip(it);
+                                                        ui.image(ibmp).size(13, 13).alt(it).tooltip(it);
                                                     }
                                                 }
                                             });
                                         }
                                     });
-                                });
-                            }
-                        });
-                    }
+                                }
 
-                    for branch in self.advice.if_then_branches.iter().take(2) {
-                        let is_bail = branch.contains("非酋") || branch.contains("止损");
-                        ui.text(branch)
-                            .w_fill()
-                            .text_size(11.5)
-                            .text_color(if is_bail {
-                                amber_light
-                            } else {
-                                Color::hex(0xcbd5e1)
-                            });
-                    }
-                });
-
-                // ================== 板块 ④：下轮候选对手 & 对手行为克制策略 ==================
-                let win_pct = self.matchup.win_probability_pct.clamp(5.0, 96.0);
-                let win_col = if win_pct >= 62.0 {
-                    green_light
-                } else if win_pct >= 42.0 {
-                    amber_light
-                } else {
-                    red_col
-                };
-
-                ui.container(
-                    Style::column()
-                        .w_fill()
-                        .p(10)
-                        .gap(5)
-                        .bg(section_bg)
-                        .border(1, Color::hex(0x1f314d))
-                        .rounded(14),
-                )
-                .children(|ui| {
-                    ui.row().w_fill().items_center().gap(6).children(|ui| {
-                        ui.icon(IconName::Compass).size(15).text_color(cyan_col);
-                        ui.text("下轮对手 & 行为克制").text_size(12.0).font_bold();
-                        ui.spacer();
-                        ui.text(format_args!("当前战力胜率 {win_pct:.0}%"))
-                            .text_size(11.5)
-                            .font_bold()
-                            .text_color(win_col);
-                    });
-
-                    ui.text(&self.next_opponent.hud_headline)
-                        .w_fill()
-                        .text_size(11.5)
-                        .text_color(cyan_col);
-
-                    if !self.next_opponent.candidates.is_empty() {
-                        ui.flow().w_fill().gap(5).children(|ui| {
-                            for cand in self.next_opponent.candidates.iter().take(3) {
-                                let b_str = if cand.behavior_tags.is_empty() {
-                                    cand.threat_tag.clone()
-                                } else {
-                                    cand.behavior_tags.join("/")
-                                };
-                                ui.container(
-                                    Style::row()
-                                        .px(7)
-                                        .py(3)
-                                        .gap(4)
-                                        .items_center()
-                                        .bg(Color::hex(0x121e33))
-                                        .border(
-                                            1,
-                                            if cand.has_diver {
-                                                amber_col.alpha(0.7)
-                                            } else {
-                                                Color::hex(0x263a5c)
-                                            },
-                                        )
-                                        .rounded(6),
-                                )
-                                .children(|ui| {
-                                    ui.text(format_args!("{}({}HP)", cand.name, cand.hp))
+                                // 散件席与立即合装 / 锻造器选装指令
+                                if let Some(anvil_msg) = &cd.anvil_pick_advice {
+                                    ui.text(anvil_msg)
+                                        .w_fill()
+                                        .line_height(16)
+                                        .text_size(11.1)
+                                        .font_bold()
+                                        .text_color(amber_light);
+                                } else if let Some(craft_msg) = &cd.immediate_craft_instruction {
+                                    ui.text(craft_msg)
+                                        .w_fill()
+                                        .line_height(16)
                                         .text_size(11.0)
-                                        .font_medium();
-                                    if !b_str.is_empty() {
-                                        ui.text(format_args!("· {b_str}"))
-                                            .text_size(10.5)
-                                            .text_color(amber_light);
+                                        .font_medium()
+                                        .text_color(green_light);
+                                } else if !self.board.item_bench.is_empty() {
+                                    ui.flow().w_fill().items_center().gap(4).children(|ui| {
+                                        ui.text("🎒 散件席：")
+                                            .text_size(10.6)
+                                            .text_color(muted_col);
+                                        for it in self.board.item_bench.iter().take(10) {
+                                            if let Some(ibmp) = self.item_bitmaps.get(it) {
+                                                ui.image(ibmp).size(14, 14).alt(it).tooltip(it);
+                                            } else {
+                                                ui.text(it).text_size(10.4).text_color(amber_light);
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                        }
+
+                        // ================== 卡片 2：📈 几级开搜 & 升级时刻表 (场面胜负 × 经济 × 奇遇全自动推演) ==================
+                        {
+                            let et = &self.econ_timeline;
+                            let alp = &et.auto_level_plan;
+                            let f_col = match alp.current_turn.kind {
+                                CurrentTurnXpActionKind::EmergencySurvivalRoll => red_col,
+                                CurrentTurnXpActionKind::LevelUpNow => green_light,
+                                CurrentTurnXpActionKind::PreLevelPump => cyan_col,
+                                CurrentTurnXpActionKind::HoldForAutoLevel => amber_light,
+                                CurrentTurnXpActionKind::HoldForInterestOrReroll => {
+                                    Color::hex(0xfde68a)
+                                }
+                            };
+                            let outcome_col = if et.board_win_prob_pct >= 62.0 {
+                                green_light
+                            } else if et.board_win_prob_pct <= 38.0 {
+                                cyan_col
+                            } else {
+                                amber_light
+                            };
+
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(10)
+                                    .gap(5)
+                                    .bg(section_bg)
+                                    .border(1, Color::hex(0x213654))
+                                    .rounded(12),
+                            )
+                            .children(|ui| {
+                                ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.icon(IconName::ArrowUpRight).size(14).text_color(cyan_col);
+                                    ui.text("2. 几级开搜 & 升级时刻表")
+                                        .text_size(11.6)
+                                        .font_bold()
+                                        .text_color(cyan_col);
+                                    ui.container(
+                                        Style::row()
+                                            .px(7)
+                                            .py(1)
+                                            .bg(outcome_col.alpha(0.15))
+                                            .border(1, outcome_col.alpha(0.42))
+                                            .rounded(99),
+                                    )
+                                    .children(|ui| {
+                                        ui.text(&et.board_outcome_forecast)
+                                            .text_size(10.2)
+                                            .font_bold()
+                                            .text_color(outcome_col)
+                                            .truncate();
+                                    });
+                                });
+
+                                // 核心第 1 行：几级开始搜牌 & 预计哪个阶段升上去剩多少钱
+                                ui.text(&alp.roll_start_headline)
+                                    .w_fill()
+                                    .line_height(18)
+                                    .text_size(12.0)
+                                    .font_bold()
+                                    .text_color(Color::hex(0xf8fafc));
+
+                                // 核心第 2 行：本回合 F 键与存钱吃息精确指令
+                                ui.text(&alp.current_turn.headline)
+                                    .w_fill()
+                                    .line_height(17)
+                                    .text_size(11.3)
+                                    .font_bold()
+                                    .text_color(f_col);
+
+                                // 核心第 3 行：三级升级时间链
+                                if !alp.milestones.is_empty() {
+                                    ui.text(format_args!("🗺️ 路线：{}", alp.hud_level_plan_line))
+                                        .w_fill()
+                                        .line_height(16)
+                                        .text_size(10.9)
+                                        .font_medium()
+                                        .text_color(green_light);
+                                }
+
+                                // 自动感知到的特殊经验奇遇/海克斯/打钱因子或连胜败临界提示
+                                if !et.factors.active_tags.is_empty() {
+                                    ui.text(format_args!(
+                                        "自动生效：{}",
+                                        et.factors.active_tags.join(" · ")
+                                    ))
+                                    .w_fill()
+                                    .line_height(16)
+                                    .text_size(10.5)
+                                    .text_color(purple_col);
+                                }
+                                if let Some(sp) = &alp.special_trait_unlock_plan {
+                                    ui.text(format_args!(
+                                        "{} · 顺手留: [{}]",
+                                        sp.mode_title,
+                                        if sp.pre_hold_detail_badges.is_empty() {
+                                            "拼图已齐".to_string()
+                                        } else {
+                                            sp.pre_hold_detail_badges.join(" / ")
+                                        }
+                                    ))
+                                    .w_fill()
+                                    .line_height(16)
+                                    .text_size(10.7)
+                                    .font_bold()
+                                    .text_color(purple_col);
+                                } else if let Some(s_alert) = &et.streak_tactical_alert {
+                                    ui.text(s_alert)
+                                        .w_fill()
+                                        .line_height(16)
+                                        .text_size(10.7)
+                                        .text_color(amber_light);
+                                }
+                            });
+                        }
+
+                        // ================== 卡片 3：🛡️ 锁血质量标尺 (继续搜牌 vs 立即停手存钱上人口) ==================
+                        {
+                            let qg = &self.meta_report.quality_gate;
+                            let (qg_col, qg_icon) = match qg.state {
+                                QualityGateState::StopRollingGoNextLevel => {
+                                    (green_light, IconName::Check)
+                                }
+                                QualityGateState::KeepRollingNow => (red_col, IconName::Zap),
+                                QualityGateState::SlowRollOnInterest => {
+                                    (amber_light, IconName::Refresh)
+                                }
+                                QualityGateState::HoldPaceUntilRollLevel => {
+                                    (cyan_col, IconName::Clock)
+                                }
+                            };
+
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(10)
+                                    .gap(5)
+                                    .bg(section_bg)
+                                    .bg_gradient(Gradient::linear(
+                                        90.0,
+                                        qg_col.alpha(0.14),
+                                        section_bg,
+                                    ))
+                                    .border(1, qg_col.alpha(0.52))
+                                    .rounded(12),
+                            )
+                            .children(|ui| {
+                                ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.icon(qg_icon).size(14).text_color(qg_col);
+                                    ui.text("3. 锁血质量标尺")
+                                        .text_size(11.6)
+                                        .font_bold()
+                                        .text_color(qg_col);
+                                    if !qg.status_badge.is_empty() {
+                                        ui.container(
+                                            Style::row()
+                                                .px(8)
+                                                .py(1)
+                                                .bg(qg_col.alpha(0.18))
+                                                .border(1, qg_col.alpha(0.5))
+                                                .rounded(99),
+                                        )
+                                        .children(|ui| {
+                                            ui.text(&qg.status_badge)
+                                                .text_size(10.5)
+                                                .font_bold()
+                                                .text_color(qg_col)
+                                                .truncate();
+                                        });
                                     }
                                 });
-                            }
-                        });
-                    }
 
-                    if !self.next_opponent.behavior_counter_headline.is_empty() {
-                        ui.text(&self.next_opponent.behavior_counter_headline)
-                            .w_fill()
-                            .text_size(11.5)
-                            .text_color(green_light);
-                    }
+                                ui.text(&qg.headline)
+                                    .w_fill()
+                                    .line_height(18)
+                                    .text_size(11.8)
+                                    .font_bold()
+                                    .text_color(Color::hex(0xf8fafc));
+
+                                // 可视化锁血质量清单胶囊条 ([✓] / [✗])
+                                if !qg.checklist.is_empty() {
+                                    ui.flow().w_fill().gap(5).children(|ui| {
+                                        for item in &qg.checklist {
+                                            let c_col = if item.met { green_light } else { red_col };
+                                            let mark = if item.met { "✓" } else { "✗" };
+                                            ui.container(
+                                                Style::row()
+                                                    .px(7)
+                                                    .py(2)
+                                                    .bg(c_col.alpha(0.14))
+                                                    .border(1, c_col.alpha(0.45))
+                                                    .rounded(6),
+                                            )
+                                            .children(|ui| {
+                                                ui.text(format_args!("{mark} {}", item.label))
+                                                    .text_size(10.4)
+                                                    .font_bold()
+                                                    .text_color(c_col)
+                                                    .truncate();
+                                            });
+                                        }
+                                    });
+                                }
+
+                                ui.text(&qg.action_verdict)
+                                    .w_fill()
+                                    .line_height(17)
+                                    .text_size(11.2)
+                                    .text_color(Color::hex(0xe2e8f0));
+
+                                // 若触发了 D 不到牌非酋霉运止损或后期追三星高费可行提示，附在标尺底部
+                                if self.meta_report.bailout_plan.is_urgent {
+                                    ui.text(format_args!(
+                                        "🔄 止损变阵：{}",
+                                        self.meta_report.bailout_plan.advice
+                                    ))
+                                    .w_fill()
+                                    .line_height(16)
+                                    .text_size(10.9)
+                                    .font_medium()
+                                    .text_color(amber_light);
+                                } else if !self.advice.three_star_badge.is_empty() {
+                                    ui.text(format_args!("⭐ {}", self.advice.three_star_badge))
+                                        .w_fill()
+                                        .line_height(16)
+                                        .text_size(10.8)
+                                        .text_color(amber_light);
+                                }
+                            });
+                        }
+
+                        // ================== 卡片 4：🎯 紧凑态势底栏 (血量容错 · 下轮对手预测 · 防切/卡牌) ==================
+                        {
+                            let surv = &self.econ_timeline.survival;
+                            let surv_col = match surv.tier {
+                                SurvivalUrgencyTier::LastStandAllIn
+                                | SurvivalUrgencyTier::Emergency => red_col,
+                                SurvivalUrgencyTier::Caution => amber_light,
+                                SurvivalUrgencyTier::Healthy => green_light,
+                            };
+
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .p(9)
+                                    .gap(4)
+                                    .bg(section_bg)
+                                    .border(1, Color::hex(0x1f314d))
+                                    .rounded(12),
+                            )
+                            .children(|ui| {
+                                ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                                    ui.icon(IconName::Locate).size(14).text_color(cyan_col);
+                                    ui.text("4. 容错 & 下轮对手态势")
+                                        .text_size(11.4)
+                                        .font_bold();
+                                    ui.spacer();
+                                    ui.text(&surv.badge_short)
+                                        .text_size(10.8)
+                                        .font_bold()
+                                        .text_color(surv_col)
+                                        .truncate();
+                                });
+
+                                ui.text(&self.next_opponent.hud_headline)
+                                    .w_fill()
+                                    .line_height(16)
+                                    .text_size(11.1)
+                                    .text_color(cyan_col);
+
+                                if !self.next_opponent.candidates.is_empty() {
+                                    ui.flow().w_fill().gap(5).children(|ui| {
+                                        for cand in self.next_opponent.candidates.iter().take(3) {
+                                            let b_str = if cand.behavior_tags.is_empty() {
+                                                cand.threat_tag.clone()
+                                            } else {
+                                                cand.behavior_tags.join("/")
+                                            };
+                                            ui.container(
+                                                Style::row()
+                                                    .px(7)
+                                                    .py(2)
+                                                    .gap(4)
+                                                    .items_center()
+                                                    .bg(Color::hex(0x121e33))
+                                                    .border(
+                                                        1,
+                                                        if cand.has_diver {
+                                                            amber_col.alpha(0.7)
+                                                        } else {
+                                                            Color::hex(0x263a5c)
+                                                        },
+                                                    )
+                                                    .rounded(6),
+                                            )
+                                            .children(|ui| {
+                                                ui.text(format_args!("{}({}HP)", cand.name, cand.hp))
+                                                    .text_size(10.6)
+                                                    .font_medium()
+                                                    .truncate();
+                                                if !b_str.is_empty() {
+                                                    ui.text(format_args!("· {b_str}"))
+                                                        .text_size(10.2)
+                                                        .text_color(amber_light)
+                                                        .truncate();
+                                                }
+                                            });
+                                        }
+                                    });
+                                }
+
+                                if !self.next_opponent.behavior_counter_headline.is_empty() {
+                                    ui.text(&self.next_opponent.behavior_counter_headline)
+                                        .w_fill()
+                                        .line_height(16)
+                                        .text_size(11.0)
+                                        .text_color(green_light);
+                                }
+                            });
+                        }
+
+                        ui.text(format_args!(
+                            "全自动监控(0 Token) · 按 {} 一键问AI · Alt+Q 提问 · 1/2 看对手记牌 · 局末自动清屏",
+                            self.cfg.ai_trigger_hotkey
+                        ))
+                        .w_fill()
+                        .line_height(16)
+                        .text_size(10.3)
+                        .text_color(Color::hex(0x64748b));
+                    });
                 });
-
-                ui.text(format_args!(
-                    "实时监控(0 Token) · 按 {} 一键触发AI · Alt+Q 打字提问 · 1/2 看对手自动记牌 · 局末自动清屏",
-                    self.cfg.ai_trigger_hotkey
-                ))
-                    .w_fill()
-                    .text_size(10.5)
-                    .text_color(Color::hex(0x64748b));
             });
 
         if !effective_lock && card_resp.pressed() && !clicked_ctrl && !self.question_box_open {
@@ -2724,288 +3002,286 @@ impl TftHarnessApp {
             ui.hide_window();
         }
 
-        let desired_h = (card_resp.rect().h + 8.0).ceil().clamp(58.0, 910.0);
+        let desired_h = (card_resp.rect().h + 8.0).ceil().clamp(64.0, monitor_max_h);
         let (_, cur_h) = ui.window_size();
         if (cur_h - desired_h).abs() > 2.5 {
             ui.set_window_size(OVERLAY_WIDTH, desired_h);
         }
     }
 
-    // ======================= Window 1: 海克斯深空无框一体式 5-Tab 主控客户端 =======================
+    // ======================= Window 1: 海克斯深空无框一体式 6-Tab 主控客户端 =======================
     fn render_main(&mut self, ui: &mut Ui<'_>) {
         let is_max = ui.window_maximized();
         let outer_style = if is_max {
-            Style::column().fill().p(16).gap(14).bg(Color::hex(0x060a12))
+            Style::column().fill().bg(Color::hex(0x060a12))
         } else {
             Style::column()
                 .fill()
-                .p(16)
-                .gap(14)
                 .bg(Color::hex(0x060a12))
-                .border(1, Color::hex(0x28436b))
-                .rounded(22)
+                .border(1, Color::hex(0x243b5e))
         };
 
         ui.container(outer_style).children(|ui| {
-            // ------------------ 一体式海克斯渐变标题控制舱 (支持按住空白拖动 / 双击最大化 / 右侧自绘三键) ------------------
+            // ------------------ 第一层：纯粹系统级无框标题拖拽栏 (42px 固定高 · 右上角窗口三键永不溢出 · 原生 Win11 贴靠) ------------------
             ui.container(
-                Style::column()
+                Style::row()
                     .w_fill()
-                    .px(16)
-                    .py(12)
+                    .min_h(42)
+                    .pl(14)
+                    .pr(6)
+                    .py(5)
                     .gap(10)
-                    .bg(Color::hex(0x0d1729))
+                    .items_center()
+                    .bg(Color::hex(0x0b1424))
                     .bg_gradient(Gradient::linear(
-                        110.0,
-                        Color::hex(0x102342),
-                        Color::hex(0x0b1322),
-                    ))
-                    .border(1, Color::hex(0x233859))
-                    .rounded(18)
-                    .box_shadow(BoxShadow::new(14, Color::hex(0x000000).alpha(0.35)).offset(0, 4)),
+                        90.0,
+                        Color::hex(0x0f1f3a),
+                        Color::hex(0x09111f),
+                    )),
             )
             .drag_window()
             .children(|ui| {
-                ui.row().w_fill().items_center().gap(10).children(|ui| {
-                    if let Some(icon) = &self.app_icon {
-                        ui.image(icon)
-                            .size(42, 42)
-                            .alt("TFT Harness²")
-                            .tooltip("TFT Harness² · 按住顶栏空白处可拖动窗口，双击可最大化/还原");
-                    } else {
+                if let Some(icon) = &self.app_icon {
+                    ui.image(icon)
+                        .size(26, 26)
+                        .alt("TFT Harness²")
+                        .tooltip("TFT Harness² · 按住空白处拖动窗口，双击最大化/还原");
+                } else {
+                    ui.icon(IconName::Zap)
+                        .size(18)
+                        .text_color(Color::hex(0x38bdf8));
+                }
+
+                ui.text("TFT Harness² — 云顶之弈实时动态决策参谋")
+                    .text_size(13.5)
+                    .font_bold()
+                    .truncate();
+
+                ui.badge(format_args!(
+                    "{} · 补丁 {}",
+                    self.kb.season_id, self.kb.version
+                ))
+                .primary();
+
+                // 宽敞纯粹的窗口拖拽与双击最大化留白区
+                ui.spacer();
+
+                // 右上角钉死不动的现代窗口控制三键 (充足点击热区 + Win11 maximize_button 贴靠支持 + 一键双窗全退)
+                ui.row().items_center().gap(4).children(|ui| {
+                    if ui
+                        .button("最小化")
+                        .icon(IconName::Minus)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .w(36)
+                        .tooltip("最小化窗口")
+                        .clicked()
+                    {
+                        ui.minimize_window();
+                    }
+
+                    if ui
+                        .button(if is_max { "向下还原" } else { "最大化" })
+                        .icon(if is_max {
+                            IconName::WindowRestore
+                        } else {
+                            IconName::WindowMaximize
+                        })
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .w(36)
+                        .maximize_button()
+                        .tooltip(if is_max { "向下还原" } else { "最大化窗口 (悬停支持 Windows 分屏贴靠)" })
+                        .clicked()
+                    {
+                        ui.set_window_maximized(!is_max);
+                    }
+
+                    if ui
+                        .button("关闭")
+                        .icon(IconName::Close)
+                        .icon_only()
+                        .danger()
+                        .small()
+                        .w(40)
+                        .tooltip("关闭并退出 TFT Harness²")
+                        .clicked()
+                    {
+                        self.quit_requested = true;
+                        self.stop_capture();
+                        ui.close_window();
+                    }
+                });
+            });
+
+            ui.container(Style::row().w_fill().h(1).bg(Color::hex(0x1f3352)))
+                .children(|_| {});
+
+            // ------------------ 主体内容工作区 ------------------
+            ui.container(Style::column().fill().px(16).pt(10).pb(14).gap(12))
+                .children(|ui| {
+                    // 第二层：流式自适应快捷捕获工具栏 & 状态反馈舱 (任意分辨率/高 DPI 自动平滑折行，绝不挤偏布局)
+                    ui.container(
+                        Style::column()
+                            .w_fill()
+                            .px(14)
+                            .py(10)
+                            .gap(8)
+                            .bg(Color::hex(0x0d1628))
+                            .border(1, Color::hex(0x1f3352))
+                            .rounded(14),
+                    )
+                    .children(|ui| {
+                        ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                            ui.badge(format_args!(
+                                "{} · 弈子 {} / 羁绊 {} / 融合阵容 {}",
+                                self.kb.season_rules.season_name,
+                                self.kb.champions.len(),
+                                self.kb.traits.len(),
+                                self.kb.opgg_decks.len()
+                            ));
+
+                            if (self.kb.champions.is_empty() || self.needs_season_chess_sync)
+                                && self.active_tab != 4
+                                && ui
+                                    .button("前往同步版本棋子")
+                                    .icon(IconName::Sync)
+                                    .outline()
+                                    .small()
+                                    .clicked()
+                            {
+                                self.active_tab = 4;
+                            }
+
+                            let cap_on = self.capture_running.load(Ordering::Relaxed);
+                            let is_win_mode = self.cfg.capture.source_type != "screen";
+                            if cap_on {
+                                if ui
+                                    .button(if is_win_mode {
+                                        "🟢 游戏捕获中 (点击停止)"
+                                    } else {
+                                        "🟢 屏幕捕获中 (点击停止)"
+                                    })
+                                    .icon(IconName::Monitor)
+                                    .primary()
+                                    .small()
+                                    .clicked()
+                                {
+                                    self.stop_capture();
+                                }
+                            } else {
+                                if ui
+                                    .button("🎮 开启游戏捕获 (TFT)")
+                                    .icon(IconName::Monitor)
+                                    .primary()
+                                    .small()
+                                    .tooltip("使用 Windows D3D11 WGC 硬件捕获国服 TFT 窗口内容，后台每回合自动推演")
+                                    .clicked()
+                                {
+                                    self.start_capture_mode("window");
+                                }
+                                if ui
+                                    .button("🖥️ 开启屏幕捕获")
+                                    .icon(IconName::Monitor)
+                                    .outline()
+                                    .small()
+                                    .tooltip("直接捕获指定显示器的全屏画面")
+                                    .clicked()
+                                {
+                                    self.start_capture_mode("screen");
+                                }
+                            }
+
+                            if ui
+                                .button(format!("AI问策 ({})", self.cfg.ai_trigger_hotkey))
+                                .icon(IconName::Sparkle)
+                                .outline()
+                                .small()
+                                .tooltip("仅在按下触发快捷键或点击此按钮时才调用远端大模型 API")
+                                .clicked()
+                            {
+                                self.trigger_key_ai_quick();
+                            }
+
+                            let scout_running = self.scout_window_cancel.is_some();
+                            if ui
+                                .button(if scout_running {
+                                    "结束巡视窗 (Alt+2)"
+                                } else {
+                                    "5s巡视窗 (Alt+2)"
+                                })
+                                .icon(IconName::Eye)
+                                .outline()
+                                .small()
+                                .clicked()
+                            {
+                                self.toggle_scout_time_window();
+                            }
+
+                            if ui
+                                .button(if self.overlay_locked {
+                                    "解锁悬浮窗 (Alt+L)"
+                                } else {
+                                    "锁定穿透 (Alt+L)"
+                                })
+                                .icon(if self.overlay_locked {
+                                    IconName::Unlock
+                                } else {
+                                    IconName::Lock
+                                })
+                                .outline()
+                                .small()
+                                .clicked()
+                            {
+                                self.overlay_locked = !self.overlay_locked;
+                            }
+                        });
+
+                        // 状态反馈条
                         ui.container(
                             Style::row()
-                                .w(40)
-                                .h(40)
-                                .center()
-                                .bg(Color::hex(0x0ea5e9).alpha(0.18))
-                                .border(1, Color::hex(0x38bdf8).alpha(0.6))
-                                .rounded(10),
+                                .w_fill()
+                                .px(10)
+                                .py(5)
+                                .gap(8)
+                                .items_center()
+                                .bg(Color::hex(0x080e1a))
+                                .border(1, Color::hex(0x1a2942))
+                                .rounded(8),
                         )
                         .children(|ui| {
-                            ui.icon(IconName::Zap)
-                                .size(20)
-                                .text_color(Color::hex(0x38bdf8));
+                            if self.busy || self.ai_streaming || self.scout_window_cancel.is_some() {
+                                ui.spinner().size(14);
+                            } else {
+                                ui.icon(IconName::Info)
+                                    .size(14)
+                                    .text_color(Color::hex(0x38bdf8));
+                            }
+                            ui.text(&self.status_banner).w_fill().text_sm();
                         });
-                    }
-
-                    ui.column().gap(2).children(|ui| {
-                        ui.row().items_center().gap(8).children(|ui| {
-                            ui.heading("TFT Harness² — 按需多回合战术剧本参谋");
-                            ui.badge(format_args!(
-                                "{} · {}",
-                                self.kb.season_id, self.kb.season_rules.season_name
-                            ))
-                            .primary();
-                        });
-                        ui.text(format_args!(
-                            "补丁 {} · 本地弈子 {} / 羁绊 {} · 头像 {} / 装备贴图 {}",
-                            self.kb.version,
-                            self.kb.champions.len(),
-                            self.kb.traits.len(),
-                            self.champ_bitmaps.len(),
-                            self.item_bitmaps.len()
-                        ))
-                        .text_sm()
-                        .muted();
                     });
 
-                    ui.spacer();
+                    // 满宽 6-Tab 紧凑导航栏（适配 960px 窄窗与 125%/150% Windows DPI 缩放不挤字）
+                    ui.segmented(&mut self.active_tab).w_fill().children(|g| {
+                        g.item(0, "1. 实时监控").icon(IconName::Keyboard);
+                        g.item(1, "2. 实时经济").icon(IconName::Layers);
+                        g.item(2, "3. 双擎阵容").icon(IconName::Sparkle);
+                        g.item(3, "4. 棋子对比").icon(IconName::Compare);
+                        g.item(4, "5. 版本同步").icon(IconName::Sync);
+                        g.item(5, "6. 设置与代理").icon(IconName::Settings);
+                    });
 
-                    if (self.kb.champions.is_empty() || self.needs_season_chess_sync)
-                        && self.active_tab != 4
-                        && ui
-                            .button("前往同步版本棋子")
-                            .icon(IconName::Sync)
-                            .outline()
-                            .small()
-                            .clicked()
-                    {
-                        self.active_tab = 4;
-                    }
-
-                    let cap_on = self.capture_running.load(Ordering::Relaxed);
-                    let is_win_mode = self.cfg.capture.source_type != "screen";
-                    if cap_on {
-                        if ui
-                            .button(if is_win_mode {
-                                "🟢 游戏捕获中(点此停)"
-                            } else {
-                                "🟢 屏幕捕获中(点此停)"
-                            })
-                            .icon(IconName::Monitor)
-                            .primary()
-                            .small()
-                            .clicked()
-                        {
-                            self.stop_capture();
-                        }
-                    } else {
-                        if ui
-                            .button("🎮 开启游戏捕获(TFT)")
-                            .icon(IconName::Monitor)
-                            .primary()
-                            .small()
-                            .tooltip("使用 Windows D3D11 WGC 硬件捕获国服 TFT 窗口内容，后台每回合自动推演")
-                            .clicked()
-                        {
-                            self.start_capture_mode("window");
-                        }
-                        if ui
-                            .button("🖥️ 开启屏幕捕获")
-                            .icon(IconName::Monitor)
-                            .outline()
-                            .small()
-                            .tooltip("直接捕获指定显示器的全屏画面")
-                            .clicked()
-                        {
-                            self.start_capture_mode("screen");
-                        }
-                    }
-
-                    if ui
-                        .button(format!("AI问策 ({})", self.cfg.ai_trigger_hotkey))
-                        .icon(IconName::Sparkle)
-                        .outline()
-                        .small()
-                        .tooltip("仅在按下触发快捷键或点击此按钮时才调用远端大模型 API")
-                        .clicked()
-                    {
-                        self.trigger_key_ai_quick();
-                    }
-
-                    let scout_running = self.scout_window_cancel.is_some();
-                    if ui
-                        .button(if scout_running {
-                            "结束巡视窗 (Alt+2)"
-                        } else {
-                            "5s巡视窗 (Alt+2)"
-                        })
-                        .icon(IconName::Eye)
-                        .outline()
-                        .small()
-                        .clicked()
-                    {
-                        self.toggle_scout_time_window();
-                    }
-
-                    if ui
-                        .button(if self.overlay_locked { "解锁HUD" } else { "锁定穿透" })
-                        .icon(if self.overlay_locked {
-                            IconName::Unlock
-                        } else {
-                            IconName::Lock
-                        })
-                        .outline()
-                        .small()
-                        .clicked()
-                    {
-                        self.overlay_locked = !self.overlay_locked;
-                    }
-
-                    // 竖向金属分隔线 + 自绘现代无框窗口控制三键 (最小化 / 最大化或还原 / 关闭)
-                    ui.container(
-                        Style::default()
-                            .w(1)
-                            .h(22)
-                            .mx(2)
-                            .bg(Color::hex(0x284066)),
-                    );
-
-                    ui.row().items_center().gap(4).children(|ui| {
-                        if ui
-                            .button("最小化")
-                            .icon(IconName::Minus)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip("最小化窗口")
-                            .clicked()
-                        {
-                            ui.minimize_window();
-                        }
-
-                        if ui
-                            .button(if is_max { "向下还原" } else { "最大化" })
-                            .icon(if is_max {
-                                IconName::WindowRestore
-                            } else {
-                                IconName::WindowMaximize
-                            })
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(if is_max { "向下还原" } else { "最大化窗口" })
-                            .clicked()
-                        {
-                            ui.set_window_maximized(!is_max);
-                        }
-
-                        if ui
-                            .button("关闭")
-                            .icon(IconName::Close)
-                            .icon_only()
-                            .danger()
-                            .small()
-                            .tooltip("退出 TFT Harness²")
-                            .clicked()
-                        {
-                            ui.close_window();
-                        }
+                    ui.scroll().fill().children(|ui| match self.active_tab {
+                        0 => self.render_tab_guide_and_opponents(ui),
+                        1 => self.render_tab_realtime_economy(ui),
+                        2 => self.render_tab_opgg_gallery(ui),
+                        3 => self.render_tab_unit_compare(ui),
+                        4 => self.render_tab_sync_center(ui),
+                        _ => self.render_tab_settings_cockpit(ui),
                     });
                 });
-
-                // 状态反馈条
-                ui.container(
-                    Style::row()
-                        .w_fill()
-                        .px(12)
-                        .py(6)
-                        .gap(8)
-                        .items_center()
-                        .bg(Color::hex(0x080e1a).alpha(0.75))
-                        .border(1, Color::hex(0x1a2942))
-                        .rounded(8),
-                )
-                .children(|ui| {
-                    if self.busy || self.ai_streaming || self.scout_window_cancel.is_some() {
-                        ui.spinner().size(14);
-                    } else {
-                        ui.icon(IconName::Info)
-                            .size(14)
-                            .text_color(Color::hex(0x38bdf8));
-                    }
-                    ui.text(&self.status_banner).w_fill().text_sm();
-                });
-            });
-
-            // 满宽 6-Tab 导航栏（新增独立的「💰 实时经济系统」全源推演与连胜/连败精算专舱）
-            ui.segmented(&mut self.active_tab)
-                .large()
-                .w_fill()
-                .children(|g| {
-                    g.item(0, "1. 实时监控与对手")
-                        .icon(IconName::Keyboard);
-                    g.item(1, "2. 💰 实时经济系统")
-                        .icon(IconName::Layers);
-                    g.item(2, "3. OP.GG 推荐阵容")
-                        .icon(IconName::Sparkle);
-                    g.item(3, "4. 棋子数值与对比")
-                        .icon(IconName::Compare);
-                    g.item(4, "5. 版本与数据同步")
-                        .icon(IconName::Sync);
-                    g.item(5, "6. API Key 与设置")
-                        .icon(IconName::Settings);
-                });
-
-            ui.scroll().fill().children(|ui| match self.active_tab {
-                0 => self.render_tab_guide_and_opponents(ui),
-                1 => self.render_tab_realtime_economy(ui),
-                2 => self.render_tab_opgg_gallery(ui),
-                3 => self.render_tab_unit_compare(ui),
-                4 => self.render_tab_sync_center(ui),
-                _ => self.render_tab_settings_cockpit(ui),
-            });
         });
     }
 
@@ -3021,7 +3297,7 @@ impl TftHarnessApp {
 
             // 模块一：2×3 立体键帽速查网格
             ui.column().w_fill().gap(10).children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.flow().w_fill().items_center().gap(8).children(|ui| {
                     ui.icon(IconName::Keyboard)
                         .size(18)
                         .text_color(Color::hex(0x38bdf8));
@@ -3369,6 +3645,9 @@ impl TftHarnessApp {
                                     .text_size(11.2)
                                     .font_bold()
                                     .text_color(accent);
+                                if !rec.deck.source.is_empty() && rec.deck.source != "动态推演" {
+                                    ui.badge(&rec.deck.source);
+                                }
                                 ui.spacer();
                                 ui.badge(format_args!("契合 {}%", rec.match_percent));
                             });
@@ -3548,7 +3827,7 @@ impl TftHarnessApp {
                 .rounded(18),
         )
         .children(|ui| {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.flow().w_fill().items_center().gap(8).children(|ui| {
                 ui.icon(IconName::Monitor)
                     .size(19)
                     .text_color(if cap_on {
@@ -3870,8 +4149,6 @@ impl TftHarnessApp {
 
     fn render_dynamic_season_mechanics_card(&mut self, ui: &mut Ui<'_>) {
         let xp_dyn = EconomyEngine::resolve_xp_dynamics(&self.kb, &self.board);
-        let mut toggle_encounter: Option<String> = None;
-        let mut toggle_augment: Option<String> = None;
         let mut toggle_roster_unit: Option<(String, String)> = None;
         let mut clear_roster_trait: Option<String> = None;
         let mut adjust_proc: Option<(String, i32)> = None;
@@ -3886,12 +4163,12 @@ impl TftHarnessApp {
                 .rounded(18),
         )
         .children(|ui| {
-            // 1. 当前激活版本的动态经验法则条（奇遇 + hex.js 自动提取的经验海克斯）
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
+            // 1. 当前激活版本的全自动动态经验法则、奇遇与已选海克斯实时感知条（零手动勾选！）
+            ui.flow().w_fill().items_center().gap(8).children(|ui| {
                 ui.icon(IconName::Zap)
                     .size(18)
                     .text_color(Color::hex(0xc084fc));
-                ui.heading("本版本经验法则 & 局内奇遇 / 强化叠加");
+                ui.heading("经验法则 · 局内奇遇 & 海克斯强化 (全自动实时感知)");
                 ui.badge(format_args!(
                     "自然 +{} XP/轮 · 买经验 {}G = {} XP · 上限 Lv.{}",
                     xp_dyn.passive_xp_per_round,
@@ -3901,38 +4178,42 @@ impl TftHarnessApp {
                 ))
                 .primary();
                 if xp_dyn.is_accelerated() {
-                    ui.badge("经验加速已激活").success();
+                    ui.badge("经验加速已自动激活").success();
+                } else {
+                    ui.badge("屏幕差值与OCR自动触发");
                 }
             });
 
             ui.flow().w_fill().items_center().gap(6).children(|ui| {
-                for enc in &self.kb.season_rules.xp_rules.season_encounters {
-                    let active = self
-                        .board
-                        .active_xp_encounters
-                        .iter()
-                        .any(|x| x == &enc.id || x == &enc.name);
-                    let lbl = format!("🌪️ {}(+{}XP/轮)", enc.name, enc.extra_passive_xp_per_round);
-                    let btn = if active {
-                        ui.button(lbl).primary().small().tooltip(&enc.desc)
-                    } else {
-                        ui.button(lbl).outline().small().tooltip(&enc.desc)
-                    };
-                    if btn.clicked() {
-                        toggle_encounter = Some(enc.id.clone());
+                if self.board.active_xp_encounters.is_empty()
+                    && self.board.active_augments.is_empty()
+                    && self.econ_timeline.factors.active_tags.is_empty()
+                {
+                    ui.text("当前状态：进入对局后将由画面跨回合经验/金币差值与三选一弹窗自动识别奇遇和强化，无需手动点选（离线模拟可在下方经济时间轴抽屉展开）。")
+                        .w_fill()
+                        .line_height(18)
+                        .text_sm()
+                        .muted();
+                } else {
+                    for enc in &self.kb.season_rules.xp_rules.season_encounters {
+                        if self
+                            .board
+                            .active_xp_encounters
+                            .iter()
+                            .any(|x| x == &enc.id || x == &enc.name)
+                        {
+                            ui.badge(format_args!(
+                                "🌪️ 已感知奇遇：{} (+{}XP/轮)",
+                                enc.name, enc.extra_passive_xp_per_round
+                            ))
+                            .success();
+                        }
                     }
-                }
-
-                for aug_name in self.kb.xp_modifiers.keys() {
-                    let active = self.board.active_augments.iter().any(|x| x == aug_name);
-                    let lbl = format!("✨ {aug_name}");
-                    let btn = if active {
-                        ui.button(lbl).primary().small()
-                    } else {
-                        ui.button(lbl).outline().small()
-                    };
-                    if btn.clicked() {
-                        toggle_augment = Some(aug_name.clone());
+                    for aug in &self.board.active_augments {
+                        ui.badge(format_args!("✨ 已选强化：{aug}")).primary();
+                    }
+                    for f_tag in &self.econ_timeline.factors.active_tags {
+                        ui.badge(f_tag);
                     }
                 }
             });
@@ -4135,22 +4416,6 @@ impl TftHarnessApp {
         });
 
         let mut changed = false;
-        if let Some(enc_id) = toggle_encounter {
-            if let Some(pos) = self.board.active_xp_encounters.iter().position(|x| x == &enc_id) {
-                self.board.active_xp_encounters.remove(pos);
-            } else {
-                self.board.active_xp_encounters.push(enc_id);
-            }
-            changed = true;
-        }
-        if let Some(aug) = toggle_augment {
-            if let Some(pos) = self.board.active_augments.iter().position(|x| x == &aug) {
-                self.board.active_augments.remove(pos);
-            } else {
-                self.board.active_augments.push(aug);
-            }
-            changed = true;
-        }
         if let Some((tname, uname)) = toggle_roster_unit {
             let entry = self.board.match_dynamic_traits.entry(tname).or_default();
             if let Some(pos) = entry.iter().position(|x| x == &uname) {
@@ -4981,99 +5246,140 @@ impl TftHarnessApp {
         }
     }
 
-    // ----------------------- Tab 3: OP.GG 推荐阵容馆 (纯粹浏览与搜索) -----------------------
+    // ----------------------- Tab 3: OP.GG + Blitz 双擎推荐阵容馆 ([融合 / OP.GG / Blitz] 三态筛选) -----------------------
     fn render_tab_opgg_gallery(&mut self, ui: &mut Ui<'_>) {
         let mut jump_to_sync_tab = false;
-        let total_sample = self
+        let mut trigger_sync_blitz_now = false;
+        let mut deck_to_lock: Option<OpggMetaDeck> = None;
+
+        let merged_cnt = self.kb.opgg_decks.len();
+        let opgg_cnt = self.kb.opgg_raw_decks.len();
+        let blitz_cnt = self.kb.blitz_raw_decks.len();
+        let dual_auth_cnt = self
             .kb
             .opgg_decks
-            .first()
-            .map(|d| d.total_matches)
-            .unwrap_or(self.auto_sync_report.opgg_sample_size);
+            .iter()
+            .filter(|d| d.source == "OP.GG+Blitz")
+            .count();
+
+        let active_list: Vec<OpggMetaDeck> = match self.gallery_source_filter {
+            1 => self.kb.opgg_raw_decks.clone(),
+            2 => self.kb.blitz_raw_decks.clone(),
+            _ => self.kb.opgg_decks.clone(),
+        };
+        let locked_id = self.board.base_intent.committed_deck_id.clone();
 
         ui.column().w_fill().gap(14).pb(24).children(|ui| {
             ui.container(
-                Style::row()
+                Style::column()
                     .w_fill()
                     .p(14)
-                    .gap(14)
-                    .items_center()
+                    .gap(10)
                     .bg(Color::hex(0x0d1524))
                     .border(1, Color::hex(0x1e2f4a))
                     .rounded(18),
             )
             .children(|ui| {
-                ui.icon(IconName::Lightbulb)
-                    .size(20)
-                    .text_color(Color::hex(0xfbbf24));
-                ui.column().w(Sizing::FILL).gap(2).children(|ui| {
-                    ui.row().items_center().gap(8).children(|ui| {
-                        ui.text("公式棋谱仅作构筑大方向与主 C 神装参考！").font_bold();
-                        ui.badge(format_args!("共 {} 套阵容", self.kb.opgg_decks.len()))
-                            .primary();
-                        if total_sample > 0 {
-                            ui.badge(format_args!(
-                                "样本 {:.1} 万场",
-                                (total_sample as f64) / 10000.0
-                            ))
-                            .success();
-                        }
+                ui.row().w_fill().gap(14).items_center().children(|ui| {
+                    ui.icon(IconName::Lightbulb)
+                        .size(20)
+                        .text_color(Color::hex(0xfbbf24));
+                    ui.column().w(Sizing::FILL).gap(2).children(|ui| {
+                        ui.row().items_center().gap(8).children(|ui| {
+                            ui.text("OP.GG + Blitz 双擎百万场阵容库（公式仅作参考，实战结合来牌爆装动态摇摆）")
+                                .font_bold();
+                            ui.badge(format_args!("融合池 {} 套", merged_cnt)).primary();
+                            if dual_auth_cnt > 0 {
+                                ui.badge(format_args!("🔥 双源同核认证 {} 套", dual_auth_cnt))
+                                    .success();
+                            }
+                        });
+                        ui.text("OP.GG 提供头部精选阵容与阵容码，Blitz (PLATINUM+ 全量样本) 补齐 45+ 套细分赌狗阵、英雄专属强化阵、选秀散件顺位与慢 D 节奏。")
+                            .w_fill()
+                            .text_sm()
+                            .muted();
                     });
-                    ui.text("实战若遇到运气差 D 不到主 C、提前白嫖高费 Key 牌或同行撞车，请按 Alt+1 / Alt+Q 动态推演；如需更新最新阵容请切至「4. 版本与数据同步」。")
-                        .w_fill()
-                        .text_sm()
-                        .muted();
+
+                    ui.container(Style::row().w(270)).children(|ui| {
+                        ui.text_input(&mut self.deck_search_query)
+                            .icon(IconName::Search)
+                            .clearable()
+                            .placeholder("搜弈子/羁绊/慢D/专属 (如: 艾希 / 慢D)");
+                    });
                 });
 
-                ui.container(Style::row().w(260)).children(|ui| {
-                    ui.text_input(&mut self.deck_search_query)
-                        .icon(IconName::Search)
-                        .clearable()
-                        .placeholder("搜索阵容或弈子 (如: 烬 / 洛 / OP)");
+                ui.row().w_fill().items_center().gap(10).children(|ui| {
+                    ui.segmented(&mut self.gallery_source_filter)
+                        .children(|g| {
+                            g.item(0, format!("🔥 双擎智能融合 ({merged_cnt})"));
+                            g.item(1, format!("🟦 OP.GG 精选 ({opgg_cnt})"));
+                            g.item(2, format!("⚡ Blitz 全量 ({blitz_cnt})"));
+                        });
+                    ui.spacer();
+                    if blitz_cnt == 0
+                        && ui
+                            .button("⚡ 立即拉取 Blitz 全量阵容")
+                            .icon(IconName::Sync)
+                            .primary()
+                            .small()
+                            .disabled(self.busy)
+                            .clicked()
+                    {
+                        trigger_sync_blitz_now = true;
+                    }
                 });
             });
 
             let query = self.deck_search_query.trim().to_lowercase();
             let mut shown_count = 0usize;
 
-            for (idx, dk) in self.kb.opgg_decks.iter().enumerate() {
+            for (idx, dk) in active_list.iter().enumerate() {
                 if !query.is_empty() {
                     let hit_name = dk.name_cn.to_lowercase().contains(&query)
-                        || dk.op_tier.to_lowercase().contains(&query);
+                        || dk.op_tier.to_lowercase().contains(&query)
+                        || dk.source.to_lowercase().contains(&query);
                     let hit_unit = dk
                         .final_units
                         .iter()
                         .any(|u| u.name.to_lowercase().contains(&query));
-                    if !hit_name && !hit_unit {
+                    let hit_tag = dk
+                        .playstyle_tags
+                        .iter()
+                        .chain(dk.anchor_augments.iter())
+                        .any(|t| t.to_lowercase().contains(&query));
+                    if !hit_name && !hit_unit && !hit_tag {
                         continue;
                     }
                 }
                 shown_count += 1;
 
                 let is_op = dk.op_tier.eq_ignore_ascii_case("OP");
+                let is_dual = dk.source == "OP.GG+Blitz";
                 let tier_grad = if is_op {
                     Gradient::linear(135.0, Color::hex(0xf59e0b), Color::hex(0xd97706))
                 } else {
                     Gradient::linear(135.0, Color::hex(0x0ea5e9), Color::hex(0x2563eb))
                 };
-                let card_border = if is_op {
+                let card_border = if is_dual {
+                    Color::hex(0x38bdf8).alpha(0.55)
+                } else if is_op {
                     Color::hex(0xf59e0b).alpha(0.42)
                 } else {
                     Color::hex(0x1e2f4a)
                 };
 
-                ui.key(("opgg_card", idx), |ui| {
+                ui.key(("dual_deck_card", self.gallery_source_filter * 1000 + idx), |ui| {
                     ui.container(
                         Style::column()
                             .w_fill()
                             .p(16)
-                            .gap(12)
+                            .gap(11)
                             .bg(Color::hex(0x0d1524))
                             .border(1, card_border)
                             .rounded(18),
                     )
                     .children(|ui| {
-                        ui.row().w_fill().items_center().gap(10).children(|ui| {
+                        ui.flow().w_fill().items_center().gap(8).children(|ui| {
                             ui.container(
                                 Style::row()
                                     .min_w(42)
@@ -5092,8 +5398,16 @@ impl TftHarnessApp {
                             });
 
                             ui.text(format_args!("#{} {}", idx + 1, dk.name_cn))
-                                .text_size(16.0)
+                                .text_size(15.5)
                                 .font_bold();
+
+                            if dk.source == "OP.GG+Blitz" {
+                                ui.badge("🔥 OP.GG+Blitz 双源认证").warning();
+                            } else if dk.source == "Blitz" {
+                                ui.badge("⚡ Blitz").primary();
+                            } else {
+                                ui.badge("🟦 OP.GG");
+                            }
 
                             ui.badge(format_args!("均排 {:.2}", dk.avg_placement)).primary();
                             ui.badge(format_args!("大成 {:.2}", dk.full_cap_avg_placement))
@@ -5101,11 +5415,27 @@ impl TftHarnessApp {
                             ui.badge(format_args!("吃鸡 {:.1}%", dk.win_rate_pct));
                             ui.badge(format_args!("前四 {:.1}%", dk.top4_rate_pct));
 
+                            for ptag in dk.playstyle_tags.iter().take(2) {
+                                ui.badge(ptag);
+                            }
+
                             ui.spacer();
+
+                            let is_locked = locked_id.as_deref() == Some(dk.id.as_str());
+                            if is_locked {
+                                ui.badge("✓ 本局已锁主线").success();
+                            } else if ui
+                                .button("拍板设为本局主线")
+                                .outline()
+                                .small()
+                                .clicked()
+                            {
+                                deck_to_lock = Some(dk.clone());
+                            }
 
                             if !dk.team_code.is_empty()
                                 && ui
-                                    .button("复制阵容码进游戏")
+                                    .button("复制阵容码")
                                     .icon(IconName::Copy)
                                     .primary()
                                     .small()
@@ -5113,11 +5443,54 @@ impl TftHarnessApp {
                             {
                                 ui.copy_text(&dk.team_code);
                                 self.status_banner = format!(
-                                    "已复制【{}】官方阵容规划码，可在云顶客户端阵容规划器直接粘贴作为参考！",
+                                    "已复制【{}】官方阵容规划码，可在云顶客户端阵容规划器直接粘贴！",
                                     dk.name_cn
                                 );
                             }
                         });
+
+                        // Blitz 独门战术情报栏（选秀/野怪刚需散件优先级 + 专属海克斯 + 吃分胜负手）
+                        if !dk.carousel_priority.is_empty()
+                            || !dk.anchor_augments.is_empty()
+                            || !dk.play_condition_hint.is_empty()
+                        {
+                            ui.flow().w_fill().items_center().gap(10).children(|ui| {
+                                if !dk.carousel_priority.is_empty() {
+                                    ui.row().items_center().gap(4).children(|ui| {
+                                        ui.text("🎠 开局/选秀刚需散件：")
+                                            .text_size(11.5)
+                                            .text_color(Color::hex(0x94a3b8));
+                                        for (pi, comp) in dk.carousel_priority.iter().take(3).enumerate() {
+                                            if pi > 0 {
+                                                ui.text(">").text_size(11.0).muted();
+                                            }
+                                            if let Some(ibmp) = self.item_bitmaps.get(comp) {
+                                                ui.image(ibmp).size(16, 16).alt(comp).tooltip(comp);
+                                            }
+                                            ui.text(comp)
+                                                .text_size(11.5)
+                                                .font_medium()
+                                                .text_color(Color::hex(0xfde68a));
+                                        }
+                                    });
+                                }
+                                if !dk.anchor_augments.is_empty() {
+                                    ui.text(format_args!(
+                                        "✨ 核心符文：{}",
+                                        dk.anchor_augments.join(" / ")
+                                    ))
+                                    .text_size(11.5)
+                                    .font_medium()
+                                    .text_color(Color::hex(0xc084fc));
+                                }
+                                if !dk.play_condition_hint.is_empty() {
+                                    ui.text(format_args!("🎯 {}", dk.play_condition_hint))
+                                        .text_size(11.5)
+                                        .font_medium()
+                                        .text_color(Color::hex(0x4ade80));
+                                }
+                            });
+                        }
 
                         ui.flow().w_fill().gap(10).children(|ui| {
                             for u in &dk.final_units {
@@ -5166,9 +5539,9 @@ impl TftHarnessApp {
             }
 
             if shown_count == 0 {
-                ui.empty("当前暂无匹配的参考阵容")
+                ui.empty("当前筛选条件下暂无匹配的参考阵容")
                     .icon(IconName::Search)
-                    .description("若刚切换到新的大版本或需要刷新最新排位阵容，请前往「5. 版本与数据同步」专舱操作。");
+                    .description("可切换上方 [双擎融合 / OP.GG / Blitz] 标签，或前往「5. 版本与数据同步」一键拉取最新双源排位阵容。");
                 ui.row().center().children(|ui| {
                     if ui
                         .button("前往「5. 版本与数据同步」专舱")
@@ -5182,6 +5555,12 @@ impl TftHarnessApp {
             }
         });
 
+        if let Some(dk) = deck_to_lock {
+            self.apply_deck_as_locked_mainline(&dk);
+        }
+        if trigger_sync_blitz_now {
+            self.spawn_sync_blitz_realtime();
+        }
         if jump_to_sync_tab {
             self.active_tab = 4;
         }
@@ -6093,7 +6472,7 @@ impl TftHarnessApp {
                     .rounded(18),
             )
             .children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.flow().w_fill().items_center().gap(8).children(|ui| {
                     ui.icon(IconName::Layers)
                         .size(20)
                         .text_color(Color::hex(0xc084fc));
@@ -6249,7 +6628,7 @@ impl TftHarnessApp {
                 });
             });
 
-            // ==================== 舱 2：OP.GG 高分段推荐阵容独立实时同步 ====================
+            // ==================== 舱 2：OP.GG + Blitz.gg 双擎推荐阵容实时同步 ====================
             ui.container(
                 Style::column()
                     .w_fill()
@@ -6260,16 +6639,27 @@ impl TftHarnessApp {
                     .rounded(18),
             )
             .children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                let dual_cnt = self
+                    .kb
+                    .opgg_decks
+                    .iter()
+                    .filter(|d| d.source == "OP.GG+Blitz")
+                    .count();
+                ui.flow().w_fill().items_center().gap(8).children(|ui| {
                     ui.icon(IconName::Sparkle)
                         .size(20)
                         .text_color(Color::hex(0x38bdf8));
-                    ui.heading("OP.GG 排位高分段推荐阵容实时同步");
-                    ui.badge(format_args!("当前 {} 套阵容", self.kb.opgg_decks.len()))
-                        .primary();
+                    ui.heading("OP.GG + Blitz.gg 双擎推荐阵容实时同步");
+                    ui.badge(format_args!(
+                        "双擎融合 {} 套 (OP.GG {} + Blitz {} · 同核双认证 {dual_cnt})",
+                        self.kb.opgg_decks.len(),
+                        self.kb.opgg_raw_decks.len(),
+                        self.kb.blitz_raw_decks.len()
+                    ))
+                    .primary();
                     if total_sample > 0 {
                         ui.badge(format_args!(
-                            "统计样本 {:.1} 万场",
+                            "样本 {:.1} 万场+",
                             (total_sample as f64) / 10000.0
                         ))
                         .success();
@@ -6279,17 +6669,59 @@ impl TftHarnessApp {
 
                 let route_tip = match normalize_proxy_url(&self.cfg.proxy_url) {
                     Some(norm) => format!(
-                        "当前网络通道：将通过你在「5. API Key 与代理设置」配置的独立代理 ({norm}) 实时请求 OP.GG MCP 接口（不影响国服游戏直连）。"
+                        "当前网络通道：通过「6. API Key 与设置」中的独立代理 ({norm}) 实时拉取 OP.GG 与 Blitz 统计接口（不影响国服游戏直连）。"
                     ),
-                    None => "当前网络通道：直连模式请求 OP.GG MCP 接口（若直连超时，可在「5. API Key 与代理设置」填入本地代理端口）。".to_string(),
+                    None => "当前网络通道：直连请求 OP.GG 与 Blitz 统计接口（若个别接口直连较慢，可在「6. API Key 与设置」配置本地独立代理）。".to_string(),
                 };
                 ui.text(route_tip).w_fill().text_sm().muted();
 
+                let cur_blitz_rk = normalize_blitz_rank(&self.cfg.blitz_rank_filter).to_string();
+                let mut picked_blitz_rk: Option<&'static str> = None;
+                ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                    ui.text("Blitz 统计分段口径 (默认铂金+样本最全)：")
+                        .text_size(12.5);
+                    for (code, desc) in BLITZ_RANK_PRESETS {
+                        let is_cur = cur_blitz_rk == code;
+                        let btn = if is_cur {
+                            ui.button(format!("✓ {desc}")).primary().small()
+                        } else {
+                            ui.button(desc).outline().small()
+                        };
+                        if btn.clicked() {
+                            picked_blitz_rk = Some(code);
+                        }
+                    }
+                });
+                if let Some(new_rk) = picked_blitz_rk {
+                    self.cfg.blitz_rank_filter = new_rk.to_string();
+                    let _ = self.cfg.save(&self.base_dir);
+                }
+
                 ui.flow().w_fill().items_center().gap(10).children(|ui| {
                     if ui
-                        .button("立即实时同步 OP.GG 最新阵容")
+                        .button("🔥 一键实时同步 OP.GG + Blitz 双擎阵容")
                         .icon(IconName::Sync)
                         .primary()
+                        .disabled(self.busy)
+                        .clicked()
+                    {
+                        self.spawn_sync_dual_decks_realtime();
+                    }
+
+                    if ui
+                        .button("⚡ 单独同步 Blitz 最新阵容")
+                        .icon(IconName::Refresh)
+                        .outline()
+                        .disabled(self.busy)
+                        .clicked()
+                    {
+                        self.spawn_sync_blitz_realtime();
+                    }
+
+                    if ui
+                        .button("🟦 单独同步 OP.GG 最新阵容")
+                        .icon(IconName::Refresh)
+                        .outline()
                         .disabled(self.busy)
                         .clicked()
                     {
@@ -6297,8 +6729,8 @@ impl TftHarnessApp {
                     }
 
                     if ui
-                        .button("一键全量同步 (当前版本棋子 + OP.GG 阵容)")
-                        .icon(IconName::Refresh)
+                        .button("一键全量同步 (版本棋子 + 双擎阵容)")
+                        .icon(IconName::Download)
                         .outline()
                         .disabled(self.busy)
                         .clicked()
@@ -6308,7 +6740,7 @@ impl TftHarnessApp {
 
                     if !self.kb.opgg_decks.is_empty()
                         && ui
-                            .button("查看已同步的 OP.GG 阵容馆 →")
+                            .button("查看双擎推荐阵容馆 →")
                             .icon(IconName::Sparkle)
                             .ghost()
                             .clicked()
@@ -6458,7 +6890,7 @@ impl TftHarnessApp {
                     }
                 });
 
-                ui.row().gap(8).children(|ui| {
+                ui.flow().w_fill().gap(8).children(|ui| {
                     for (label, preset_val) in [
                         ("国内直连 (无代理)", ""),
                         ("Clash 默认 (HTTP 7890)", "http://127.0.0.1:7890"),
@@ -6515,7 +6947,7 @@ impl TftHarnessApp {
                     }
                 });
 
-                ui.row().gap(8).children(|ui| {
+                ui.flow().w_fill().gap(8).children(|ui| {
                     for (label, b_url, mdl) in [
                         ("OpenAI 预设 (需代理)", "https://api.openai.com/v1", "gpt-4o-mini"),
                         (
@@ -6698,6 +7130,16 @@ impl App for TftHarnessApp {
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
+        if self.quit_requested
+            || (self.overlay_opened_once && !app.windows().contains(&Window::MAIN))
+        {
+            self.capture_running.store(false, Ordering::Relaxed);
+            self.sentinel_enabled_flag.store(false, Ordering::Relaxed);
+            app.close_window(Self::overlay_window());
+            app.close_window(Window::MAIN);
+            return;
+        }
+
         if self.waker.is_none() {
             let w = app.waker();
             self.waker = Some(w.clone());
@@ -7071,12 +7513,7 @@ impl App for TftHarnessApp {
                         self.quests = bundle.quests;
                         self.meta_report = bundle.meta_report;
                         self.next_opponent = bundle.next_opponent;
-                        self.econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
-                            &self.kb,
-                            &self.board,
-                            self.econ_scenario,
-                            self.meta_report.stabilization.expected_stabilize_gold,
-                        );
+                        self.refresh_econ_timeline();
                     }
                 }
                 BgMessage::AiStreamDelta { gen_id, text } => {

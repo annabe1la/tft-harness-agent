@@ -47,10 +47,9 @@ fn main() -> Result<(), cpui::Error> {
 
     let mut options = Options::new("TFT Harness² — 云顶之弈实时动态决策参谋")
         .app_id("com.annabe1la.tft-harness-agent")
-        .size(1160, 810)
-        .min_size(900, 600)
+        .size(1240, 820)
+        .min_size(960, 620)
         .decorations(false)
-        .transparent(true)
         .centered()
         .appearance(Appearance::Dark)
         .locale(Locale::zh_cn())

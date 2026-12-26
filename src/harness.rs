@@ -128,11 +128,17 @@ impl HarnessEngine {
             "本地第一性原理物理引擎 (0ms 实时)".into(),
         );
         advice.asked_question = clean_q.map(|s| s.to_string());
-        let econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline(
+        let carry_hint_pair: Option<(String, u8)> = meta_report
+            .priority_hold_units
+            .iter()
+            .find(|u| u.role_tag.contains("主C"))
+            .map(|u| (u.name.clone(), u.cost));
+        let econ_timeline = EconomyEngine::evaluate_realtime_economy_timeline_for_comp(
             kb,
             board,
             StreakScenario::CurrentMomentum,
             meta_report.stabilization.expected_stabilize_gold,
+            carry_hint_pair.as_ref().map(|(n, c)| (n.as_str(), *c)),
         );
         FullAnalysisBundle {
             advice,
@@ -246,7 +252,21 @@ impl HarnessEngine {
             .iter()
             .take(3)
             .enumerate()
-            .map(|(i, r)| format!("Top{}: {}({}% | {})", i + 1, r.deck.name_cn, r.match_percent, r.why_this_deck))
+            .map(|(i, r)| {
+                let extra = if !r.deck.play_condition_hint.is_empty() {
+                    format!(" · {}", r.deck.play_condition_hint)
+                } else {
+                    String::new()
+                };
+                format!(
+                    "Top{}[{}]: {}({}% | {}{extra})",
+                    i + 1,
+                    r.deck.source,
+                    r.deck.name_cn,
+                    r.match_percent,
+                    r.why_this_deck
+                )
+            })
             .collect();
         let craft_hint_line = cd
             .anvil_pick_advice

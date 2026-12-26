@@ -1,9 +1,9 @@
 use crate::auto_sync::AutoSyncEngine;
 use crate::combat_sim::CombatSimulator;
-use crate::config::{build_direct_client, build_proxied_client, normalize_proxy_url};
+use crate::config::{AppConfig, build_direct_client, build_proxied_client, normalize_proxy_url};
 use crate::economy::{ChaseStatus, ContestedAction, EconomyEngine};
 use crate::harness::HarnessEngine;
-use crate::kb::{KnowledgeBase, TraitData};
+use crate::kb::{KnowledgeBase, OpggMetaDeck, OpggUnitBuild, TraitData};
 use crate::matchmaking::MatchmakingTracker;
 use crate::meta_advisor::{CompCommitmentPhase, MetaAdvisor, PrimaryGoalKind};
 use crate::quest_solver::QuestSolver;
@@ -1958,4 +1958,596 @@ fn test_pve_loot_items_orb_reward_units_live_comp_direction_and_3_2_lock_converg
         top_2_7_id,
         "3-2 自动拍板硬锁后，3-5 普通商店刷出异系卡绝不能把主线冲跳！"
     );
+}
+
+#[test]
+fn test_blitz_stem_translation_dual_source_fusion_and_hero_augment_compass() {
+    let dir = project_dir();
+    let kb = KnowledgeBase::load(&dir);
+
+    // 1. 默认 Blitz 分段口径必须为 PLATINUM+
+    assert_eq!(AppConfig::default().blitz_rank_filter, "PLATINUM+");
+
+    // 2. Blitz 与国服跨命名习惯纯字母词干 100% 对齐 & 召唤物道具剔除验证
+    assert_eq!(kb.translate_en_champion("DA_Ahri19"), "阿狸");
+    assert_eq!(kb.translate_en_champion("DA_19_Ahri"), "阿狸");
+    assert_eq!(kb.translate_en_champion("DA_SeraphineIndie19"), "萨勒芬妮");
+    assert_eq!(kb.translate_en_champion("DA_Akali_TrueDamage19"), "阿卡丽");
+    assert_eq!(
+        kb.translate_en_champion("DA_OceanSong19_Maracas"),
+        "",
+        "海之歌沙锤等非英雄道具必须被精准过滤"
+    );
+    assert_eq!(kb.translate_en_item("DA_Component_RecurveBow"), "反曲之弓");
+    assert_eq!(kb.translate_en_item("DA_KrakensFury"), "海妖之怒");
+
+    // 3. 解析真实 Blitz analyzed_comps 单行 JSON 结构
+    let mut tr_map = BTreeMap::new();
+    tr_map.insert("da_swiftstriker19".into(), "迅击鼓手".into());
+    tr_map.insert("da_oceansong19".into(), "海之歌".into());
+    let aug_map = BTreeMap::new();
+
+    let sample_blitz_row = serde_json::json!({
+        "comp_id": "c_renekton_reroll",
+        "stats": {
+            "avg_placement": 3.88,
+            "nb_games": 1850,
+            "pick_rate": 0.021,
+            "tier": 1,
+            "top_1_percent": 0.165,
+            "top_4_percent": 0.612
+        },
+        "traits": [
+            {"tier": 2, "pick_rate": 0.95, "trait_api_name": "DA_Swiftstriker19"},
+            {"tier": 1, "pick_rate": 0.90, "trait_api_name": "DA_OceanSong19"}
+        ],
+        "carry_units": ["DA_Renekton19", "DA_Ashe19"],
+        "augments": ["DA_Renekton19_HeroAugment"],
+        "tags": ["roll_6"],
+        "strategy": {
+            "level_stage": {"6": "3.2", "7": "5.1"},
+            "level_rolling_gold": {"6": 59, "7": 19}
+        },
+        "carousel_priority": [
+            "DA_Component_RecurveBow",
+            "DA_Component_SparringGloves",
+            "DA_Component_BFSword"
+        ],
+        "play_conditions": [
+            {
+                "type": "unit",
+                "name": "DA_Renekton19",
+                "unit_star_level": 3,
+                "avg_placement": 3.42,
+                "avg_placement_improvement": 2.12
+            }
+        ],
+        "variations": {
+            "early": [{
+                "units": [
+                    {"name": "DA_Ashe19"},
+                    {"name": "DA_Jax19"},
+                    {"name": "DA_OceanSong19_Maracas"},
+                    {"name": "DA_Renekton19"}
+                ]
+            }]
+        },
+        "units_positions": [
+            {"board_position": 21, "unit_api_name": "DA_Ashe19"},
+            {"board_position": 3, "unit_api_name": "DA_Renekton19"}
+        ],
+        "units": [
+            {"name": "DA_OceanSong19_Maracas", "core": false, "items": [], "star_level": 1.0},
+            {"name": "DA_Renekton19", "core": true, "items": ["DA_Bloodthirster", "DA_SteraksGage"], "star_level": 3.0},
+            {"name": "DA_Ashe19", "core": true, "items": ["DA_GuinsoosRageblade", "DA_LastWhisper"], "star_level": 3.0},
+            {"name": "DA_Jax19", "core": false, "items": [], "star_level": 2.0},
+            {"name": "DA_Bard19", "core": false, "items": [], "star_level": 2.0},
+            {"name": "DA_Galio19", "core": false, "items": [], "star_level": 2.0}
+        ]
+    });
+
+    let parsed_hero_deck =
+        AutoSyncEngine::parse_single_blitz_comp_row(&sample_blitz_row, &kb, &tr_map, &aug_map)
+            .expect("Blitz 阵容行应成功解析");
+    assert_eq!(parsed_hero_deck.source, "Blitz");
+    assert!(
+        !parsed_hero_deck
+            .final_units
+            .iter()
+            .any(|u| u.en_key.contains("Maracas")),
+        "最终阵容绝不能混入沙锤道具"
+    );
+    assert_eq!(
+        parsed_hero_deck.carousel_priority,
+        vec!["反曲之弓", "拳套", "暴风大剑"]
+    );
+    assert!(
+        parsed_hero_deck
+            .playstyle_tags
+            .iter()
+            .any(|t| t == "6级慢D追三")
+    );
+    assert!(
+        parsed_hero_deck
+            .play_condition_hint
+            .contains("3★")
+    );
+
+    // 4. OP.GG + Blitz 同核融合 vs 独有专属强化保留验证
+    let base_opgg = kb.opgg_raw_decks.first().cloned().unwrap_or_else(|| OpggMetaDeck {
+        id: "opgg_jhin".into(),
+        name_cn: "古典乐 烬".into(),
+        op_tier: "OP".into(),
+        avg_placement: 3.90,
+        full_cap_avg_placement: 2.60,
+        win_rate_pct: 18.0,
+        top4_rate_pct: 60.0,
+        pick_rate_pct: 5.0,
+        total_matches: 10000,
+        team_code: "02345".into(),
+        early_units: vec![],
+        middle_units: vec![],
+        final_units: vec![
+            OpggUnitBuild {
+                name: "烬".into(),
+                en_key: "DA_Jhin19".into(),
+                tier: 2,
+                is_core: true,
+                items: vec!["无尽之刃".into()],
+                row: 4,
+                col: 1,
+            },
+            OpggUnitBuild {
+                name: "锤石".into(),
+                en_key: "DA_Thresh19".into(),
+                tier: 2,
+                is_core: true,
+                items: vec!["狂徒铠甲".into()],
+                row: 1,
+                col: 4,
+            },
+        ],
+        source: "OP.GG".into(),
+        carousel_priority: vec![],
+        anchor_augments: vec![],
+        playstyle_tags: vec![],
+        key_level_stages: BTreeMap::new(),
+        play_condition_hint: String::new(),
+    });
+
+    let mut same_core_blitz = base_opgg.clone();
+    same_core_blitz.id = "blitz_same_core".into();
+    same_core_blitz.source = "Blitz".into();
+    same_core_blitz.carousel_priority = vec!["暴风大剑".into(), "拳套".into()];
+    same_core_blitz.play_condition_hint = "胜负手: 2★烬".into();
+
+    let fused = KnowledgeBase::merge_opgg_and_blitz_decks(
+        &[base_opgg.clone()],
+        &[same_core_blitz, parsed_hero_deck.clone()],
+    );
+    assert_eq!(
+        fused.len(),
+        2,
+        "同核阵容应合并为 1 套双源认证，独有英雄专属强化阵应独立保留为第 2 套"
+    );
+    assert!(
+        fused.iter().any(|d| d.source == "OP.GG+Blitz" && !d.carousel_priority.is_empty()),
+        "双源同核融合后必须标为 OP.GG+Blitz 并继承 Blitz 刚需散件优先级"
+    );
+    assert!(
+        fused.iter().any(|d| d.source == "Blitz" && d.id == parsed_hero_deck.id),
+        "Blitz 独有专属强化赌狗阵必须保留在融合池中"
+    );
+
+    // 5. 验证预置加载后双擎融合池已包含 Blitz 全量阵容，且 2-1 专属强化能精准驱动实时定阵提前锁阵
+    if !kb.blitz_raw_decks.is_empty() {
+        assert!(
+            kb.opgg_decks.len() > kb.opgg_raw_decks.len(),
+            "双擎融合池容量 ({}) 应显著大于单 OP.GG 列表 ({})",
+            kb.opgg_decks.len(),
+            kb.opgg_raw_decks.len()
+        );
+    }
+    let mut custom_kb = kb.clone();
+    custom_kb.opgg_decks = fused;
+    let mut hero_board = BoardState::default();
+    hero_board.stage = "2-1".into();
+    hero_board.level = 4;
+    hero_board.gold = 10;
+    hero_board.item_bench = vec!["反曲之弓".into()];
+    if let Some(anc) = parsed_hero_deck.anchor_augments.first() {
+        hero_board.active_augments.push(anc.clone());
+    }
+    for u in parsed_hero_deck.final_units.iter().take(2) {
+        hero_board.orb_reward_units.push(u.name.clone());
+    }
+    let hero_bundle = HarnessEngine::build_instant_bundle(
+        &custom_kb,
+        &hero_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        hero_bundle.meta_report.top_recommendations[0].deck.id,
+        parsed_hero_deck.id,
+        "2-1 拿到 Blitz 英雄专属强化与刚需散件时，实时定阵罗盘必须将该专属赌狗阵置顶为 Top1"
+    );
+    assert_eq!(
+        hero_bundle.meta_report.comp_direction.phase,
+        CompCommitmentPhase::LockedMainline,
+        "2-1 选定专属英雄强化后应直接提前完成主线拍板硬锁"
+    );
+}
+
+#[test]
+fn test_high_dpi_narrow_window_close_hit_and_overlay_flow_layout() {
+    use crate::app::TftHarnessApp;
+    use crate::sentinel::{PivotAlert, PivotTriggerKind};
+    use crate::state::{BoardCellZone, UnitInstance};
+    use cpui::{App, Context, Offscreen, Theme, Ui};
+
+    struct OverlayHarness(TftHarnessApp);
+    impl App for OverlayHarness {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.render_overlay_for_test(ui);
+        }
+    }
+
+    let mut app = TftHarnessApp::new(project_dir());
+    app.in_game_detected = true;
+    app.has_active_playbook = true;
+    app.overlay_locked = false;
+    app.overlay_collapsed = false;
+    app.board.stage = "3-2".into();
+    app.board.level = 6;
+    app.board.gold = 34;
+    app.board.hp = 26;
+    app.board.streak_count = -4;
+    app.board.active_xp_encounters = vec!["janna_tailwind".into()];
+    app.board.item_bench = vec![
+        "暴风大剑".into(),
+        "反曲之弓".into(),
+        "无用大棒".into(),
+        "女神之泪".into(),
+        "锁子甲".into(),
+        "负极斗篷".into(),
+        "巨人腰带".into(),
+        "拳套".into(),
+        "金铲铲".into(),
+        "暴风大剑".into(),
+    ];
+    app.board.orb_reward_units = vec!["亚索".into(), "赛娜".into(), "艾克".into()];
+    app.board.ally_units.push(UnitInstance {
+        name: "亚索".into(),
+        star: 2,
+        items: vec!["饮血剑".into(), "泰坦的坚决".into()],
+        zone: BoardCellZone::FrontCenter,
+        is_designated_carry: true,
+    });
+    app.board.shop_cards = vec![
+        "亚索".into(),
+        "阿卡丽".into(),
+        "凯南".into(),
+        "奇亚娜".into(),
+        "赛娜".into(),
+    ];
+    app.recompute_local(None);
+    assert!(
+        !app.meta_report.comp_direction.headline.contains('⇄'),
+        "定阵罗盘标题不应再包含易引起 Windows 回退字体行高异常的生僻符号 ⇄"
+    );
+
+    app.sentinel.active_alert = Some(PivotAlert {
+        kind: PivotTriggerKind::OpponentThreeStarDenial,
+        stage_tag: "3-2".into(),
+        title: "高危追三告警：对手【暴躁河蟹】已持有 7 张四费【阿卡丽】接近三星绝杀阈值".into(),
+        detail: "建议立即在商店顺手卡住 2 张【阿卡丽】阻断其追三概率，同时保持本方前排反甲站位对位切入点。".into(),
+    });
+    app.ai_stream_text =
+        "【3-2 拍板与锁血多回合规划】当前饮血泰坦契合度拉满，建议立即D出全员二星锁血，4-1再拉7补齐羁绊闭环。".into();
+
+    // 1. 最严苛的 960x620 @ 150% (1.5x) DPI 最窄主窗口下，遍历渲染全部 6 个 Tab 验证无溢出崩溃
+    let mut main_target = Offscreen::new(960.0, 620.0, 1.5).expect("应创建 960x620@1.5x 离屏画布");
+    let mut main_ctx = Context::new(Theme::dark());
+    for tab_idx in 0..6 {
+        app.active_tab = tab_idx;
+        let out = main_ctx.frame(&mut main_target, &mut app);
+        assert!(out.drawn || tab_idx > 0);
+    }
+    let main_snap = main_target.snapshot();
+    assert_eq!((main_snap.width, main_snap.height), (1440, 930));
+
+    // 2. 在 960px 最窄主窗口的右上角关闭按钮区域 (x = 960 - 18 = 942, y = 21) 模拟真实鼠标点击
+    // 若顶栏发生任何横向溢出或被边缘抢夺，该坐标将无法命中关闭按钮！
+    assert!(!app.quit_requested);
+    main_ctx.input.pointer = Some((942.0, 21.0));
+    main_ctx.input.pressed = true;
+    main_ctx.input.down = true;
+    main_ctx.frame(&mut main_target, &mut app);
+
+    main_ctx.input.pointer = Some((942.0, 21.0));
+    main_ctx.input.released = true;
+    main_ctx.input.down = false;
+    main_ctx.frame(&mut main_target, &mut app);
+
+    assert!(
+        app.quit_requested,
+        "960px 最窄窗口 @ 150% DPI 下点击右上角边缘 (942, 21) 必须 100% 精准命中【关闭】按钮并置位 quit_requested"
+    );
+
+    // 3. 在 512x680 @ 150% DPI 矮屏高缩放悬浮窗下满载渲染全部动态胶囊、长阵容名、10散件与警报横幅
+    let mut ov_target = Offscreen::new(512.0, 680.0, 1.5).expect("应创建 512x680@1.5x 悬浮窗离屏画布");
+    let mut ov_ctx = Context::new(Theme::dark());
+    let mut ov_harness = OverlayHarness(app);
+    let ov_out = ov_ctx.frame(&mut ov_target, &mut ov_harness);
+    assert!(ov_out.drawn);
+    let ov_snap = ov_target.snapshot();
+    assert_eq!((ov_snap.width, ov_snap.height), (768, 1020));
+}
+
+#[test]
+fn test_auto_encounter_under_card_purchase_winloss_econ_quality_gate_and_augment_advisor() {
+    use crate::app::TftHarnessApp;
+    use crate::economy::StreakScenario;
+    use crate::meta_advisor::{AugmentPickVerdict, QualityGateState};
+    use crate::state::{BoardCellZone, UnitInstance};
+    use crate::vision::VisionPipeline;
+    use cpui::{App, Context, Offscreen, Theme, Ui};
+
+    struct OverlayHarness(TftHarnessApp);
+    impl App for OverlayHarness {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.render_overlay_for_test(ui);
+        }
+    }
+
+    let kb = KnowledgeBase::load_season(&project_dir(), "2026.S19");
+
+    // 1. 验证玩家在商店花钱买牌导致 gold < prev_gold 时，跨单回合 +4XP 仍能通过模 4 不变量 100% 自动点亮风女奇遇，且通用战力海克斯选完自动归档！
+    assert_eq!(
+        kb.match_augments_from_ocr_text("强化选择 高级贷款+ 飞升"),
+        vec!["高级贷款+".to_string(), "飞升".to_string()],
+        "海克斯长名称『高级贷款+』必须优先于短名称『高级贷款』被完整提取"
+    );
+
+    let mut auto_b = BoardState::default();
+    auto_b.stage = "2-2".into();
+    auto_b.level = 4;
+    auto_b.gold = 9; // 上回合 12G，本轮花钱买了棋子导致金币反而下降 (9 < 12)！
+    auto_b.xp_to_next_level_gold = 6; // 上回合差 10XP -> 本轮差 6XP，跨单回合涨了 4XP
+    auto_b.pending_augment_choices = vec!["高级贷款+".into(), "飞升".into()];
+
+    VisionPipeline::infer_screen_economy_deltas(
+        &kb,
+        &mut auto_b,
+        "2-1",
+        4,
+        10,
+        12,
+        &BTreeMap::new(),
+        &[], // 三选一弹窗已关闭，且金币未暴涨 -> 应自动筛除高级贷款+，归档战力强化《飞升》！
+    );
+    assert!(
+        auto_b.active_xp_encounters.contains(&"janna_tailwind".to_string()),
+        "即使买牌导致 gold < prev_gold，跨单回合涨 4XP 也必须自动识别出风女奇遇！"
+    );
+    assert!(
+        auto_b.active_augments.contains(&"飞升".to_string()),
+        "通用战力海克斯《飞升》选定关闭后必须被全自动归档，绝不漏记！"
+    );
+
+    // 2. 验证场面战力胜负直接决定经济曲线与升级余钱（同一 3-1 26G 0连开局：强势二星带装场面 vs 一星脆皮挨打场面）
+    let mut strong_b = BoardState::default();
+    strong_b.stage = "3-1".into();
+    strong_b.level = 6;
+    strong_b.gold = 26;
+    strong_b.hp = 96;
+    strong_b.hp_history = vec![("2-5".into(), 96), ("2-6".into(), 96)];
+    strong_b.active_traits.insert("真实伤害".into(), 4);
+    strong_b.active_traits.insert("护卫".into(), 2);
+    strong_b.ally_units = vec![
+        UnitInstance {
+            name: "亚索".into(),
+            star: 2,
+            items: vec!["饮血剑".into(), "泰坦的坚决".into()],
+            zone: BoardCellZone::FrontCenter,
+            is_designated_carry: true,
+        },
+        UnitInstance {
+            name: "艾克".into(),
+            star: 2,
+            items: vec!["日炎斗篷".into(), "狂徒铠甲".into()],
+            zone: BoardCellZone::FrontLeft,
+            is_designated_carry: false,
+        },
+        UnitInstance {
+            name: "赛娜".into(),
+            star: 2,
+            items: vec!["最后的轻语".into()],
+            zone: BoardCellZone::BackRight,
+            is_designated_carry: false,
+        },
+    ];
+
+    let mut weak_b = BoardState::default();
+    weak_b.stage = "3-1".into();
+    weak_b.level = 5;
+    weak_b.gold = 26;
+    weak_b.hp = 74;
+    weak_b.hp_history = vec![("2-5".into(), 88), ("2-6".into(), 74)];
+    weak_b.ally_units = vec![UnitInstance::new("凯南", 1, BoardCellZone::FrontCenter)];
+
+    let econ_strong = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &strong_b,
+        StreakScenario::CurrentMomentum,
+        30,
+    );
+    let econ_weak = EconomyEngine::evaluate_realtime_economy_timeline(
+        &kb,
+        &weak_b,
+        StreakScenario::CurrentMomentum,
+        30,
+    );
+    assert!(
+        econ_strong.board_win_prob_pct >= 62.0 && econ_weak.board_win_prob_pct <= 40.0,
+        "场面战力评估必须拉开显著胜率差距: 强势={:.1}% vs 弱势={:.1}%",
+        econ_strong.board_win_prob_pct,
+        econ_weak.board_win_prob_pct
+    );
+    let strong_3_5_g = econ_strong
+        .rows
+        .iter()
+        .find(|r| r.stage == "3-5")
+        .map(|r| r.natural_gold)
+        .unwrap_or(0);
+    let weak_3_5_g = econ_weak
+        .rows
+        .iter()
+        .find(|r| r.stage == "3-5")
+        .map(|r| r.natural_gold)
+        .unwrap_or(0);
+    assert!(
+        strong_3_5_g > weak_3_5_g,
+        "0连开局下强势场面靠连胜+1G胜场金应在 3-5 积累更高存款: 强={strong_3_5_g}G vs 弱={weak_3_5_g}G"
+    );
+
+    // 3. 验证【锁血质量停手标尺】：4-2 Lv.8 1★主C时要求继续搜牌 -> 升为 2★主C+2★前排稳血后立刻切换为 🟢 停手存钱上 Lv.9！
+    let mut roll_b = BoardState::default();
+    roll_b.stage = "4-2".into();
+    roll_b.level = 8;
+    roll_b.gold = 28;
+    roll_b.hp = 62;
+    roll_b.base_intent.target_trait = Some("真实伤害".into());
+    roll_b.base_intent.target_carry = Some("亚索".into());
+    roll_b.base_intent.user_explicit = true;
+    roll_b.ally_units = vec![
+        UnitInstance {
+            name: "亚索".into(),
+            star: 1,
+            items: vec!["饮血剑".into()],
+            zone: BoardCellZone::FrontCenter,
+            is_designated_carry: true,
+        },
+        UnitInstance::new("凯南", 1, BoardCellZone::FrontLeft),
+    ];
+    let unstabilized = HarnessEngine::build_instant_bundle(
+        &kb,
+        &roll_b,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        unstabilized.meta_report.quality_gate.state,
+        QualityGateState::KeepRollingNow,
+        "4-2 Lv.8 主C与前排仅 1★ 时，锁血标尺必须亮红灯提示继续搜牌！"
+    );
+
+    roll_b.active_traits.insert("真实伤害".into(), 6);
+    roll_b.active_traits.insert("护卫".into(), 2);
+    roll_b.hp_history = vec![("3-6".into(), 62), ("4-1".into(), 62)];
+    roll_b.ally_units = vec![
+        UnitInstance {
+            name: "亚索".into(),
+            star: 2,
+            items: vec!["饮血剑".into(), "泰坦的坚决".into(), "斯特拉克的挑战护手".into()],
+            zone: BoardCellZone::FrontCenter,
+            is_designated_carry: true,
+        },
+        UnitInstance {
+            name: "艾克".into(),
+            star: 2,
+            items: vec!["狂徒铠甲".into(), "日炎斗篷".into()],
+            zone: BoardCellZone::FrontLeft,
+            is_designated_carry: false,
+        },
+        UnitInstance {
+            name: "锤石".into(),
+            star: 2,
+            items: vec!["石像鬼石板甲".into()],
+            zone: BoardCellZone::FrontRight,
+            is_designated_carry: false,
+        },
+        UnitInstance {
+            name: "阿卡丽".into(),
+            star: 2,
+            items: vec!["正义之手".into()],
+            zone: BoardCellZone::BackRight,
+            is_designated_carry: false,
+        },
+    ];
+    let stabilized = HarnessEngine::build_instant_bundle(
+        &kb,
+        &roll_b,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    assert_eq!(
+        stabilized.meta_report.quality_gate.state,
+        QualityGateState::StopRollingGoNextLevel,
+        "2★主C+2★前排成型且胜率稳血后，标尺必须立即亮绿灯提示停止按D、存钱上 Lv.9！实际: {:?}",
+        stabilized.meta_report.quality_gate
+    );
+
+    // 4. 验证【海克斯三选一参谋】：2-1 已拿纯经济《对冲基金》后，3-2 必须置顶战力《飞升》并将纯经济《高级贷款》标为避坑！
+    let mut aug_b = roll_b.clone();
+    aug_b.stage = "3-2".into();
+    aug_b.level = 6;
+    aug_b.hp = 58;
+    aug_b.active_augments = vec!["对冲基金".into()];
+    aug_b.pending_augment_choices = vec!["高级贷款".into(), "飞升".into()];
+    let aug_bundle = HarnessEngine::build_instant_bundle(
+        &kb,
+        &aug_b,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    let adv = &aug_bundle.meta_report.augment_advisor;
+    assert!(adv.is_active);
+    assert_eq!(
+        adv.options[0].name, "飞升",
+        "2-1 已拿经济且 3-2 血量承压时，必须首选战力符文《飞升》"
+    );
+    assert_eq!(adv.options[0].verdict, AugmentPickVerdict::TopPick);
+    assert!(
+        adv.options
+            .iter()
+            .any(|o| o.name == "高级贷款" && o.verdict == AugmentPickVerdict::AvoidTrap),
+        "3-2 连拿纯经济必须触发防暴毙避坑提示"
+    );
+
+    // 5. 验证新版四卡片 + 动态置顶海克斯三选一弹窗在 512x760 @ 150% DPI 下的完整离屏渲染
+    let mut ui_app = TftHarnessApp::new(project_dir());
+    ui_app.board = aug_b;
+    ui_app.in_game_detected = true;
+    ui_app.has_active_playbook = true;
+    ui_app.recompute_local(None);
+    let mut ov_target = Offscreen::new(512.0, 760.0, 1.5).expect("应创建悬浮窗离屏画布");
+    let mut ov_ctx = Context::new(Theme::dark());
+    let mut ov_h = OverlayHarness(ui_app);
+    let out = ov_ctx.frame(&mut ov_target, &mut ov_h);
+    assert!(out.drawn);
+}
+
+#[test]
+#[ignore]
+fn seed_live_blitz_platinum_snapshot() {
+    let dir = project_dir();
+    let (kb, rep) =
+        AutoSyncEngine::sync_blitz_decks_realtime(&dir, "2026.S19", "PLATINUM+", "")
+            .expect("实网拉取 Blitz PLATINUM+ 应成功");
+    println!("Seeded Blitz snapshot: {} -> {}", kb.blitz_raw_decks.len(), rep.status_summary);
+    let _ = fs::remove_file(dir.join("data/seasons/2026.S19/static/auto_patch_diff.json"));
 }

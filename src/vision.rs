@@ -57,8 +57,14 @@ pub const ROI_BENCH_SLOTS: [NormRect; 9] = [
 /// 右侧参战伤害统计面板中的我方与敌方 2D 官方头像列区域
 pub const ROI_COMBAT_RECAP_AVATARS: NormRect = NormRect(0.895, 0.210, 0.948, 0.780);
 pub const ROI_ENEMY_RECAP_AVATARS: NormRect = NormRect(0.942, 0.210, 0.992, 0.780);
-/// 海克斯强化符文三选一中央弹窗标题区域
-pub const ROI_AUGMENT_CARDS: NormRect = NormRect(0.160, 0.220, 0.840, 0.480);
+/// 海克斯强化符文三选一中央弹窗左 / 中 / 右三张卡片独立高精度切片区域
+pub const ROI_AUGMENT_CARD_SLOTS: [NormRect; 3] = [
+    NormRect(0.165, 0.215, 0.382, 0.560),
+    NormRect(0.391, 0.215, 0.609, 0.560),
+    NormRect(0.618, 0.215, 0.835, 0.560),
+];
+/// 开局 / 阶段初局内奇遇横幅公告区域（自动嗅探风女奇遇等版本规则）
+pub const ROI_ENCOUNTER_BANNER: NormRect = NormRect(0.240, 0.075, 0.760, 0.250);
 /// 左侧纵向 10 槽悬浮装备席区域（0-Token 扫描野怪爆出的基础散件、成装、金铲铲/金锅锅与转职纹章）
 pub const ROI_ITEM_RACK: NormRect = NormRect(0.002, 0.215, 0.048, 0.785);
 /// 中央装备锻造器三选一 / 四选一选装弹窗区域
@@ -508,11 +514,48 @@ impl VisionPipeline {
             }
         }
 
-        // 2. 跨单回合自然推进：自动感知真实被动涨经验斜率 & 高息上限 (70G/100G) / 超额打钱
+        // 2. 跨单回合自然推进：自动感知真实被动涨经验斜率（含买牌场景下的模 4 不变量检测！）& 高息上限 (70G/100G)
         if is_single_round_advance(prev_stage, &board.stage) {
             let base_passive = kb.season_rules.xp_rules.base_passive_xp_per_round;
-            if board.gold >= prev_gold && (base_passive + 1..=10).contains(&total_xp_gained) {
+            let buy_xp_step = board
+                .inferred_buy_xp_rate
+                .map(|(_, x)| x)
+                .unwrap_or(kb.season_rules.xp_rules.base_buy_xp)
+                .max(4);
+            // 物理守恒判定：
+            // (a) 若金币未减少 (board.gold >= prev_gold + 2)，玩家本轮大概率未按 F；
+            // (b) 更强模数不变量：即便玩家本轮花钱买了商店棋子导致 board.gold < prev_gold，
+            //     在常规 +2XP/轮 + 按 k 次 F(+4k XP) 下，总涨经验只能是 2, 6, 10, 14... (恒满足 (gain - 2) % 4 == 0)！
+            //     一旦测出 total_xp_gained 落在 {3, 4, 5}（如风女奇遇涨 4XP、耐心学习/清晰头脑涨 5XP），
+            //     100% 证明存在独立于买牌之外的每回合额外被动经验！
+            let impossible_by_normal_f_press = (3..=5).contains(&total_xp_gained)
+                && (total_xp_gained - base_passive) % buy_xp_step != 0;
+            let no_f_press_by_gold =
+                board.gold >= prev_gold + 2 && (base_passive + 1..=10).contains(&total_xp_gained);
+
+            if impossible_by_normal_f_press || no_f_press_by_gold {
                 let extra_xp = (total_xp_gained - base_passive) as f32;
+                // 若当前尚未激活版本经验奇遇且恰好多涨了 >=2 XP，优先自动点亮对应赛季经验奇遇（如风女奇遇）
+                if extra_xp >= 1.9
+                    && board.active_xp_encounters.is_empty()
+                    && kb
+                        .match_augment_xp_modifiers(&board.active_augments)
+                        .iter()
+                        .all(|m| m.passive_xp_win == 0)
+                    && let Some(enc) = kb
+                        .season_rules
+                        .xp_rules
+                        .season_encounters
+                        .iter()
+                        .find(|e| (e.extra_passive_xp_per_round as f32 - extra_xp).abs() <= 0.6)
+                {
+                    board.active_xp_encounters.push(enc.id.clone());
+                    logs.push(format!(
+                        "🌪️自动识别局内奇遇: {}(+{}XP/轮)",
+                        enc.name, enc.extra_passive_xp_per_round
+                    ));
+                }
+
                 let already_enc_xp: i32 = kb
                     .season_rules
                     .xp_rules
@@ -521,8 +564,15 @@ impl VisionPipeline {
                     .filter(|e| board.active_xp_encounters.contains(&e.id))
                     .map(|e| e.extra_passive_xp_per_round)
                     .sum();
-                if extra_xp > already_enc_xp as f32 + 0.2 {
-                    let residual = extra_xp - already_enc_xp as f32;
+                let already_aug_xp: i32 = kb
+                    .match_augment_xp_modifiers(&board.active_augments)
+                    .iter()
+                    .map(|m| m.passive_xp_win)
+                    .sum();
+                let known_extra = (already_enc_xp + already_aug_xp) as f32;
+
+                if extra_xp > known_extra + 0.2 {
+                    let residual = extra_xp - known_extra;
                     board.measured_extra_xp_per_round = if board.measured_extra_xp_per_round < 0.1 {
                         residual
                     } else {
@@ -530,7 +580,7 @@ impl VisionPipeline {
                     };
                     logs.push(format!(
                         "📡自动感知额外经验: +{:.1}XP/轮",
-                        board.measured_extra_xp_per_round + already_enc_xp as f32
+                        board.measured_extra_xp_per_round + known_extra
                     ));
                 }
             }
@@ -627,6 +677,46 @@ impl VisionPipeline {
             {
                 matched_aug = pending.iter().find(|c| c.contains("花到上头")).cloned();
                 board.inferred_disable_interest = true;
+            }
+
+            // 若选后场上或野怪奖励池刚出现了某候选对应的专属英雄，自动锁定英雄专属强化
+            if matched_aug.is_none() {
+                for cand in &pending {
+                    if let (crate::kb::AugmentTacticalCategory::HeroSpecific(hero), _, _, _) =
+                        kb.classify_augment_semantics(cand)
+                        && (board.ally_units.iter().any(|u| u.name == hero)
+                            || board.orb_reward_units.contains(&hero))
+                    {
+                        matched_aug = Some(cand.clone());
+                        break;
+                    }
+                }
+            }
+
+            // 兜底自动入账：若未发生暴涨金币/经验/新增羁绊（说明玩家选的是《珠光莲花》《飞升》等即时战力/装备强化），
+            // 自动筛掉本应触发暴涨金币/经验但实际没触发的纯经济符文，归档最契合的战力/装备候选，绝不漏记！
+            if matched_aug.is_none() {
+                let non_burst_candidates: Vec<String> = pending
+                    .iter()
+                    .filter(|c| *c != "海克斯强化三选一")
+                    .filter(|c| {
+                        let (cat, aug_opt, _, _) = kb.classify_augment_semantics(c);
+                        let desc = aug_opt.map(|a| a.desc.as_str()).unwrap_or("");
+                        let expects_big_gold =
+                            matches!(cat, crate::kb::AugmentTacticalCategory::PureEconomy)
+                                && (desc.contains("20金币")
+                                    || desc.contains("24金币")
+                                    || desc.contains("33金币")
+                                    || desc.contains("对冲基金"));
+                        let expects_emblem =
+                            matches!(cat, crate::kb::AugmentTacticalCategory::TraitEmblem(_));
+                        !expects_big_gold && !expects_emblem
+                    })
+                    .cloned()
+                    .collect();
+                if let Some(best_combat) = non_burst_candidates.first() {
+                    matched_aug = Some(best_combat.clone());
+                }
             }
 
             if let Some(chosen) = matched_aug
@@ -894,6 +984,17 @@ impl VisionPipeline {
         let mut notes = Vec::new();
         let mut auto_detected_xp_encounter = None;
 
+        // 局内开局或阶段切换出现奇遇公告横幅时，直接秒级匹配版本奇遇（无需等下一轮算 ΔXP）
+        if board.active_xp_encounters.is_empty()
+            && (matches!(parsed_stage.as_deref(), Some("1-1" | "1-2" | "2-1")) || !has_shop_cards)
+            && let Some(enc_txt) = Self::ocr_crop(base_dir, &ROI_ENCOUNTER_BANNER.crop(img))
+            && let Some((enc_id, enc_name)) = kb.match_encounter_from_ocr_text(&enc_txt)
+        {
+            board.active_xp_encounters.push(enc_id);
+            auto_detected_xp_encounter = Some(enc_name.clone());
+            notes.push(format!("🌪️奇遇: {enc_name}"));
+        }
+
         if let Some(st) = parsed_stage
             && Self::accept_stage_transition(&prev_stage, &st)
         {
@@ -915,27 +1016,6 @@ impl VisionPipeline {
         }
         if let Some((cur_xp, req_xp)) = parsed_xp_pair {
             let new_gap = (req_xp - cur_xp).max(0);
-            if is_single_round_advance(&prev_stage, &board.stage)
-                && board.level == prev_level
-                && board.gold >= prev_gold
-                && prev_xp_gap >= new_gap + 4
-                && (prev_xp_gap - new_gap) <= 6
-                && kb
-                    .match_augment_xp_modifiers(&board.active_augments)
-                    .iter()
-                    .all(|m| m.passive_xp_win == 0)
-                && board.active_xp_encounters.is_empty()
-                && let Some(enc) = kb
-                    .season_rules
-                    .xp_rules
-                    .season_encounters
-                    .iter()
-                    .find(|e| e.extra_passive_xp_per_round >= 2)
-            {
-                board.active_xp_encounters.push(enc.id.clone());
-                auto_detected_xp_encounter = Some(enc.name.clone());
-                notes.push(format!("🌪️奇遇: {}", enc.name));
-            }
             board.xp_to_next_level_gold = new_gap;
         } else if board.level != prev_level && board.level < kb.max_level() {
             board.xp_to_next_level_gold = kb.level_xp_threshold(board.level + 1);
@@ -1298,20 +1378,89 @@ impl VisionPipeline {
     }
 
     /// 嗅探当前画面是否正处于 2-1 / 3-2 / 4-2 海克斯强化符文三选一界面
+    /// 采用「左 / 中 / 右三张独立卡片纵向高对比拼图单次批处理 OCR」，既保持单次系统调用低延迟又大幅提升三卡完整识别率！
     pub fn detect_augment_choices(base_dir: &Path, kb: &KnowledgeBase, img: &DynamicImage) -> Vec<String> {
-        let Some(txt) = Self::ocr_crop(base_dir, &ROI_AUGMENT_CARDS.crop(img)) else {
+        let slot_stride = 150u32;
+        let atlas_w = 540u32;
+        let mut card_atlas = RgbaImage::from_pixel(atlas_w, slot_stride * 3, Rgba([12, 16, 26, 255]));
+        let mut any_valid_crop = false;
+
+        for (idx, rect) in ROI_AUGMENT_CARD_SLOTS.iter().enumerate() {
+            let crop = rect.crop(img);
+            let (cw, ch) = crop.dimensions();
+            if cw < 20 || ch < 20 {
+                continue;
+            }
+            any_valid_crop = true;
+            let target_w = (atlas_w - 24).min((cw * 2).max(260));
+            let target_h = (slot_stride - 16).min((ch * target_w / cw.max(1)).max(72));
+            let scaled = crop
+                .resize_exact(target_w, target_h, image::imageops::FilterType::Triangle)
+                .to_rgba8();
+            let y0 = (idx as u32) * slot_stride + 8;
+            for y in 0..target_h {
+                for x in 0..target_w {
+                    let mut px = *scaled.get_pixel(x, y);
+                    let lum = (px[0] as u32 * 3 + px[1] as u32 * 4 + px[2] as u32) / 8;
+                    if lum >= 130 {
+                        px[0] = px[0].saturating_add(30);
+                        px[1] = px[1].saturating_add(30);
+                        px[2] = px[2].saturating_add(30);
+                    } else if lum <= 75 {
+                        px[0] /= 2;
+                        px[1] /= 2;
+                        px[2] /= 2;
+                    }
+                    px[3] = 255;
+                    card_atlas.put_pixel(12 + x, y0 + y, px);
+                }
+            }
+        }
+
+        if !any_valid_crop {
             return Vec::new();
-        };
+        }
+
+        let lines = os_native_ocr_lines(base_dir, &card_atlas);
+        if lines.is_empty() {
+            return Vec::new();
+        }
+
+        let mut card_texts: [String; 3] = Default::default();
+        let mut all_joined = String::new();
+        for (cy, txt) in &lines {
+            let slot = ((*cy / slot_stride as f32).floor() as usize).min(2);
+            if !card_texts[slot].is_empty() {
+                card_texts[slot].push(' ');
+            }
+            card_texts[slot].push_str(txt.trim());
+            all_joined.push(' ');
+            all_joined.push_str(txt.trim());
+        }
+
         let mut matched = Vec::new();
-        for aug in &kb.augments {
-            if aug.name.chars().count() >= 2 && txt.contains(&aug.name) && !matched.contains(&aug.name) {
-                matched.push(aug.name.clone());
-                if matched.len() >= 3 {
+        // 先逐张卡片独立提取，严格保留左 -> 中 -> 右物理位置顺序
+        for slot_txt in &card_texts {
+            for name in kb.match_augments_from_ocr_text(slot_txt) {
+                if !matched.contains(&name) {
+                    matched.push(name);
                     break;
                 }
             }
         }
-        if matched.is_empty() && (txt.contains("强化符文") || txt.contains("选择1个")) {
+        // 若某张卡跨行落入全图汇总文本，补齐漏网项
+        if matched.len() < 3 {
+            for name in kb.match_augments_from_ocr_text(&all_joined) {
+                if !matched.contains(&name) {
+                    matched.push(name);
+                    if matched.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if matched.is_empty() && (all_joined.contains("强化符文") || all_joined.contains("选择1个")) {
             matched.push("海克斯强化三选一".into());
         }
         matched

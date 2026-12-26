@@ -198,6 +198,10 @@ pub struct TraitLadderOrUnlockPlan {
 pub struct AutoLevelPlanReport {
     pub pace_archetype_label: String,
     pub auto_sensing_summary: String,
+    /// 核心发力搜牌等级（如 1费赌狗5级 / 2费赌狗6级 / 3费核7级 / 4费主C 8级 / 九五 9级）
+    pub roll_start_level: u8,
+    /// 一句话直答「几级开搜 & 哪阶段升上去剩多少钱开搜」
+    pub roll_start_headline: String,
     pub current_turn: CurrentTurnXpDirective,
     pub milestones: Vec<LevelUpMilestone>,
     pub special_trait_unlock_plan: Option<TraitLadderOrUnlockPlan>,
@@ -209,6 +213,9 @@ pub struct AutoLevelPlanReport {
 pub struct RealtimeEconTimelineReport {
     pub current_snapshot_badge: String,
     pub streak_badge: String,
+    /// 基于当前场面真实战力的预期 PVP 胜率 (0~100) 与胜负经济走势摘要
+    pub board_win_prob_pct: f32,
+    pub board_outcome_forecast: String,
     pub streak_tactical_alert: Option<String>,
     pub hud_compact_chain: String,
     pub ping_pong_loss_by_4_2: i32,
@@ -2048,12 +2055,28 @@ impl EconomyEngine {
         f
     }
 
-    /// 全源动态经济与人口等级耦合逐回合递推引擎（输出每一回合的 `Lv.人口 + 持有经济G` 自然态与拉级启动态 + 连胜/连败全规则精算）
+    /// 全源动态经济与人口等级耦合逐回合递推引擎（输出每一回合的 `Lv.人口 + 持有经济G` 自然态与拉级启动态 + 场面战力胜负×连胜/连败精算）
     pub fn evaluate_realtime_economy_timeline(
         kb: &KnowledgeBase,
         board: &BoardState,
         scenario: StreakScenario,
         expected_stabilize_gold: i32,
+    ) -> RealtimeEconTimelineReport {
+        Self::evaluate_realtime_economy_timeline_for_comp(
+            kb,
+            board,
+            scenario,
+            expected_stabilize_gold,
+            None,
+        )
+    }
+
+    pub fn evaluate_realtime_economy_timeline_for_comp(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        scenario: StreakScenario,
+        expected_stabilize_gold: i32,
+        carry_hint: Option<(&str, u8)>,
     ) -> RealtimeEconTimelineReport {
         const ALL_COMBAT_STAGES: &[&str] = &[
             "1-2", "1-3", "1-4",
@@ -2063,6 +2086,12 @@ impl EconomyEngine {
             "5-1", "5-2", "5-3", "5-5", "5-6", "5-7",
             "6-1", "6-2", "6-3",
         ];
+
+        let matchup = CombatSimulator::simulate_matchup(kb, board);
+        let board_win_prob_pct = matchup.win_probability_pct;
+        let has_real_board_signal = !board.ally_units.is_empty()
+            || !board.active_traits.is_empty()
+            || !board.enemy_units.is_empty();
 
         let xp_dyn = Self::resolve_xp_dynamics(kb, board);
         let factors = Self::resolve_active_econ_factors(kb, board);
@@ -2187,13 +2216,26 @@ impl EconomyEngine {
                     sim_max_delta += orb_max - orb_exp;
                     breakdown_parts.push(format!("野怪球~{orb_exp}G({orb_min}~{orb_max}G)"));
                 } else {
-                    // PVP 战斗胜负判定
+                    // PVP 战斗胜负判定：在实况模式 (CurrentMomentum) 下直接由当前场面真实战力胜率驱动！
                     let won_pvp = match sc {
                         StreakScenario::PreserveWinStreak => true,
                         StreakScenario::PreserveLossStreak => false,
                         StreakScenario::PingPongAlternating => offset % 2 == 0,
                         StreakScenario::CurrentMomentum => {
-                            if sim_streak > 0 {
+                            if has_real_board_signal {
+                                if board_win_prob_pct >= 62.0 {
+                                    true
+                                } else if board_win_prob_pct <= 38.0 {
+                                    // 场面明显偏弱：2~3 阶段按连败补偿推演，进入 4 阶段大搜启动后转胜
+                                    stage_major >= 4 && offset >= 2
+                                } else if sim_streak >= 3 && board_win_prob_pct >= 48.0 {
+                                    true
+                                } else if sim_streak <= -2 && board_win_prob_pct <= 52.0 {
+                                    stage_major >= 4
+                                } else {
+                                    offset % 2 == 0
+                                }
+                            } else if sim_streak > 0 {
                                 true
                             } else if sim_streak < 0 {
                                 // 连败态势默认推演控败至 3-7，4阶段启动转胜
@@ -2450,8 +2492,24 @@ impl EconomyEngine {
             }
         }
         let hud_compact_chain = chain_nodes.join(" ➔ ");
-        let survival = CombatSimulator::evaluate_survival_tolerance(kb, board, None);
-        let auto_level_plan = Self::build_auto_level_plan(
+        let survival = matchup.survival;
+        let board_outcome_forecast = if !has_real_board_signal {
+            if init_streak >= 2 {
+                format!("🔥 实测{}连胜势头 · 按保连胜经济推演", init_streak)
+            } else if init_streak <= -2 {
+                format!("❄️ 实测{}连败势头 · 按控连败至启动级推演", init_streak.abs())
+            } else {
+                "⚖️ 标准开局 · 按常规均衡经济推演".to_string()
+            }
+        } else if board_win_prob_pct >= 62.0 {
+            format!("🟢 场面强势 (预估胜率 {board_win_prob_pct:.0}%) · 按连胜经济推演")
+        } else if board_win_prob_pct <= 38.0 {
+            format!("❄️ 场面偏弱 (预估胜率 {board_win_prob_pct:.0}%) · 按控连败补偿推演")
+        } else {
+            format!("⚖️ 场面均势摇摆 (预估胜率 {board_win_prob_pct:.0}%) · 按保守经济推演")
+        };
+
+        let auto_level_plan = Self::build_auto_level_plan_with_hint(
             kb,
             board,
             &xp_dyn,
@@ -2459,11 +2517,14 @@ impl EconomyEngine {
             &rows,
             &survival,
             expected_stabilize_gold,
+            carry_hint,
         );
 
         RealtimeEconTimelineReport {
             current_snapshot_badge,
             streak_badge,
+            board_win_prob_pct,
+            board_outcome_forecast,
             streak_tactical_alert,
             hud_compact_chain,
             ping_pong_loss_by_4_2,
@@ -2476,7 +2537,7 @@ impl EconomyEngine {
 
     /// 全自动求解本回合 F 键精确指令、后续三级上人口最优里程碑路线图及《羁绊天梯》/【史密奇】多羁绊解锁专项规划
     #[allow(clippy::too_many_arguments)]
-    pub fn build_auto_level_plan(
+    pub fn build_auto_level_plan_with_hint(
         kb: &KnowledgeBase,
         board: &BoardState,
         xp_dyn: &EffectiveXpDynamics,
@@ -2484,6 +2545,7 @@ impl EconomyEngine {
         rows: &[StageEconProjectionRow],
         survival: &SurvivalToleranceReport,
         expected_stabilize_gold: i32,
+        carry_hint: Option<(&str, u8)>,
     ) -> AutoLevelPlanReport {
         let max_lvl = xp_dyn.max_level;
         let cur_lvl = board.level.clamp(2, max_lvl);
@@ -2553,6 +2615,9 @@ impl EconomyEngine {
                 primary_carry_cost = best_c.cost;
                 primary_carry_name = best_c.name.clone();
             }
+        } else if let Some((hint_name, hint_cost)) = carry_hint {
+            primary_carry_cost = hint_cost.clamp(1, 5);
+            primary_carry_name = hint_name.to_string();
         } else if let Some(designated) = board
             .ally_units
             .iter()
@@ -3422,9 +3487,56 @@ impl EconomyEngine {
                 .join(" ➔ ")
         };
 
+        let roll_start_level = if let Some((_, req_l, _)) = unlock_7_target {
+            if is_critical_abort_9 || needs_deep_lv8_stabilize {
+                8
+            } else {
+                req_l
+            }
+        } else if let Some(pk) = reroll_peak_lvl {
+            pk
+        } else if primary_carry_cost >= 5 && is_fast9_econ {
+            9
+        } else {
+            8
+        };
+
+        let carry_goal_str = if !primary_carry_name.is_empty() {
+            if primary_carry_cost <= 3 {
+                format!("追 3★{primary_carry_name}")
+            } else {
+                format!("搜 2★{primary_carry_name} 锁血")
+            }
+        } else if primary_carry_cost <= 3 {
+            format!("慢D {primary_carry_cost}费三星")
+        } else {
+            "大搜 2★四费双核锁血".to_string()
+        };
+
+        let roll_start_headline = if cur_lvl >= roll_start_level {
+            if primary_carry_cost <= 3 && cur_lvl == roll_start_level {
+                format!(
+                    "🎲 当前 Lv.{cur_lvl} 已达最佳搜牌级 · 卡 {}G 满息慢D ({carry_goal_str})",
+                    factors.interest_cap_gold.max(50)
+                )
+            } else {
+                let avail_g = (board.gold - survival.allowed_roll_gold_floor.min(20)).max(0);
+                format!("🎯 当前 Lv.{cur_lvl} 已达发力搜牌级 · 可动用 ~{avail_g}G {carry_goal_str}")
+            }
+        } else if let Some(ms) = milestones.iter().find(|m| m.target_level == roll_start_level) {
+            format!(
+                "🎯 Lv.{roll_start_level} 启动搜牌 · 预计【{}】升 Lv.{roll_start_level} (剩 {}G {carry_goal_str})",
+                ms.recommended_stage, ms.after_level_gold
+            )
+        } else {
+            format!("🎯 目标 Lv.{roll_start_level} 启动搜牌 ({carry_goal_str})")
+        };
+
         AutoLevelPlanReport {
             pace_archetype_label,
             auto_sensing_summary,
+            roll_start_level,
+            roll_start_headline,
             current_turn,
             milestones,
             special_trait_unlock_plan,

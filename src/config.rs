@@ -81,6 +81,26 @@ fn default_ai_trigger_hotkey() -> String {
 
 pub const AI_HOTKEY_PRESETS: [&str; 4] = ["Alt+1", "F8", "F9", "Alt+`"];
 
+pub const BLITZ_RANK_PRESETS: [(&str, &str); 3] = [
+    ("PLATINUM+", "铂金及以上 (PLATINUM+ · 全量样本最大，覆盖更多套路)"),
+    ("DIAMOND+", "钻石及以上 (DIAMOND+ · 兼顾高分含金量与样本量)"),
+    ("MASTER+", "大师及以上 (MASTER+ · 王者顶尖风向)"),
+];
+
+fn default_blitz_rank() -> String {
+    "PLATINUM+".to_string()
+}
+
+pub fn normalize_blitz_rank(raw: &str) -> &'static str {
+    let clean = raw.trim();
+    for (code, _) in BLITZ_RANK_PRESETS {
+        if clean.eq_ignore_ascii_case(code) {
+            return code;
+        }
+    }
+    "PLATINUM+"
+}
+
 pub fn normalize_ai_trigger_hotkey(raw: &str) -> &'static str {
     let clean = raw.trim();
     for preset in AI_HOTKEY_PRESETS {
@@ -114,6 +134,9 @@ pub struct AppConfig {
     /// Alt+2 主动巡视连拍时间窗时长（秒，默认 5 秒）
     #[serde(default = "default_scout_window_secs")]
     pub scout_window_seconds: u64,
+    /// Blitz.gg 实时同步排位分段口径（默认 "PLATINUM+"，支持 "PLATINUM+" / "DIAMOND+" / "MASTER+"）
+    #[serde(default = "default_blitz_rank")]
+    pub blitz_rank_filter: String,
 }
 
 fn default_pivot_mode() -> usize {
@@ -130,6 +153,7 @@ impl Default for AppConfig {
             ai_trigger_hotkey: default_ai_trigger_hotkey(),
             pivot_trigger_mode: 0,
             scout_window_seconds: 5,
+            blitz_rank_filter: default_blitz_rank(),
         }
     }
 }
@@ -152,6 +176,8 @@ impl AppConfig {
             }
             cfg.ai_trigger_hotkey =
                 normalize_ai_trigger_hotkey(&cfg.ai_trigger_hotkey).to_string();
+            cfg.blitz_rank_filter =
+                normalize_blitz_rank(&cfg.blitz_rank_filter).to_string();
             // 迁移旧版自动调 AI 模式 (1) 至纯本地 0-Token 提醒模式 (0)，确保 AI 严格仅由按键触发
             if cfg.pivot_trigger_mode == 1 {
                 cfg.pivot_trigger_mode = 0;

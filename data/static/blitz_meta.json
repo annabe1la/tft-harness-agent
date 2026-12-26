@@ -1,0 +1,6652 @@
+[
+  {
+    "id": "blitz_c_4v6ixu5d",
+    "name_cn": "迅击鼓手·主唱 雷克顿·艾希",
+    "op_tier": "T2",
+    "avg_placement": 4.17,
+    "full_cap_avg_placement": 3.9,
+    "win_rate_pct": 8.0,
+    "top4_rate_pct": 57.2,
+    "pick_rate_pct": 1.41,
+    "total_matches": 1355,
+    "team_code": "",
+    "early_units": [
+      "艾希",
+      "贾克斯",
+      "雷克顿",
+      "塔里克"
+    ],
+    "middle_units": [
+      "艾希",
+      "贾克斯",
+      "雷克顿",
+      "巴德",
+      "加里奥",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "艾希",
+        "en_key": "DA_Ashe19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "最后的轻语",
+          "红霸符"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "朔极之矛",
+          "泰坦的坚决"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "雷克顿",
+        "en_key": "DA_Renekton19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 3,
+        "col": 1
+      },
+      {
+        "name": "巴德",
+        "en_key": "DA_Bard19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "狂徒铠甲"
+        ],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "蔚",
+        "en_key": "DA_Vi19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "反曲之弓",
+      "拳套",
+      "暴风大剑"
+    ],
+    "anchor_augments": [
+      "救生员值班中"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-2在6级大搜(~59G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★雷克顿(均排+2.12) + 3★艾希(均排+1.08)"
+  },
+  {
+    "id": "blitz_c_msnjx43n",
+    "name_cn": "天才·EMO 玛尔扎哈·阿木木",
+    "op_tier": "T1",
+    "avg_placement": 4.26,
+    "full_cap_avg_placement": 3.44,
+    "win_rate_pct": 13.7,
+    "top4_rate_pct": 53.9,
+    "pick_rate_pct": 6.83,
+    "total_matches": 6421,
+    "team_code": "",
+    "early_units": [
+      "阿木木",
+      "拉克丝",
+      "玛尔扎哈",
+      "妮蔻"
+    ],
+    "middle_units": [
+      "拉克丝",
+      "阿木木",
+      "艾克",
+      "玛尔扎哈",
+      "妮蔻",
+      "布隆"
+    ],
+    "final_units": [
+      {
+        "name": "拉克丝",
+        "en_key": "DA_Lux19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "阿木木",
+        "en_key": "DA_Amumu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "TFT_Emblem_CHANGEME"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "艾克",
+        "en_key": "DA_Ekko19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 4
+      },
+      {
+        "name": "玛尔扎哈",
+        "en_key": "DA_Malzahar19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "灭世者的死亡之帽",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "拉露恩",
+        "en_key": "DA_Alune19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "妮蔻",
+        "en_key": "DA_Neeko19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 5
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "无用大棒",
+      "巨人腰带",
+      "拳套"
+    ],
+    "anchor_augments": [
+      "金色炊具",
+      "后排蓝图",
+      "能量圣杯"
+    ],
+    "playstyle_tags": [
+      "7级慢D追三",
+      "3-7在7级大搜(~68G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-7"
+    },
+    "play_condition_hint": "胜负手: 3★玛尔扎哈(均排+2.41) + 3★阿木木(均排+2.17)"
+  },
+  {
+    "id": "blitz_c_526ubobq",
+    "name_cn": "迅击鼓手·护卫 泽丽·蒙多医生",
+    "op_tier": "T1",
+    "avg_placement": 4.35,
+    "full_cap_avg_placement": 3.53,
+    "win_rate_pct": 18.0,
+    "top4_rate_pct": 50.5,
+    "pick_rate_pct": 9.29,
+    "total_matches": 8453,
+    "team_code": "",
+    "early_units": [
+      "伊泽瑞尔",
+      "加里奥",
+      "凯隐",
+      "卢锡安",
+      "瑟提"
+    ],
+    "middle_units": [
+      "贾克斯",
+      "巴德",
+      "加里奥",
+      "古拉加斯"
+    ],
+    "final_units": [
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "巴德",
+        "en_key": "DA_Bard19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "蒙多医生",
+        "en_key": "DA_DrMundo19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "努努和威朗普",
+        "en_key": "DA_Nunu19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "适应性头盔",
+          "离子火花",
+          "莫雷洛秘典"
+        ],
+        "row": 2,
+        "col": 7
+      },
+      {
+        "name": "蔚",
+        "en_key": "DA_Vi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "泽丽",
+        "en_key": "DA_Zeri19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "无尽之刃",
+          "最后的轻语",
+          "朔极之矛"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "拳套",
+      "巨人腰带"
+    ],
+    "anchor_augments": [
+      "后期收益",
+      "升级咯！",
+      "生日聚会"
+    ],
+    "playstyle_tags": [
+      "5-1在9级大搜(~33G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2",
+      "9": "5-1"
+    },
+    "play_condition_hint": "胜负手: 2★泽丽(均排+2.50) + 2★蒙多医生(均排+2.32)"
+  },
+  {
+    "id": "blitz_c_riuudg4d",
+    "name_cn": "花式射手·K/DA 德莱文·卡莎",
+    "op_tier": "T1",
+    "avg_placement": 3.96,
+    "full_cap_avg_placement": 3.02,
+    "win_rate_pct": 20.9,
+    "top4_rate_pct": 59.3,
+    "pick_rate_pct": 1.68,
+    "total_matches": 1611,
+    "team_code": "",
+    "early_units": [
+      "布隆",
+      "德莱文",
+      "纳尔",
+      "古拉加斯"
+    ],
+    "middle_units": [
+      "古拉加斯",
+      "布隆",
+      "德莱文",
+      "卡莎",
+      "俄洛伊",
+      "阿木木"
+    ],
+    "final_units": [
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "德莱文",
+        "en_key": "DA_Draven19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "无尽之刃",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "卡莎",
+        "en_key": "DA_Kaisa19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "海妖之怒",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "薇恩",
+        "en_key": "DA_Vayne19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "俄洛伊",
+        "en_key": "DA_Illaoi19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "阿木木",
+        "en_key": "DA_Amumu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "崔斯特",
+        "en_key": "DA_TwistedFate19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "反曲之弓",
+      "拳套"
+    ],
+    "anchor_augments": [],
+    "playstyle_tags": [
+      "7级慢D追三",
+      "3-5在7级大搜(~75G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5"
+    },
+    "play_condition_hint": "胜负手: 3★德莱文(均排+2.77) + 3★布隆(均排+2.50)"
+  },
+  {
+    "id": "blitz_c_yi7uhqdo",
+    "name_cn": "K/DA·护卫 莉莉娅·古拉加斯",
+    "op_tier": "T3",
+    "avg_placement": 4.45,
+    "full_cap_avg_placement": 2.61,
+    "win_rate_pct": 16.8,
+    "top4_rate_pct": 52.5,
+    "pick_rate_pct": 0.19,
+    "total_matches": 179,
+    "team_code": "",
+    "early_units": [
+      "古拉加斯",
+      "莉莉娅",
+      "妮蔻",
+      "萨勒芬妮"
+    ],
+    "middle_units": [
+      "莉莉娅",
+      "妮蔻",
+      "古拉加斯",
+      "伊芙琳",
+      "萨勒芬妮",
+      "艾克"
+    ],
+    "final_units": [
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "大天使之杖",
+          "饮血剑",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "妮蔻",
+        "en_key": "DA_Neeko19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "伊芙琳",
+        "en_key": "DA_Evelynn19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 7
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_SeraphineIndie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "K/DA纹章",
+          "莫雷洛秘典",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "艾克",
+        "en_key": "DA_Ekko19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "阿卡丽",
+        "en_key": "DA_AkaliKDA19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "巨人杀手",
+          "正义之手",
+          "无尽之刃"
+        ],
+        "row": 2,
+        "col": 7
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "锁子甲",
+      "女神之泪",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "我又蹦又唱"
+    ],
+    "playstyle_tags": [
+      "5级慢D追三",
+      "4-2在6级大搜(~42G)"
+    ],
+    "key_level_stages": {
+      "6": "4-2",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★伊芙琳(均排+2.19) + 3★莉莉娅(均排+1.80)"
+  },
+  {
+    "id": "blitz_c_kuzfbdtt",
+    "name_cn": "五杀乐队·R&B 莫德凯撒·约里克",
+    "op_tier": "T3",
+    "avg_placement": 4.66,
+    "full_cap_avg_placement": 4.28,
+    "win_rate_pct": 11.9,
+    "top4_rate_pct": 45.9,
+    "pick_rate_pct": 3.22,
+    "total_matches": 3043,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "卡尔萨斯",
+      "佛耶戈"
+    ],
+    "final_units": [
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "卡尔萨斯",
+        "en_key": "DA_Karthus19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "佛耶戈",
+        "en_key": "DA_Viego19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "凯尔",
+        "en_key": "DA_Kayle19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "珠光护手",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "五杀乐队纹章",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "莫德凯撒",
+        "en_key": "DA_Mordekaiser19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "夜之锋刃",
+          "鬼索的狂暴之刃"
+        ],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "芮尔",
+        "en_key": "DA_Rell19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "巨人腰带",
+      "暴风大剑",
+      "锁子甲"
+    ],
+    "anchor_augments": [
+      "风暴聚集",
+      "厨神阿福",
+      "五杀乐队之环"
+    ],
+    "playstyle_tags": [
+      "速9九五上限"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★约里克(均排+1.66)"
+  },
+  {
+    "id": "blitz_c_jpadokbu",
+    "name_cn": "护卫·K/DA 贾克斯·内瑟斯",
+    "op_tier": "OP",
+    "avg_placement": 3.5,
+    "full_cap_avg_placement": 3.3,
+    "win_rate_pct": 21.8,
+    "top4_rate_pct": 68.7,
+    "pick_rate_pct": 1.52,
+    "total_matches": 1459,
+    "team_code": "",
+    "early_units": [
+      "贾克斯",
+      "凯南",
+      "莉莉娅",
+      "萨勒芬妮"
+    ],
+    "middle_units": [
+      "莉莉娅",
+      "贾克斯",
+      "内瑟斯",
+      "奎桑提",
+      "凯南",
+      "萨勒芬妮"
+    ],
+    "final_units": [
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "朔极之矛",
+          "泰坦的坚决"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "内瑟斯",
+        "en_key": "DA_Nasus19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "洛克",
+        "en_key": "DA_Locke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 3,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_SeraphineIndie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "女神之泪",
+      "巨人腰带"
+    ],
+    "anchor_augments": [],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-2在6级大搜(~65G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "5-2"
+    },
+    "play_condition_hint": "胜负手: 3★贾克斯(均排+1.79)"
+  },
+  {
+    "id": "blitz_c_matjv7pw",
+    "name_cn": "迅击鼓手·主唱 雷克顿·艾希",
+    "op_tier": "T3",
+    "avg_placement": 4.49,
+    "full_cap_avg_placement": 4.16,
+    "win_rate_pct": 4.2,
+    "top4_rate_pct": 53.3,
+    "pick_rate_pct": 0.5,
+    "total_matches": 480,
+    "team_code": "",
+    "early_units": [
+      "艾希",
+      "贾克斯",
+      "雷克顿",
+      "塔里克"
+    ],
+    "middle_units": [
+      "艾希",
+      "贾克斯",
+      "雷克顿",
+      "巴德",
+      "加里奥",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "艾希",
+        "en_key": "DA_Ashe19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "最后的轻语",
+          "红霸符"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "朔极之矛",
+          "泰坦的坚决"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "雷克顿",
+        "en_key": "DA_Renekton19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 3,
+        "col": 1
+      },
+      {
+        "name": "巴德",
+        "en_key": "DA_Bard19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "狂徒铠甲"
+        ],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "蔚",
+        "en_key": "DA_Vi19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "反曲之弓",
+      "暴风大剑"
+    ],
+    "anchor_augments": [
+      "救生员值班中"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-2在6级大搜(~67G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★雷克顿(均排+2.30) + 3★艾希(均排+1.06)"
+  },
+  {
+    "id": "blitz_c_tgukszhl",
+    "name_cn": "大触打击乐·花式射手 德莱文·布隆",
+    "op_tier": "OP",
+    "avg_placement": 4.1,
+    "full_cap_avg_placement": 3.26,
+    "win_rate_pct": 18.1,
+    "top4_rate_pct": 56.4,
+    "pick_rate_pct": 18.86,
+    "total_matches": 17146,
+    "team_code": "",
+    "early_units": [
+      "布隆",
+      "德莱文",
+      "俄洛伊",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "俄洛伊",
+      "布隆",
+      "德莱文",
+      "卡莎",
+      "斯维因"
+    ],
+    "final_units": [
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "俄洛伊",
+        "en_key": "DA_Illaoi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "德莱文",
+        "en_key": "DA_Draven19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "无尽之刃",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "卡莎",
+        "en_key": "DA_Kaisa19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "海妖之怒",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "薇恩",
+        "en_key": "DA_Vayne19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "崔斯特",
+        "en_key": "DA_TwistedFate19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "暴风大剑",
+      "反曲之弓"
+    ],
+    "anchor_augments": [
+      "大触打击乐之环",
+      "英勇福袋++",
+      "大触打击乐之冕"
+    ],
+    "playstyle_tags": [
+      "7级慢D追三",
+      "3-5在7级大搜(~73G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5"
+    },
+    "play_condition_hint": "胜负手: 3★德莱文(均排+2.61) + 3★布隆(均排+2.47)"
+  },
+  {
+    "id": "blitz_c_gzlt4i3v",
+    "name_cn": "主唱·海之歌 艾希·俄洛伊",
+    "op_tier": "T3",
+    "avg_placement": 4.79,
+    "full_cap_avg_placement": 4.35,
+    "win_rate_pct": 10.1,
+    "top4_rate_pct": 45.3,
+    "pick_rate_pct": 1.22,
+    "total_matches": 1161,
+    "team_code": "",
+    "early_units": [
+      "艾希",
+      "俄洛伊",
+      "雷克顿",
+      "萨勒芬妮"
+    ],
+    "middle_units": [
+      "塔里克",
+      "艾希",
+      "俄洛伊",
+      "雷克顿",
+      "巴德",
+      "布隆"
+    ],
+    "final_units": [
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "艾希",
+        "en_key": "DA_Ashe19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "俄洛伊",
+        "en_key": "DA_Illaoi19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "圣盾使的誓约",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "雷克顿",
+        "en_key": "DA_Renekton19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "巴德",
+        "en_key": "DA_Bard19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 3
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_SeraphineIndie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 2,
+        "col": 3
+      },
+      {
+        "name": "努努和威朗普",
+        "en_key": "DA_Nunu19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "反曲之弓",
+      "锁子甲",
+      "暴风大剑"
+    ],
+    "anchor_augments": [
+      "承诺之护"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-3在6级大搜(~76G)"
+    ],
+    "key_level_stages": {
+      "6": "3-3",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★艾希(均排+2.42) + 3★俄洛伊(均排+1.94)"
+  },
+  {
+    "id": "blitz_c_f2xslhfn",
+    "name_cn": "主唱·音乐制作人 金克丝·希瓦娜",
+    "op_tier": "T1",
+    "avg_placement": 4.38,
+    "full_cap_avg_placement": 4.13,
+    "win_rate_pct": 9.5,
+    "top4_rate_pct": 52.6,
+    "pick_rate_pct": 15.67,
+    "total_matches": 13661,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "伊莉丝",
+      "瑟提",
+      "芸阿娜",
+      "吉格斯"
+    ],
+    "middle_units": [
+      "安妮",
+      "卢锡安",
+      "布隆",
+      "加里奥"
+    ],
+    "final_units": [
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "卢锡安",
+        "en_key": "DA_Lucian19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "金克丝",
+        "en_key": "DA_Jinx19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "希瓦娜",
+        "en_key": "DA_Shyvana19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "悠米",
+        "en_key": "DA_Yuumi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "蓝霸符",
+          "珠光护手",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "史密奇",
+        "en_key": "DA_Smeech19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 4,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "反曲之弓",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "一波带走俩",
+      "闪若金鳞",
+      "浓缩咖啡"
+    ],
+    "playstyle_tags": [
+      "速8搜四费",
+      "4-2在8级大搜(~32G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★金克丝(均排+1.80) + 2★希瓦娜(均排+1.70)"
+  },
+  {
+    "id": "blitz_c_nhcpehts",
+    "name_cn": "五杀乐队·编舞师 莫德凯撒·约里克",
+    "op_tier": "OP",
+    "avg_placement": 3.84,
+    "full_cap_avg_placement": 2.44,
+    "win_rate_pct": 18.1,
+    "top4_rate_pct": 62.0,
+    "pick_rate_pct": 5.86,
+    "total_matches": 5469,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "卡尔萨斯",
+      "佛耶戈"
+    ],
+    "final_units": [
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "卡尔萨斯",
+        "en_key": "DA_Karthus19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "佛耶戈",
+        "en_key": "DA_Viego19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "斯特拉克的挑战护手",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "莫德凯撒",
+        "en_key": "DA_Mordekaiser19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "夜之锋刃",
+          "鬼索的狂暴之刃"
+        ],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "奈德丽",
+        "en_key": "DA_Nidalee19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "芮尔",
+        "en_key": "DA_Rell19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "反曲之弓",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "风暴聚集",
+      "厨神阿福",
+      "知识下载 II"
+    ],
+    "playstyle_tags": [
+      "速9九五上限",
+      "5-1在9级大搜(~28G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2",
+      "9": "5-1"
+    },
+    "play_condition_hint": "胜负手: 2★莫德凯撒(均排+2.62)"
+  },
+  {
+    "id": "blitz_c_cy2jyysr",
+    "name_cn": "主宰·法师 卡尔萨斯·安妮",
+    "op_tier": "T3",
+    "avg_placement": 4.38,
+    "full_cap_avg_placement": 3.69,
+    "win_rate_pct": 8.3,
+    "top4_rate_pct": 53.4,
+    "pick_rate_pct": 1.26,
+    "total_matches": 1198,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "卡尔萨斯",
+      "奥拉夫",
+      "萨勒芬妮"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "安妮",
+      "卡尔萨斯",
+      "塔里克",
+      "布隆"
+    ],
+    "final_units": [
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "海妖之怒"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "卡尔萨斯",
+        "en_key": "DA_Karthus19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "薄暮法袍",
+          "圣盾使的誓约"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "强袭者的链枷"
+        ],
+        "row": 2,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "无用大棒",
+      "拳套",
+      "反曲之弓"
+    ],
+    "anchor_augments": [],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-3在6级大搜(~53G)"
+    ],
+    "key_level_stages": {
+      "6": "3-3",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★安妮(均排+1.28) + 3★萨勒芬妮(均排+1.02)"
+  },
+  {
+    "id": "blitz_c_db5dncl2",
+    "name_cn": "主宰·花式射手 薇恩·扎克",
+    "op_tier": "OP",
+    "avg_placement": 4.19,
+    "full_cap_avg_placement": 3.9,
+    "win_rate_pct": 11.3,
+    "top4_rate_pct": 57.0,
+    "pick_rate_pct": 30.55,
+    "total_matches": 25108,
+    "team_code": "",
+    "early_units": [
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫",
+      "塔里克"
+    ],
+    "middle_units": [
+      "纳尔",
+      "奥拉夫",
+      "塔里克"
+    ],
+    "final_units": [
+      {
+        "name": "纳尔",
+        "en_key": "DA_Gnar19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 4
+      },
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 6
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "斯特拉克的挑战护手",
+          "强袭者的链枷"
+        ],
+        "row": 3,
+        "col": 5
+      },
+      {
+        "name": "薇恩",
+        "en_key": "DA_Vayne19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "海妖之怒",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "派克",
+        "en_key": "DA_Pyke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 3,
+        "col": 4
+      },
+      {
+        "name": "崔斯特",
+        "en_key": "DA_TwistedFate19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "反曲之弓",
+      "巨人腰带",
+      "拳套"
+    ],
+    "anchor_augments": [
+      "浓缩咖啡",
+      "一波带走俩",
+      "闪若金鳞"
+    ],
+    "playstyle_tags": [
+      "速9九五上限",
+      "4-2在8级大搜(~30G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★薇恩(均排+2.20)"
+  },
+  {
+    "id": "blitz_c_hz2ey357",
+    "name_cn": "海之歌·主宰 扎克·塔莉垭",
+    "op_tier": "T2",
+    "avg_placement": 4.3,
+    "full_cap_avg_placement": 3.81,
+    "win_rate_pct": 12.6,
+    "top4_rate_pct": 54.2,
+    "pick_rate_pct": 4.12,
+    "total_matches": 3859,
+    "team_code": "",
+    "early_units": [
+      "俄洛伊",
+      "雷克顿",
+      "塔里克",
+      "佐伊"
+    ],
+    "middle_units": [
+      "塔里克",
+      "俄洛伊",
+      "雷克顿",
+      "佐伊"
+    ],
+    "final_units": [
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 4
+      },
+      {
+        "name": "俄洛伊",
+        "en_key": "DA_Illaoi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 5
+      },
+      {
+        "name": "雷克顿",
+        "en_key": "DA_Renekton19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "水银",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 3,
+        "col": 1
+      },
+      {
+        "name": "悠米",
+        "en_key": "DA_Yuumi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "海之歌纹章",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "塔莉垭",
+        "en_key": "DA_Taliyah19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "灭世者的死亡之帽",
+          "朔极之矛"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "佐伊",
+        "en_key": "DA_Zoe19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "派克",
+        "en_key": "DA_Pyke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃"
+        ],
+        "row": 3,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "巨人腰带",
+      "无用大棒",
+      "女神之泪"
+    ],
+    "anchor_augments": [
+      "厨神阿福",
+      "海之歌之冕",
+      "海之歌之环"
+    ],
+    "playstyle_tags": [
+      "速9九五上限"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★扎克(均排+2.23) + 2★格雷福斯(均排+1.77)"
+  },
+  {
+    "id": "blitz_c_h4i5dtsm",
+    "name_cn": "护卫·K/DA 凯南·贾克斯",
+    "op_tier": "T3",
+    "avg_placement": 4.9,
+    "full_cap_avg_placement": 4.47,
+    "win_rate_pct": 7.8,
+    "top4_rate_pct": 40.1,
+    "pick_rate_pct": 0.24,
+    "total_matches": 231,
+    "team_code": "",
+    "early_units": [
+      "贾克斯",
+      "凯南",
+      "莉莉娅",
+      "内瑟斯"
+    ],
+    "middle_units": [
+      "凯南",
+      "莉莉娅",
+      "贾克斯",
+      "内瑟斯",
+      "奎桑提",
+      "萨勒芬妮"
+    ],
+    "final_units": [
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "珠光护手",
+          "强袭者的链枷"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "朔极之矛",
+          "泰坦的坚决"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "内瑟斯",
+        "en_key": "DA_Nasus19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_SeraphineIndie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "蔚",
+        "en_key": "DA_Vi19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 4
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "女神之泪",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "他是电 他是光"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "4-2在6级大搜(~49G)"
+    ],
+    "key_level_stages": {
+      "6": "4-2",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★凯南(均排+2.07) + 3★萨勒芬妮(均排+1.53)"
+  },
+  {
+    "id": "blitz_c_p6bshq37",
+    "name_cn": "古典乐·主唱 锤石·烬",
+    "op_tier": "OP",
+    "avg_placement": 4.3,
+    "full_cap_avg_placement": 3.93,
+    "win_rate_pct": 11.7,
+    "top4_rate_pct": 54.2,
+    "pick_rate_pct": 34.04,
+    "total_matches": 28570,
+    "team_code": "",
+    "early_units": [
+      "卡特琳娜",
+      "内瑟斯",
+      "烈娜塔·戈拉斯克",
+      "莎弥拉"
+    ],
+    "middle_units": [
+      "卢锡安",
+      "内瑟斯",
+      "加里奥",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "卢锡安",
+        "en_key": "DA_Lucian19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "内瑟斯",
+        "en_key": "DA_Nasus19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 3
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 5
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "烬",
+        "en_key": "DA_Jhin19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "死亡之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "锤石",
+        "en_key": "DA_Thresh19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "弗拉基米尔",
+        "en_key": "DA_Vladimir19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "适应性头盔",
+          "蓝霸符",
+          "莫雷洛秘典"
+        ],
+        "row": 3,
+        "col": 4
+      },
+      {
+        "name": "芮尔",
+        "en_key": "DA_Rell19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "拳套",
+      "巨人腰带"
+    ],
+    "anchor_augments": [
+      "在剧院中永生",
+      "救赎盔甲",
+      "单身板甲"
+    ],
+    "playstyle_tags": [
+      "速9九五上限"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-7",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★锤石(均排+2.26) + 2★烬(均排+2.03)"
+  },
+  {
+    "id": "blitz_c_32y3r5sm",
+    "name_cn": "高能流行·主唱 可酷伯·吉格斯",
+    "op_tier": "T1",
+    "avg_placement": 4.47,
+    "full_cap_avg_placement": 4.11,
+    "win_rate_pct": 17.8,
+    "top4_rate_pct": 49.4,
+    "pick_rate_pct": 18.2,
+    "total_matches": 16782,
+    "team_code": "",
+    "early_units": [
+      "可酷伯",
+      "璐璐",
+      "萨勒芬妮",
+      "吉格斯"
+    ],
+    "middle_units": [
+      "可酷伯",
+      "吉格斯",
+      "璐璐",
+      "萨勒芬妮",
+      "崔丝塔娜",
+      "斯维因"
+    ],
+    "final_units": [
+      {
+        "name": "可酷伯",
+        "en_key": "DA_Kobuko19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "吉格斯",
+        "en_key": "DA_Ziggs19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "珠光护手",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "璐璐",
+        "en_key": "DA_Lulu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_SeraphineIndie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "崔丝塔娜",
+        "en_key": "DA_Tristana19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 3
+      },
+      {
+        "name": "提莫",
+        "en_key": "DA_Teemo19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 2,
+        "col": 4
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "巨人腰带",
+      "无用大棒",
+      "女神之泪"
+    ],
+    "anchor_augments": [
+      "刷新.exe",
+      "棱彩门票",
+      "稀有珍藏"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "4-1在6级大搜(~57G)"
+    ],
+    "key_level_stages": {
+      "6": "4-1",
+      "7": "5-1"
+    },
+    "play_condition_hint": ""
+  },
+  {
+    "id": "blitz_c_unq32syh",
+    "name_cn": "国风·音乐制作人 霞·孙悟空",
+    "op_tier": "T3",
+    "avg_placement": 4.73,
+    "full_cap_avg_placement": 4.23,
+    "win_rate_pct": 12.9,
+    "top4_rate_pct": 44.0,
+    "pick_rate_pct": 1.33,
+    "total_matches": 1271,
+    "team_code": "",
+    "early_units": [
+      "巴德",
+      "加里奥",
+      "俄洛伊",
+      "卢锡安"
+    ],
+    "middle_units": [
+      "俄洛伊",
+      "卢锡安",
+      "加里奥"
+    ],
+    "final_units": [
+      {
+        "name": "俄洛伊",
+        "en_key": "DA_Illaoi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "卢锡安",
+        "en_key": "DA_Lucian19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "孙悟空",
+        "en_key": "DA_Wukong19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "霞",
+        "en_key": "DA_Xayah19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "无尽之刃",
+          "最后的轻语",
+          "朔极之矛"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "悠米",
+        "en_key": "DA_Yuumi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "迦娜",
+        "en_key": "DA_Janna19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "李青",
+        "en_key": "DA_LeeSin19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "天祈绘卷",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "芮尔",
+        "en_key": "DA_Rell19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "女神之泪",
+      "拳套"
+    ],
+    "anchor_augments": [],
+    "playstyle_tags": [
+      "速8搜四费",
+      "4-2在8级大搜(~32G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-7",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★孙悟空(均排+2.07) + 2★霞(均排+1.66)"
+  },
+  {
+    "id": "blitz_c_prbb6jiz",
+    "name_cn": "护卫·心之钢 贾克斯·内瑟斯",
+    "op_tier": "OP",
+    "avg_placement": 3.28,
+    "full_cap_avg_placement": 3.01,
+    "win_rate_pct": 26.8,
+    "top4_rate_pct": 71.8,
+    "pick_rate_pct": 2.19,
+    "total_matches": 2092,
+    "team_code": "",
+    "early_units": [
+      "贾克斯",
+      "凯南",
+      "莉莉娅",
+      "内瑟斯"
+    ],
+    "middle_units": [
+      "莉莉娅",
+      "贾克斯",
+      "内瑟斯",
+      "奎桑提",
+      "凯南",
+      "烈娜塔·戈拉斯克"
+    ],
+    "final_units": [
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "朔极之矛",
+          "泰坦的坚决"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "内瑟斯",
+        "en_key": "DA_Nasus19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "蔚",
+        "en_key": "DA_Vi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 7
+      },
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "烈娜塔·戈拉斯克",
+        "en_key": "DA_RenataGlasc19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "大天使之杖",
+          "蓝霸符",
+          "海克斯科技枪刃"
+        ],
+        "row": 4,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "锁子甲",
+      "负极斗篷"
+    ],
+    "anchor_augments": [
+      "便携锻炉"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-3在6级大搜(~57G)"
+    ],
+    "key_level_stages": {
+      "6": "3-3",
+      "7": "4-5"
+    },
+    "play_condition_hint": "胜负手: 3★贾克斯(均排+2.16)"
+  },
+  {
+    "id": "blitz_c_w7dnvgad",
+    "name_cn": "离子火花·灵罗吉他 安妮·格温",
+    "op_tier": "T3",
+    "avg_placement": 4.38,
+    "full_cap_avg_placement": 3.88,
+    "win_rate_pct": 6.5,
+    "top4_rate_pct": 55.6,
+    "pick_rate_pct": 0.47,
+    "total_matches": 448,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "伊莉丝",
+      "拉克丝",
+      "芸阿娜"
+    ],
+    "middle_units": [
+      "伊莉丝",
+      "安妮",
+      "拉克丝",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "伊莉丝",
+        "en_key": "DA_Elise19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "阿萝拉",
+        "en_key": "DA_Aurora19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "希瓦娜",
+        "en_key": "DA_Shyvana19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "格温",
+        "en_key": "DA_Gwen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "适应性头盔",
+          "莫雷洛秘典",
+          "虚空之杖"
+        ],
+        "row": 2,
+        "col": 3
+      },
+      {
+        "name": "拉克丝",
+        "en_key": "DA_Lux19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "巨人腰带",
+      "拳套",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "举高点，提伯斯！我看不到舞台"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-2在6级大搜(~55G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★安妮(均排+1.57)"
+  },
+  {
+    "id": "blitz_c_6bzdabl4",
+    "name_cn": "离子火花·灵罗吉他 金克丝·希瓦娜",
+    "op_tier": "T1",
+    "avg_placement": 4.24,
+    "full_cap_avg_placement": 3.88,
+    "win_rate_pct": 13.9,
+    "top4_rate_pct": 53.6,
+    "pick_rate_pct": 7.24,
+    "total_matches": 6768,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "贝蕾亚",
+      "伊莉丝",
+      "拉克丝",
+      "芸阿娜"
+    ],
+    "middle_units": [
+      "安妮",
+      "伊莉丝"
+    ],
+    "final_units": [
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 3
+      },
+      {
+        "name": "金克丝",
+        "en_key": "DA_Jinx19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "希瓦娜",
+        "en_key": "DA_Shyvana19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "格温",
+        "en_key": "DA_Gwen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "珠光护手",
+          "纳什之牙"
+        ],
+        "row": 2,
+        "col": 4
+      },
+      {
+        "name": "伊莉丝",
+        "en_key": "DA_Elise19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 4
+      },
+      {
+        "name": "阿萝拉",
+        "en_key": "DA_Aurora19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "厄运小姐",
+        "en_key": "DA_MissFortune19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 7
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "无用大棒",
+      "反曲之弓"
+    ],
+    "anchor_augments": [
+      "夜空正被点亮",
+      "各绽异彩，光芒万丈",
+      "声浪高涨，心跳合拍"
+    ],
+    "playstyle_tags": [
+      "速9九五上限"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★希瓦娜(均排+1.55) + 2★金克丝(均排+1.45)"
+  },
+  {
+    "id": "blitz_c_42mqwwfn",
+    "name_cn": "爵士乐·主唱 巴德·阿木木",
+    "op_tier": "T3",
+    "avg_placement": 4.54,
+    "full_cap_avg_placement": 3.6,
+    "win_rate_pct": 10.3,
+    "top4_rate_pct": 50.0,
+    "pick_rate_pct": 2.29,
+    "total_matches": 2178,
+    "team_code": "",
+    "early_units": [
+      "阿木木",
+      "巴德",
+      "贾克斯",
+      "奎桑提"
+    ],
+    "middle_units": [
+      "贾克斯",
+      "阿木木",
+      "巴德",
+      "加里奥",
+      "奎桑提",
+      "斯维因"
+    ],
+    "final_units": [
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 5
+      },
+      {
+        "name": "阿木木",
+        "en_key": "DA_Amumu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "巴德",
+        "en_key": "DA_Bard19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 3
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 2
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 4
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "女神之泪",
+      "无用大棒",
+      "巨人腰带"
+    ],
+    "anchor_augments": [
+      "洗耳恭听"
+    ],
+    "playstyle_tags": [
+      "7级慢D追三",
+      "3-5在7级大搜(~64G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5"
+    },
+    "play_condition_hint": "胜负手: 3★巴德(均排+2.53) + 3★阿木木(均排+2.05)"
+  },
+  {
+    "id": "blitz_c_hz4fmuu7",
+    "name_cn": "合成器浪潮·编舞师 阿狸·梅尔",
+    "op_tier": "T3",
+    "avg_placement": 5.12,
+    "full_cap_avg_placement": 4.49,
+    "win_rate_pct": 10.1,
+    "top4_rate_pct": 35.8,
+    "pick_rate_pct": 1.65,
+    "total_matches": 1564,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "加里奥",
+      "奎桑提",
+      "斯维因",
+      "卢锡安"
+    ],
+    "final_units": [
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "阿狸",
+        "en_key": "DA_Ahri19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "斯特拉克的挑战护手",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "卢锡安",
+        "en_key": "DA_Lucian19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "无用大棒",
+      "女神之泪",
+      "拳套"
+    ],
+    "anchor_augments": [],
+    "playstyle_tags": [
+      "速8搜四费",
+      "4-2在8级大搜(~32G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-6",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★梅尔(均排+1.44)"
+  },
+  {
+    "id": "blitz_c_7olqniy7",
+    "name_cn": "非主流·K/DA 奇亚娜·伊芙琳",
+    "op_tier": "OP",
+    "avg_placement": 4.28,
+    "full_cap_avg_placement": 4.04,
+    "win_rate_pct": 12.6,
+    "top4_rate_pct": 54.7,
+    "pick_rate_pct": 21.09,
+    "total_matches": 19247,
+    "team_code": "",
+    "early_units": [
+      "伊芙琳",
+      "古拉加斯",
+      "凯南",
+      "奇亚娜"
+    ],
+    "middle_units": [
+      "凯南",
+      "古拉加斯",
+      "奇亚娜",
+      "艾克",
+      "伊芙琳",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "奇亚娜",
+        "en_key": "DA_Qiyana19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "正义之手"
+        ],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "艾克",
+        "en_key": "DA_Ekko19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "伊芙琳",
+        "en_key": "DA_Evelynn19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "纳什之牙",
+          "灭世者的死亡之帽",
+          "强袭者的链枷"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "阿萝拉",
+        "en_key": "DA_Aurora19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "灭世者的死亡之帽",
+          "朔极之矛"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 2,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "暴风大剑",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "丶掷骰犭王人灬",
+      "战斗机编队 II",
+      "英勇福袋++"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-2在6级大搜(~61G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★奇亚娜(均排+2.37)"
+  },
+  {
+    "id": "blitz_c_vdomiboj",
+    "name_cn": "主宰·法师 奥拉夫·卡尔萨斯",
+    "op_tier": "T2",
+    "avg_placement": 4.21,
+    "full_cap_avg_placement": 3.95,
+    "win_rate_pct": 6.3,
+    "top4_rate_pct": 57.2,
+    "pick_rate_pct": 0.32,
+    "total_matches": 304,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "卡尔萨斯",
+      "奥拉夫",
+      "塔里克"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "塔里克",
+      "安妮",
+      "卡尔萨斯",
+      "布隆"
+    ],
+    "final_units": [
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "海妖之怒"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "薄暮法袍",
+          "圣盾使的誓约"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "卡尔萨斯",
+        "en_key": "DA_Karthus19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "强袭者的链枷"
+        ],
+        "row": 3,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "反曲之弓",
+      "无用大棒",
+      "负极斗篷"
+    ],
+    "anchor_augments": [
+      "狂斧渐强音"
+    ],
+    "playstyle_tags": [
+      "5级慢D追三",
+      "Lv.5在5级大搜(~48G)"
+    ],
+    "key_level_stages": {
+      "6": "4-2",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★奥拉夫(均排+1.95)"
+  },
+  {
+    "id": "blitz_c_lc5lhvqe",
+    "name_cn": "真实伤害·EMO 赛娜·阿木木",
+    "op_tier": "T1",
+    "avg_placement": 4.26,
+    "full_cap_avg_placement": 3.69,
+    "win_rate_pct": 14.8,
+    "top4_rate_pct": 54.8,
+    "pick_rate_pct": 4.87,
+    "total_matches": 4624,
+    "team_code": "",
+    "early_units": [
+      "阿木木",
+      "凯南",
+      "奇亚娜",
+      "赛娜"
+    ],
+    "middle_units": [
+      "阿木木",
+      "艾克",
+      "赛娜",
+      "凯南"
+    ],
+    "final_units": [
+      {
+        "name": "阿木木",
+        "en_key": "DA_Amumu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "艾克",
+        "en_key": "DA_Ekko19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "赛娜",
+        "en_key": "DA_Senna19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "无尽之刃",
+          "朔极之矛",
+          "朔极之矛"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "亚索",
+        "en_key": "DA_Yasuo19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 3,
+        "col": 6
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "阿卡丽",
+        "en_key": "DA_Akali_TrueDamage19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "珠光护手"
+        ],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "霞",
+        "en_key": "DA_Xayah19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "最后的轻语",
+          "红霸符"
+        ],
+        "row": 4,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "女神之泪",
+      "拳套"
+    ],
+    "anchor_augments": [
+      "化痛苦为激情",
+      "英勇福袋++",
+      "源计划植入"
+    ],
+    "playstyle_tags": [
+      "7级慢D追三",
+      "3-5在7级大搜(~66G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5"
+    },
+    "play_condition_hint": "胜负手: 3★赛娜(均排+2.41) + 3★阿木木(均排+2.26)"
+  },
+  {
+    "id": "blitz_c_e27k5t6g",
+    "name_cn": "离子火花·主唱 伊莉丝·希瓦娜",
+    "op_tier": "T3",
+    "avg_placement": 4.34,
+    "full_cap_avg_placement": 3.5,
+    "win_rate_pct": 7.2,
+    "top4_rate_pct": 49.3,
+    "pick_rate_pct": 0.16,
+    "total_matches": 152,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "伊莉丝",
+      "瑟提",
+      "芸阿娜"
+    ],
+    "middle_units": [
+      "伊莉丝",
+      "安妮",
+      "斯维因"
+    ],
+    "final_units": [
+      {
+        "name": "伊莉丝",
+        "en_key": "DA_Elise19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "珠光护手",
+          "强袭者的链枷"
+        ],
+        "row": 1,
+        "col": 7
+      },
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "阿萝拉",
+        "en_key": "DA_Aurora19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "金克丝",
+        "en_key": "DA_Jinx19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "希瓦娜",
+        "en_key": "DA_Shyvana19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "格温",
+        "en_key": "DA_Gwen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "虚空之杖"
+        ],
+        "row": 2,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "巨人腰带",
+      "女神之泪"
+    ],
+    "anchor_augments": [
+      "齿痕"
+    ],
+    "playstyle_tags": [
+      "5级慢D追三",
+      "Lv.5在5级大搜(~38G)"
+    ],
+    "key_level_stages": {
+      "6": "4-2",
+      "7": "4-5",
+      "8": "5-2"
+    },
+    "play_condition_hint": "胜负手: 2★希瓦娜(均排+1.60) + 3★伊莉丝(均排+1.37)"
+  },
+  {
+    "id": "blitz_c_dj7jes7f",
+    "name_cn": "花式射手·主宰 薇恩·约里克",
+    "op_tier": "OP",
+    "avg_placement": 3.92,
+    "full_cap_avg_placement": 3.69,
+    "win_rate_pct": 14.8,
+    "top4_rate_pct": 62.3,
+    "pick_rate_pct": 5.05,
+    "total_matches": 4746,
+    "team_code": "",
+    "early_units": [
+      "布隆",
+      "德莱文",
+      "纳尔",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "纳尔",
+      "奥拉夫",
+      "布隆",
+      "德莱文"
+    ],
+    "final_units": [
+      {
+        "name": "纳尔",
+        "en_key": "DA_Gnar19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "布隆",
+        "en_key": "DA_Braum19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "德莱文",
+        "en_key": "DA_Draven19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "薇恩",
+        "en_key": "DA_Vayne19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "海妖之怒"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "派克",
+        "en_key": "DA_Pyke19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "崔斯特",
+        "en_key": "DA_TwistedFate19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "海克斯科技枪刃",
+          "珠光护手"
+        ],
+        "row": 4,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "反曲之弓",
+      "巨人腰带",
+      "负极斗篷"
+    ],
+    "anchor_augments": [
+      "浓缩咖啡",
+      "闪若金鳞",
+      "一波带走俩"
+    ],
+    "playstyle_tags": [
+      "速9九五上限",
+      "4-2在8级大搜(~28G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★约里克(均排+1.39)"
+  },
+  {
+    "id": "blitz_c_blvwrbyv",
+    "name_cn": "编舞师·心之钢 阿狸·盖伦",
+    "op_tier": "T1",
+    "avg_placement": 4.42,
+    "full_cap_avg_placement": 3.97,
+    "win_rate_pct": 12.1,
+    "top4_rate_pct": 52.0,
+    "pick_rate_pct": 13.88,
+    "total_matches": 12406,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "奎桑提",
+      "佛耶戈",
+      "玛尔扎哈"
+    ],
+    "final_units": [
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "佛耶戈",
+        "en_key": "DA_Viego19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "阿狸",
+        "en_key": "DA_Ahri19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "拉露恩",
+        "en_key": "DA_Alune19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "斯特拉克的挑战护手",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "玛尔扎哈",
+        "en_key": "DA_Malzahar19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "无用大棒",
+      "暴风大剑",
+      "拳套"
+    ],
+    "anchor_augments": [
+      "四喜临门",
+      "后排蓝图",
+      "能量圣杯"
+    ],
+    "playstyle_tags": [
+      "速8搜四费",
+      "4-2在8级大搜(~40G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★阿狸(均排+2.02) + 2★盖伦(均排+1.66)"
+  },
+  {
+    "id": "blitz_c_jbcetwrg",
+    "name_cn": "心之钢·经纪人 厄斐琉斯·拉露恩",
+    "op_tier": "T3",
+    "avg_placement": 4.66,
+    "full_cap_avg_placement": 4.27,
+    "win_rate_pct": 10.1,
+    "top4_rate_pct": 46.3,
+    "pick_rate_pct": 12.71,
+    "total_matches": 11575,
+    "team_code": "",
+    "early_units": [
+      "伊泽瑞尔",
+      "奎桑提",
+      "凯隐",
+      "瑟提"
+    ],
+    "middle_units": [
+      "凯隐",
+      "瑟提",
+      "奎桑提",
+      "伊泽瑞尔"
+    ],
+    "final_units": [
+      {
+        "name": "凯隐",
+        "en_key": "DA_Kayn19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "瑟提",
+        "en_key": "DA_Sett19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "拉露恩",
+        "en_key": "DA_Alune19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "心之钢纹章",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "无尽之刃"
+        ],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "厄斐琉斯",
+        "en_key": "DA_Aphelios19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "伊泽瑞尔",
+        "en_key": "DA_Ezreal19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "蒙多医生",
+        "en_key": "DA_DrMundo19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "反曲之弓",
+      "拳套",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "一枝独秀",
+      "棱彩巡演：心之钢+",
+      "棱彩巡演：心之钢"
+    ],
+    "playstyle_tags": [
+      "速9九五上限",
+      "4-2在8级大搜(~30G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 高阶心之钢 + 2★永恩(均排+1.15)"
+  },
+  {
+    "id": "blitz_c_m24tkm6c",
+    "name_cn": "海之歌·主宰 扎克·格雷福斯",
+    "op_tier": "T3",
+    "avg_placement": 4.85,
+    "full_cap_avg_placement": 4.13,
+    "win_rate_pct": 4.8,
+    "top4_rate_pct": 43.7,
+    "pick_rate_pct": 1.41,
+    "total_matches": 1345,
+    "team_code": "",
+    "early_units": [
+      "艾希",
+      "雷克顿",
+      "塔里克",
+      "佐伊"
+    ],
+    "middle_units": [
+      "塔里克",
+      "雷克顿",
+      "艾希",
+      "辛德拉"
+    ],
+    "final_units": [
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "雷克顿",
+        "en_key": "DA_Renekton19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "死亡之刃",
+          "正义之手",
+          "无尽之刃"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "格雷福斯",
+        "en_key": "DA_Graves19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑"
+        ],
+        "row": 3,
+        "col": 3
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "艾希",
+        "en_key": "DA_Ashe19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "海妖之怒"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "辛德拉",
+        "en_key": "DA_Syndra19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 1
+      },
+      {
+        "name": "努努和威朗普",
+        "en_key": "DA_Nunu19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 4
+      },
+      {
+        "name": "塔莉垭",
+        "en_key": "DA_Taliyah19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "巨人腰带",
+      "锁子甲",
+      "负极斗篷"
+    ],
+    "anchor_augments": [
+      "救生员值班中",
+      "便携锻炉"
+    ],
+    "playstyle_tags": [
+      "Lv.8在8级大搜(~28G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★扎克(均排+1.19) + 3★雷克顿(均排+1.01)"
+  },
+  {
+    "id": "blitz_c_c4hspun5",
+    "name_cn": "迅击鼓手·主唱 凯尔·约里克",
+    "op_tier": "OP",
+    "avg_placement": 4.26,
+    "full_cap_avg_placement": 4.03,
+    "win_rate_pct": 8.4,
+    "top4_rate_pct": 56.1,
+    "pick_rate_pct": 29.2,
+    "total_matches": 24170,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "巴德",
+      "加里奥",
+      "斯维因"
+    ],
+    "final_units": [
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "巴德",
+        "en_key": "DA_Bard19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 4
+      },
+      {
+        "name": "凯尔",
+        "en_key": "DA_Kayle19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "珠光护手",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "洛克",
+        "en_key": "DA_Locke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "珠光护手"
+        ],
+        "row": 2,
+        "col": 3
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "芮尔",
+        "en_key": "DA_Rell19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "无用大棒",
+      "巨人腰带",
+      "反曲之弓"
+    ],
+    "anchor_augments": [
+      "千刀万剐",
+      "一波带走俩",
+      "浓缩咖啡"
+    ],
+    "playstyle_tags": [
+      "速8搜四费",
+      "4-2在8级大搜(~29G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★凯尔(均排+2.15) + 2★约里克(均排+1.81)"
+  },
+  {
+    "id": "blitz_c_weked546",
+    "name_cn": "心之钢·舞者 奎桑提·拉露恩",
+    "op_tier": "T3",
+    "avg_placement": 5.93,
+    "full_cap_avg_placement": 4.98,
+    "win_rate_pct": 1.9,
+    "top4_rate_pct": 23.5,
+    "pick_rate_pct": 1.04,
+    "total_matches": 997,
+    "team_code": "",
+    "early_units": [
+      "伊泽瑞尔",
+      "奎桑提",
+      "凯隐",
+      "瑟提"
+    ],
+    "middle_units": [
+      "凯隐",
+      "瑟提",
+      "伊泽瑞尔",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "凯隐",
+        "en_key": "DA_Kayn19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "瑟提",
+        "en_key": "DA_Sett19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "伊泽瑞尔",
+        "en_key": "DA_Ezreal19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "拉露恩",
+        "en_key": "DA_Alune19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "蓝霸符",
+          "珠光护手",
+          "灭世者的死亡之帽"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑"
+        ],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "厄斐琉斯",
+        "en_key": "DA_Aphelios19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "希瓦娜",
+        "en_key": "DA_Shyvana19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 5
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "女神之泪",
+      "巨人腰带",
+      "负极斗篷"
+    ],
+    "anchor_augments": [
+      "一枝独秀"
+    ],
+    "playstyle_tags": [
+      "5级慢D追三"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 高阶心之钢 + 3★瑟提(均排+0.61)"
+  },
+  {
+    "id": "blitz_c_3tanjs7h",
+    "name_cn": "主唱·乡村音乐 阿萝拉·阿利斯塔",
+    "op_tier": "T2",
+    "avg_placement": 4.52,
+    "full_cap_avg_placement": 4.3,
+    "win_rate_pct": 10.2,
+    "top4_rate_pct": 51.2,
+    "pick_rate_pct": 17.35,
+    "total_matches": 15277,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "巴德",
+      "加里奥",
+      "斯维因"
+    ],
+    "final_units": [
+      {
+        "name": "巴德",
+        "en_key": "DA_Bard19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "阿利斯塔",
+        "en_key": "DA_Alistar19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "圣盾使的誓约",
+          "圣盾使的誓约",
+          "圣盾使的誓约"
+        ],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "阿萝拉",
+        "en_key": "DA_Aurora19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "洛克",
+        "en_key": "DA_Locke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "梅尔",
+        "en_key": "DA_Mel19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "派克",
+        "en_key": "DA_Pyke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "夜之锋刃",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "芮尔",
+        "en_key": "DA_Rell19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "女神之泪",
+      "无用大棒",
+      "锁子甲"
+    ],
+    "anchor_augments": [
+      "承诺之护",
+      "源计划上行链路",
+      "四喜临门"
+    ],
+    "playstyle_tags": [
+      "速8搜四费",
+      "4-2在8级大搜(~37G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★阿利斯塔(均排+2.51) + 2★阿萝拉(均排+2.40)"
+  },
+  {
+    "id": "blitz_c_fm5daewf",
+    "name_cn": "护卫·K/DA 贾克斯·萨勒芬妮",
+    "op_tier": "OP",
+    "avg_placement": 3.68,
+    "full_cap_avg_placement": 3.36,
+    "win_rate_pct": 23.9,
+    "top4_rate_pct": 64.3,
+    "pick_rate_pct": 25.45,
+    "total_matches": 23190,
+    "team_code": "",
+    "early_units": [
+      "贾克斯",
+      "凯南",
+      "莉莉娅",
+      "萨勒芬妮"
+    ],
+    "middle_units": [
+      "凯南",
+      "莉莉娅",
+      "贾克斯",
+      "内瑟斯",
+      "萨勒芬妮",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "朔极之矛",
+          "泰坦的坚决"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "内瑟斯",
+        "en_key": "DA_Nasus19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_SeraphineIndie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 2
+      },
+      {
+        "name": "蔚",
+        "en_key": "DA_Vi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 5
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "女神之泪",
+      "暴风大剑",
+      "巨人腰带"
+    ],
+    "anchor_augments": [
+      "棱彩门票",
+      "DD街区",
+      "英勇福袋++"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-5在6级大搜(~66G)"
+    ],
+    "key_level_stages": {
+      "6": "3-5",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★贾克斯(均排+2.66)"
+  },
+  {
+    "id": "blitz_c_7xujsvev",
+    "name_cn": "心之钢·舞者 瑟提·厄斐琉斯",
+    "op_tier": "T2",
+    "avg_placement": 4.19,
+    "full_cap_avg_placement": 3.93,
+    "win_rate_pct": 9.7,
+    "top4_rate_pct": 56.6,
+    "pick_rate_pct": 0.3,
+    "total_matches": 288,
+    "team_code": "",
+    "early_units": [
+      "伊莉丝",
+      "伊泽瑞尔",
+      "凯隐",
+      "瑟提"
+    ],
+    "middle_units": [
+      "凯隐",
+      "瑟提",
+      "伊泽瑞尔",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "凯隐",
+        "en_key": "DA_Kayn19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "瑟提",
+        "en_key": "DA_Sett19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "伊泽瑞尔",
+        "en_key": "DA_Ezreal19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "拉露恩",
+        "en_key": "DA_Alune19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "圣盾使的誓约"
+        ],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "厄斐琉斯",
+        "en_key": "DA_Aphelios19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "最后的轻语",
+          "红霸符"
+        ],
+        "row": 4,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "反曲之弓",
+      "暴风大剑"
+    ],
+    "anchor_augments": [
+      "爆梗重拳"
+    ],
+    "playstyle_tags": [
+      "5级慢D追三",
+      "Lv.5在5级大搜(~42G)"
+    ],
+    "key_level_stages": {
+      "6": "4-2",
+      "7": "4-5",
+      "8": "5-2"
+    },
+    "play_condition_hint": "胜负手: 3★瑟提(均排+0.68) + 高阶心之钢"
+  },
+  {
+    "id": "blitz_c_62qp2fye",
+    "name_cn": "经纪人·心之钢 阿狸·拉露恩",
+    "op_tier": "T1",
+    "avg_placement": 4.1,
+    "full_cap_avg_placement": 3.68,
+    "win_rate_pct": 15.4,
+    "top4_rate_pct": 57.1,
+    "pick_rate_pct": 6.63,
+    "total_matches": 6108,
+    "team_code": "",
+    "early_units": [
+      "凯南",
+      "莉莉娅",
+      "拉克丝",
+      "妮蔻"
+    ],
+    "middle_units": [
+      "奎桑提",
+      "玛尔扎哈"
+    ],
+    "final_units": [
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "玛尔扎哈",
+        "en_key": "DA_Malzahar19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "阿狸",
+        "en_key": "DA_Ahri19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "拉露恩",
+        "en_key": "DA_Alune19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "斯特拉克的挑战护手",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "蒙多医生",
+        "en_key": "DA_DrMundo19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "奈德丽",
+        "en_key": "DA_Nidalee19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "无用大棒",
+      "暴风大剑",
+      "拳套"
+    ],
+    "anchor_augments": [
+      "生涯规划+",
+      "四喜临门",
+      "时间跳跃"
+    ],
+    "playstyle_tags": [
+      "速9九五上限",
+      "4-2在8级大搜(~31G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-6",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★阿狸(均排+1.85)"
+  },
+  {
+    "id": "blitz_c_pdovryxs",
+    "name_cn": "国风·经纪人 霞·孙悟空",
+    "op_tier": "OP",
+    "avg_placement": 3.64,
+    "full_cap_avg_placement": 3.36,
+    "win_rate_pct": 25.8,
+    "top4_rate_pct": 63.4,
+    "pick_rate_pct": 7.11,
+    "total_matches": 6654,
+    "team_code": "",
+    "early_units": [
+      "伊泽瑞尔",
+      "加里奥",
+      "凯隐",
+      "卢锡安",
+      "瑟提"
+    ],
+    "middle_units": [
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "拉露恩",
+        "en_key": "DA_Alune19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 5
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "孙悟空",
+        "en_key": "DA_Wukong19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "霞",
+        "en_key": "DA_Xayah19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "无尽之刃",
+          "最后的轻语",
+          "朔极之矛"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "蒙多医生",
+        "en_key": "DA_DrMundo19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "迦娜",
+        "en_key": "DA_Janna19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "李青",
+        "en_key": "DA_LeeSin19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "异兽绘卷",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 3,
+        "col": 7
+      },
+      {
+        "name": "厄运小姐",
+        "en_key": "DA_MissFortune19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "巨人腰带",
+      "拳套"
+    ],
+    "anchor_augments": [
+      "我欲成仙",
+      "时间跳跃",
+      "高瞻远瞩"
+    ],
+    "playstyle_tags": [
+      "速9九五上限"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★孙悟空(均排+1.42) + 2★霞(均排+1.37)"
+  },
+  {
+    "id": "blitz_c_57xyb23e",
+    "name_cn": "摇滚恶魔·花式射手 薇恩·斯维因",
+    "op_tier": "T3",
+    "avg_placement": 4.69,
+    "full_cap_avg_placement": 4.26,
+    "win_rate_pct": 6.8,
+    "top4_rate_pct": 45.5,
+    "pick_rate_pct": 2.89,
+    "total_matches": 2751,
+    "team_code": "",
+    "early_units": [
+      "卡蜜尔",
+      "奥拉夫",
+      "斯维因",
+      "韦鲁斯"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "韦鲁斯",
+      "卡蜜尔",
+      "斯维因",
+      "纳尔"
+    ],
+    "final_units": [
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "韦鲁斯",
+        "en_key": "DA_Varus19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "卡蜜尔",
+        "en_key": "DA_Camille19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "洛克",
+        "en_key": "DA_Locke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "珠光护手"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "薇恩",
+        "en_key": "DA_Vayne19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "海妖之怒"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "派克",
+        "en_key": "DA_Pyke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "无尽之刃"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "纳尔",
+        "en_key": "DA_Gnar19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "反曲之弓",
+      "负极斗篷",
+      "拳套"
+    ],
+    "anchor_augments": [
+      "寄灭绝于偶像",
+      "彻夜摇滚",
+      "便携锻炉"
+    ],
+    "playstyle_tags": [
+      "速9九五上限"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-7",
+      "8": "4-5"
+    },
+    "play_condition_hint": "胜负手: 高阶摇滚恶魔 + 2★薇恩(均排+1.47)"
+  },
+  {
+    "id": "blitz_c_524sat57",
+    "name_cn": "五杀乐队·主宰 凯尔·莫德凯撒",
+    "op_tier": "T1",
+    "avg_placement": 4.2,
+    "full_cap_avg_placement": 3.49,
+    "win_rate_pct": 12.8,
+    "top4_rate_pct": 55.2,
+    "pick_rate_pct": 6.35,
+    "total_matches": 5937,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "奥拉夫",
+      "卡尔萨斯",
+      "斯维因",
+      "佛耶戈",
+      "纳尔"
+    ],
+    "final_units": [
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "卡尔萨斯",
+        "en_key": "DA_Karthus19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "斯维因",
+        "en_key": "DA_Swain19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "佛耶戈",
+        "en_key": "DA_Viego19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 2
+      },
+      {
+        "name": "凯尔",
+        "en_key": "DA_Kayle19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "珠光护手",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "莫德凯撒",
+        "en_key": "DA_Mordekaiser19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "夜之锋刃",
+          "鬼索的狂暴之刃"
+        ],
+        "row": 3,
+        "col": 1
+      },
+      {
+        "name": "纳尔",
+        "en_key": "DA_Gnar19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "洛克",
+        "en_key": "DA_Locke19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "珠光护手",
+          "五杀乐队纹章"
+        ],
+        "row": 1,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "反曲之弓",
+      "无用大棒",
+      "巨人腰带"
+    ],
+    "anchor_augments": [
+      "风暴聚集",
+      "厨神阿福",
+      "棱彩巡演：五杀乐队"
+    ],
+    "playstyle_tags": [
+      "速9九五上限"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★约里克(均排+1.92) + 2★凯尔(均排+1.76)"
+  },
+  {
+    "id": "blitz_c_on3553mr",
+    "name_cn": "离子火花·主唱 金克丝·希瓦娜",
+    "op_tier": "T3",
+    "avg_placement": 4.64,
+    "full_cap_avg_placement": 4.08,
+    "win_rate_pct": 12.0,
+    "top4_rate_pct": 45.5,
+    "pick_rate_pct": 6.75,
+    "total_matches": 6305,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "贝蕾亚",
+      "伊莉丝",
+      "拉克丝",
+      "芸阿娜"
+    ],
+    "middle_units": [
+      "伊莉丝",
+      "安妮",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "伊莉丝",
+        "en_key": "DA_Elise19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "阿萝拉",
+        "en_key": "DA_Aurora19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "金克丝",
+        "en_key": "DA_Jinx19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "希瓦娜",
+        "en_key": "DA_Shyvana19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "格温",
+        "en_key": "DA_Gwen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "珠光护手",
+          "莫雷洛秘典"
+        ],
+        "row": 2,
+        "col": 3
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 2,
+        "col": 4
+      },
+      {
+        "name": "厄运小姐",
+        "en_key": "DA_MissFortune19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 4,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "反曲之弓",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "夜空正被点亮",
+      "各绽异彩，光芒万丈",
+      "声浪高涨，心跳合拍"
+    ],
+    "playstyle_tags": [
+      "4-2在8级大搜(~31G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★希瓦娜(均排+1.48) + 2★金克丝(均排+1.13)"
+  },
+  {
+    "id": "blitz_c_4qdmd7h2",
+    "name_cn": "K/DA·护卫 卡莎·阿狸",
+    "op_tier": "T3",
+    "avg_placement": 5.31,
+    "full_cap_avg_placement": 4.32,
+    "win_rate_pct": 5.3,
+    "top4_rate_pct": 33.8,
+    "pick_rate_pct": 2.13,
+    "total_matches": 2022,
+    "team_code": "",
+    "early_units": [
+      "伊芙琳",
+      "古拉加斯",
+      "莉莉娅",
+      "妮蔻"
+    ],
+    "middle_units": [
+      "莉莉娅",
+      "妮蔻",
+      "古拉加斯",
+      "伊芙琳",
+      "卡莎"
+    ],
+    "final_units": [
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "妮蔻",
+        "en_key": "DA_Neeko19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "伊芙琳",
+        "en_key": "DA_Evelynn19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 2,
+        "col": 3
+      },
+      {
+        "name": "卡莎",
+        "en_key": "DA_Kaisa19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "阿卡丽",
+        "en_key": "DA_AkaliKDA19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "无尽之刃"
+        ],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "阿狸",
+        "en_key": "DA_Ahri19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "拳套",
+      "暴风大剑",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "棱彩巡演：K/DA",
+      "叫嚣着狂乱的极致"
+    ],
+    "playstyle_tags": [],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "4-2"
+    },
+    "play_condition_hint": "胜负手: 高阶K/DA + 3★卡莎(均排+1.29)"
+  },
+  {
+    "id": "blitz_c_uaxklscy",
+    "name_cn": "舞者·EMO 阿木木·佛耶戈",
+    "op_tier": "T1",
+    "avg_placement": 4.15,
+    "full_cap_avg_placement": 3.21,
+    "win_rate_pct": 13.5,
+    "top4_rate_pct": 56.0,
+    "pick_rate_pct": 8.74,
+    "total_matches": 8191,
+    "team_code": "",
+    "early_units": [
+      "卡蜜尔",
+      "卡特琳娜",
+      "凯隐",
+      "佛耶戈"
+    ],
+    "middle_units": [
+      "凯隐",
+      "卡蜜尔",
+      "阿木木",
+      "贝蕾亚",
+      "佛耶戈"
+    ],
+    "final_units": [
+      {
+        "name": "凯隐",
+        "en_key": "DA_Kayn19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "卡蜜尔",
+        "en_key": "DA_Camille19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "阿木木",
+        "en_key": "DA_Amumu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "贝蕾亚",
+        "en_key": "DA_Briar19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "斯特拉克的挑战护手",
+          "泰坦的坚决"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "佛耶戈",
+        "en_key": "DA_Viego19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "无尽之刃"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "亚索",
+        "en_key": "DA_Yasuo19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "正义之手",
+          "无尽之刃",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 4,
+        "col": 4
+      },
+      {
+        "name": "永恩",
+        "en_key": "DA_Yone19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 7
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "锁子甲",
+      "暴风大剑",
+      "巨人腰带"
+    ],
+    "anchor_augments": [
+      "战斗机编队 II",
+      "后排蓝图",
+      "源计划植入"
+    ],
+    "playstyle_tags": [
+      "7级慢D追三",
+      "3-5在7级大搜(~73G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5"
+    },
+    "play_condition_hint": "胜负手: 3★阿木木(均排+2.24) + 3★佛耶戈(均排+2.07)"
+  },
+  {
+    "id": "blitz_c_sqqyswsa",
+    "name_cn": "编舞师·合成器浪潮 阿狸·悠米",
+    "op_tier": "OP",
+    "avg_placement": 4.28,
+    "full_cap_avg_placement": 3.89,
+    "win_rate_pct": 16.3,
+    "top4_rate_pct": 53.7,
+    "pick_rate_pct": 16.66,
+    "total_matches": 14403,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "俄洛伊",
+      "卢锡安",
+      "加里奥",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "俄洛伊",
+        "en_key": "DA_Illaoi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "卢锡安",
+        "en_key": "DA_Lucian19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "加里奥",
+        "en_key": "DA_Galio19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "阿狸",
+        "en_key": "DA_Ahri19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "斯特拉克的挑战护手",
+          "斯特拉克的挑战护手"
+        ],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "悠米",
+        "en_key": "DA_Yuumi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 6
+      },
+      {
+        "name": "史密奇",
+        "en_key": "DA_Smeech19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "音乐制作人纹章",
+          "泰坦的坚决"
+        ],
+        "row": 3,
+        "col": 7
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "无用大棒",
+      "女神之泪",
+      "暴风大剑"
+    ],
+    "anchor_augments": [
+      "源计划上行链路",
+      "泪流成河",
+      "四喜临门"
+    ],
+    "playstyle_tags": [
+      "速8搜四费",
+      "4-2在8级大搜(~34G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-6",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★阿狸(均排+2.35) + 2★悠米(均排+2.05)"
+  },
+  {
+    "id": "blitz_c_qm2ioldj",
+    "name_cn": "K/DA·主宰 萨勒芬妮·古拉加斯",
+    "op_tier": "T3",
+    "avg_placement": 4.81,
+    "full_cap_avg_placement": 3.03,
+    "win_rate_pct": 13.8,
+    "top4_rate_pct": 44.2,
+    "pick_rate_pct": 8.34,
+    "total_matches": 7825,
+    "team_code": "",
+    "early_units": [
+      "古拉加斯",
+      "莉莉娅",
+      "妮蔻",
+      "萨勒芬妮"
+    ],
+    "middle_units": [
+      "莉莉娅",
+      "妮蔻",
+      "古拉加斯",
+      "萨勒芬妮",
+      "艾克",
+      "伊芙琳"
+    ],
+    "final_units": [
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "妮蔻",
+        "en_key": "DA_Neeko19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "珠光护手",
+          "朔极之矛",
+          "强袭者的链枷"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "古拉加斯",
+        "en_key": "DA_Gragas19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "振奋盔甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_SeraphineIndie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "艾克",
+        "en_key": "DA_Ekko19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "伊芙琳",
+        "en_key": "DA_Evelynn19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 1
+      },
+      {
+        "name": "蕾欧娜",
+        "en_key": "DA_Leona19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 6
+      },
+      {
+        "name": "阿卡丽",
+        "en_key": "DA_AkaliKDA19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "夜之锋刃",
+          "正义之手",
+          "红霸符"
+        ],
+        "row": 3,
+        "col": 1
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "巨人腰带",
+      "女神之泪",
+      "无用大棒"
+    ],
+    "anchor_augments": [
+      "叫嚣着狂乱的极致",
+      "厨神阿福",
+      "K/DA之环"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "4-2在6级大搜(~50G)"
+    ],
+    "key_level_stages": {
+      "6": "4-2",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★伊芙琳(均排+2.38) + 3★古拉加斯(均排+2.26)"
+  },
+  {
+    "id": "blitz_c_4ar6kshu",
+    "name_cn": "五杀乐队·主宰 莫德凯撒·凯尔",
+    "op_tier": "T3",
+    "avg_placement": 4.89,
+    "full_cap_avg_placement": 3.86,
+    "win_rate_pct": 7.1,
+    "top4_rate_pct": 42.4,
+    "pick_rate_pct": 4.39,
+    "total_matches": 4136,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "纳尔",
+      "卡尔萨斯",
+      "奥拉夫"
+    ],
+    "middle_units": [
+      "纳尔",
+      "奥拉夫",
+      "卡尔萨斯",
+      "佛耶戈"
+    ],
+    "final_units": [
+      {
+        "name": "纳尔",
+        "en_key": "DA_Gnar19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 3
+      },
+      {
+        "name": "奥拉夫",
+        "en_key": "DA_Olaf19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "卡尔萨斯",
+        "en_key": "DA_Karthus19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "佛耶戈",
+        "en_key": "DA_Viego19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "凯尔",
+        "en_key": "DA_Kayle19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "鬼索的狂暴之刃",
+          "珠光护手",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "莫德凯撒",
+        "en_key": "DA_Mordekaiser19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "夜之锋刃",
+          "鬼索的狂暴之刃"
+        ],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "盖伦",
+        "en_key": "DA_Garen19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 1,
+        "col": 5
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "无用大棒",
+      "反曲之弓",
+      "巨人腰带"
+    ],
+    "anchor_augments": [
+      "风暴聚集",
+      "棱彩巡演：五杀乐队",
+      "棱彩巡演：五杀乐队+"
+    ],
+    "playstyle_tags": [],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "3-5",
+      "8": "4-2"
+    },
+    "play_condition_hint": "胜负手: 2★约里克(均排+1.70)"
+  },
+  {
+    "id": "blitz_c_ouhvyazo",
+    "name_cn": "护卫·心之钢 贾克斯·萨勒芬妮",
+    "op_tier": "T3",
+    "avg_placement": 6.09,
+    "full_cap_avg_placement": 5.67,
+    "win_rate_pct": 3.9,
+    "top4_rate_pct": 20.2,
+    "pick_rate_pct": 7.85,
+    "total_matches": 7223,
+    "team_code": "",
+    "early_units": [
+      "贾克斯",
+      "凯南",
+      "莉莉娅",
+      "萨勒芬妮"
+    ],
+    "middle_units": [
+      "凯南",
+      "莉莉娅",
+      "贾克斯",
+      "内瑟斯",
+      "萨勒芬妮",
+      "奎桑提"
+    ],
+    "final_units": [
+      {
+        "name": "凯南",
+        "en_key": "DA_Kennen19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 5
+      },
+      {
+        "name": "莉莉娅",
+        "en_key": "DA_Lillia19",
+        "tier": 3,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 3
+      },
+      {
+        "name": "贾克斯",
+        "en_key": "DA_Jax19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "朔极之矛",
+          "泰坦的坚决"
+        ],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "内瑟斯",
+        "en_key": "DA_Nasus19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 1,
+        "col": 2
+      },
+      {
+        "name": "萨勒芬妮",
+        "en_key": "DA_SeraphineIndie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "莫雷洛秘典",
+          "朔极之矛",
+          "虚空之杖"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "奎桑提",
+        "en_key": "DA_KSante19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "蔚",
+        "en_key": "DA_Vi19",
+        "tier": 2,
+        "is_core": true,
+        "items": [
+          "饮血剑",
+          "护卫纹章",
+          "泰坦的坚决"
+        ],
+        "row": 1,
+        "col": 6
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "女神之泪",
+      "巨人腰带"
+    ],
+    "anchor_augments": [
+      "便携锻炉",
+      "潘朵拉的备战席",
+      "团队建设"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-5在6级大搜(~82G)"
+    ],
+    "key_level_stages": {
+      "6": "3-5",
+      "7": "5-1"
+    },
+    "play_condition_hint": "胜负手: 3★贾克斯(均排+1.50) + 3★萨勒芬妮(均排+1.20)"
+  },
+  {
+    "id": "blitz_c_fi3gmq4c",
+    "name_cn": "主宰·海之歌 艾希·安妮",
+    "op_tier": "OP",
+    "avg_placement": 4.04,
+    "full_cap_avg_placement": 3.75,
+    "win_rate_pct": 11.6,
+    "top4_rate_pct": 60.5,
+    "pick_rate_pct": 19.26,
+    "total_matches": 17475,
+    "team_code": "",
+    "early_units": [
+      "安妮",
+      "艾希",
+      "塔里克",
+      "吉格斯"
+    ],
+    "middle_units": [
+      "塔里克",
+      "吉格斯",
+      "安妮",
+      "艾希",
+      "璐璐",
+      "辛德拉"
+    ],
+    "final_units": [
+      {
+        "name": "塔里克",
+        "en_key": "DA_Taric19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "石像鬼石板甲",
+          "振奋盔甲",
+          "狂徒铠甲"
+        ],
+        "row": 2,
+        "col": 2
+      },
+      {
+        "name": "吉格斯",
+        "en_key": "DA_Ziggs19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 4,
+        "col": 7
+      },
+      {
+        "name": "安妮",
+        "en_key": "DA_Annie19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "冕卫",
+          "石像鬼石板甲",
+          "石像鬼石板甲"
+        ],
+        "row": 1,
+        "col": 4
+      },
+      {
+        "name": "艾希",
+        "en_key": "DA_Ashe19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "死亡之刃",
+          "无尽之刃",
+          "最后的轻语"
+        ],
+        "row": 4,
+        "col": 1
+      },
+      {
+        "name": "璐璐",
+        "en_key": "DA_Lulu19",
+        "tier": 3,
+        "is_core": true,
+        "items": [
+          "大天使之杖",
+          "蓝霸符",
+          "朔极之矛"
+        ],
+        "row": 4,
+        "col": 2
+      },
+      {
+        "name": "辛德拉",
+        "en_key": "DA_Syndra19",
+        "tier": 2,
+        "is_core": true,
+        "items": [],
+        "row": 3,
+        "col": 1
+      },
+      {
+        "name": "约里克",
+        "en_key": "DA_Yorick19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 2,
+        "col": 1
+      },
+      {
+        "name": "扎克",
+        "en_key": "DA_Zac19",
+        "tier": 2,
+        "is_core": false,
+        "items": [],
+        "row": 3,
+        "col": 3
+      }
+    ],
+    "source": "Blitz",
+    "carousel_priority": [
+      "暴风大剑",
+      "女神之泪",
+      "拳套"
+    ],
+    "anchor_augments": [
+      "英勇福袋++",
+      "千刀万剐",
+      "单身板甲"
+    ],
+    "playstyle_tags": [
+      "6级慢D追三",
+      "3-2在6级大搜(~80G)"
+    ],
+    "key_level_stages": {
+      "6": "3-2",
+      "7": "5-2"
+    },
+    "play_condition_hint": "胜负手: 3★艾希(均排+2.38)"
+  }
+]

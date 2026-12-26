@@ -123,6 +123,10 @@ fn default_tier_two() -> u8 {
     2
 }
 
+fn default_deck_source() -> String {
+    "OP.GG".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpggMetaDeck {
     pub id: String,
@@ -144,6 +148,24 @@ pub struct OpggMetaDeck {
     pub middle_units: Vec<String>,
     #[serde(default)]
     pub final_units: Vec<OpggUnitBuild>,
+    /// 数据来源标签："OP.GG+Blitz" (双源同核认证) | "OP.GG" | "Blitz" | "动态推演"
+    #[serde(default = "default_deck_source")]
+    pub source: String,
+    /// Blitz 选秀与野怪开局刚需基础散件优先级（如 ["反曲之弓", "拳套", "暴风大剑"]）
+    #[serde(default)]
+    pub carousel_priority: Vec<String>,
+    /// Blitz 阵容绑定的专属/核心海克斯强化中文名（如英雄强化或羁绊之冕）
+    #[serde(default)]
+    pub anchor_augments: Vec<String>,
+    /// 运营与搜牌节奏标签（如 "6级慢D追三", "3-2拉6搜~59G", "速8运营"）
+    #[serde(default)]
+    pub playstyle_tags: Vec<String>,
+    /// Blitz 大数据真实关键人口升级阶段映射（如 {"6": "3-2", "8": "4-2"}）
+    #[serde(default)]
+    pub key_level_stages: BTreeMap<String, String>,
+    /// Blitz 实战统计定阵条件与吃鸡胜负手提示
+    #[serde(default)]
+    pub play_condition_hint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +174,43 @@ pub struct AugmentData {
     pub name: String,
     #[serde(default)]
     pub desc: String,
+}
+
+/// 零硬编码海克斯强化实战战术分类（由 `augments.json` 名称与描述语义自动推导）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AugmentTacticalCategory {
+    HeroSpecific(String), // 英雄专属强化（直接绑定专属赌狗主C）
+    TraitEmblem(String),  // 羁绊纹章 / 之徽 / 之冕 / 羁绊天梯
+    FastLevelXp,          // 经验加速 / 速8速9运营类（如升级咯、清晰头脑、耐心学习）
+    RerollTempo,          // 免费刷新 / 低费赌狗节奏类（如DD街区、棱彩门票、羽量级）
+    PureEconomy,          // 纯经济复利 / 爆金币类（如对冲基金、利滚利、高级贷款、存心失利）
+    ItemArtifact,         // 装备 / 神器 / 光明圣物 / 百宝袋类
+    CombatPower,          // 即时通用团队或C位战力类（如珠光莲花、飞升、狩猎律动、穿透治疗）
+}
+
+impl AugmentTacticalCategory {
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            Self::HeroSpecific(_) => "英雄专属",
+            Self::TraitEmblem(_) => "羁绊转职",
+            Self::FastLevelXp => "经验速升",
+            Self::RerollTempo => "D牌赌狗",
+            Self::PureEconomy => "纯经济类",
+            Self::ItemArtifact => "装备补强",
+            Self::CombatPower => "即时战力",
+        }
+    }
+
+    pub fn is_pure_econ_or_xp(&self) -> bool {
+        matches!(self, Self::PureEconomy | Self::FastLevelXp)
+    }
+
+    pub fn is_combat_or_item(&self) -> bool {
+        matches!(
+            self,
+            Self::CombatPower | Self::ItemArtifact | Self::HeroSpecific(_) | Self::TraitEmblem(_)
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -670,7 +729,12 @@ pub struct KnowledgeBase {
     pub item_econ_modifiers: BTreeMap<String, SourceEconModifier>,
     pub unit_econ_modifiers: BTreeMap<String, SourceEconModifier>,
     pub trait_econ_modifiers: BTreeMap<String, SourceEconModifier>,
+    /// 双擎智能融合后的主阵容池（OP.GG+Blitz 双认证同核阵 + Blitz 独有细分/专属强化阵 + OP.GG 精选阵）
     pub opgg_decks: Vec<OpggMetaDeck>,
+    /// 原始 OP.GG 独立阵容列表（供 Tab 3 单源筛选查看）
+    pub opgg_raw_decks: Vec<OpggMetaDeck>,
+    /// 原始 Blitz.gg 独立阵容列表（供 Tab 3 单源筛选查看）
+    pub blitz_raw_decks: Vec<OpggMetaDeck>,
     pub icon_sigs: Vec<(IconSignature, u64)>,
     pub item_icon_sigs: Vec<ItemIconSignature>,
     champ_by_name: BTreeMap<String, ChampionData>,
@@ -710,6 +774,7 @@ impl KnowledgeBase {
                 "items.json",
                 "augments.json",
                 "opgg_meta.json",
+                "blitz_meta.json",
                 "icon_signatures.json",
             ] {
                 let src = root_static.join(fname);
@@ -717,6 +782,13 @@ impl KnowledgeBase {
                     let _ = fs::copy(src, s19_static.join(fname));
                 }
             }
+        } else if !s19_static.join("blitz_meta.json").exists()
+            && root_static.join("blitz_meta.json").exists()
+        {
+            let _ = fs::copy(
+                root_static.join("blitz_meta.json"),
+                s19_static.join("blitz_meta.json"),
+            );
         }
 
         // 2. 预置「返场怀旧 / 常规 1~5费标准赛季」独立规则模板（应对国服限时返场赛季切换）
@@ -1223,10 +1295,23 @@ impl KnowledgeBase {
             }
         }
 
-        let opgg_decks: Vec<OpggMetaDeck> = fs::read_to_string(static_dir.join("opgg_meta.json"))
+        let mut opgg_raw_decks: Vec<OpggMetaDeck> = fs::read_to_string(static_dir.join("opgg_meta.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        for d in &mut opgg_raw_decks {
+            if d.source.trim().is_empty() {
+                d.source = "OP.GG".to_string();
+            }
+        }
+        let mut blitz_raw_decks: Vec<OpggMetaDeck> = fs::read_to_string(static_dir.join("blitz_meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        for d in &mut blitz_raw_decks {
+            d.source = "Blitz".to_string();
+        }
+        let opgg_decks = Self::merge_opgg_and_blitz_decks(&opgg_raw_decks, &blitz_raw_decks);
 
         let mut en_to_cn_champ = BTreeMap::new();
         for c in &champions {
@@ -1259,7 +1344,12 @@ impl KnowledgeBase {
                 && let Some(stem) = fname.split('.').next()
                 && !stem.is_empty()
             {
-                en_to_cn_item.insert(stem.to_lowercase(), it.name.clone());
+                let low = stem.to_lowercase();
+                let alnum: String = low.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                en_to_cn_item.insert(low, it.name.clone());
+                if !alnum.is_empty() {
+                    en_to_cn_item.entry(alnum).or_insert_with(|| it.name.clone());
+                }
             }
         }
 
@@ -1293,6 +1383,8 @@ impl KnowledgeBase {
             unit_econ_modifiers,
             trait_econ_modifiers,
             opgg_decks,
+            opgg_raw_decks,
+            blitz_raw_decks,
             icon_sigs,
             item_icon_sigs,
             champ_by_name,
@@ -1303,13 +1395,40 @@ impl KnowledgeBase {
         }
     }
 
+    /// 过滤非英雄类的羁绊召唤物或场景道具（如海之歌沙锤 DA_OceanSong19_Maracas / 训练假人 / 炮台等）
+    pub fn is_summon_or_prop_unit_key(en_key: &str) -> bool {
+        let low = en_key.to_lowercase();
+        [
+            "_maracas",
+            "dummy",
+            "targetdummy",
+            "golem",
+            "turret",
+            "tentacle",
+            "voidspawn",
+            "tibbers",
+            "daisy",
+            "hextechforge",
+        ]
+        .iter()
+        .any(|kw| low.contains(kw))
+    }
+
     pub fn translate_en_champion(&self, en_key: &str) -> String {
+        if Self::is_summon_or_prop_unit_key(en_key) {
+            return String::new();
+        }
         let low = en_key.to_lowercase();
         if let Some(cn) = self.en_to_cn_champ.get(&low) {
             return cn.clone();
         }
         let norm = normalize_en_champ_token(&low);
         if let Some(cn) = self.en_to_cn_champ.get(&norm) {
+            return cn.clone();
+        }
+        if let Some(camel_stem) = extract_primary_camel_stem(en_key)
+            && let Some(cn) = self.en_to_cn_champ.get(&camel_stem)
+        {
             return cn.clone();
         }
         // 通用皮肤后缀/赛季号剥离匹配（如 da_akali_truedamage19 -> 命中词干 akali，无需硬编码赛季皮肤名）
@@ -1323,10 +1442,154 @@ impl KnowledgeBase {
     }
 
     pub fn translate_en_item(&self, en_key: &str) -> String {
+        let low = en_key.trim().to_lowercase();
+        if let Some(cn) = self.en_to_cn_item.get(&low) {
+            return cn.clone();
+        }
+        let alnum: String = low.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         self.en_to_cn_item
-            .get(&en_key.to_lowercase())
+            .get(&alnum)
             .cloned()
             .unwrap_or_else(|| en_key.to_string())
+    }
+
+    /// OP.GG + Blitz 双擎智能同核融合器：
+    /// 1) 当两套阵容核心带装 C 位重合 >= 2（或主 C 相同且全队 Jaccard 重合度 >= 0.55）时，交叉认证合并为 `OP.GG+Blitz` 并补齐 Blitz 散件序/专属强化/慢D节奏；
+    /// 2) Blitz 独有的 35~40 套细分赌狗阵、英雄专属强化阵与冷门转职阵作为 `Blitz` 完整并入候选池！
+    pub fn merge_opgg_and_blitz_decks(
+        opgg_list: &[OpggMetaDeck],
+        blitz_list: &[OpggMetaDeck],
+    ) -> Vec<OpggMetaDeck> {
+        if blitz_list.is_empty() {
+            let mut only_opgg = opgg_list.to_vec();
+            for d in &mut only_opgg {
+                if d.source.trim().is_empty() {
+                    d.source = "OP.GG".to_string();
+                }
+            }
+            return only_opgg;
+        }
+        if opgg_list.is_empty() {
+            let mut only_blitz = blitz_list.to_vec();
+            for d in &mut only_blitz {
+                d.source = "Blitz".to_string();
+            }
+            return only_blitz;
+        }
+
+        let extract_sets = |dk: &OpggMetaDeck| -> (BTreeSet<String>, BTreeSet<String>) {
+            let all: BTreeSet<String> = dk.final_units.iter().map(|u| u.name.clone()).collect();
+            let cores: BTreeSet<String> = dk
+                .final_units
+                .iter()
+                .filter(|u| u.is_core || !u.items.is_empty())
+                .map(|u| u.name.clone())
+                .collect();
+            (all, cores)
+        };
+
+        let mut consumed_blitz: BTreeSet<usize> = BTreeSet::new();
+        let mut merged: Vec<OpggMetaDeck> = Vec::with_capacity(opgg_list.len() + blitz_list.len());
+
+        for odk in opgg_list {
+            let (o_all, o_cores) = extract_sets(odk);
+            let mut best_match: Option<(f32, usize)> = None;
+
+            for (b_idx, bdk) in blitz_list.iter().enumerate() {
+                if consumed_blitz.contains(&b_idx) {
+                    continue;
+                }
+                // 若 Blitz 阵容带有明确的英雄专属强化锚点而 OP.GG 常规阵未标专属强化，且慢D星级不同，避免把英雄专属赌狗阵误吞进常规速8阵
+                let blitz_is_hero_aug = bdk
+                    .anchor_augments
+                    .iter()
+                    .any(|a| !a.is_empty())
+                    && bdk.playstyle_tags.iter().any(|t| t.contains("慢D"));
+                let opgg_has_3star_low = odk.final_units.iter().any(|u| u.tier >= 3);
+                if blitz_is_hero_aug && !opgg_has_3star_low {
+                    continue;
+                }
+
+                let (b_all, b_cores) = extract_sets(bdk);
+                let union_cnt = o_all.union(&b_all).count().max(1);
+                let inter_cnt = o_all.intersection(&b_all).count();
+                let jaccard = inter_cnt as f32 / union_cnt as f32;
+                let core_inter = o_cores.intersection(&b_cores).count();
+
+                if (core_inter >= 2 && jaccard >= 0.45) || (core_inter >= 1 && jaccard >= 0.56) {
+                    let sim = jaccard + (core_inter as f32) * 0.18;
+                    if best_match.as_ref().is_none_or(|(bs, _)| sim > *bs) {
+                        best_match = Some((sim, b_idx));
+                    }
+                }
+            }
+
+            let mut item = odk.clone();
+            if let Some((_, b_idx)) = best_match {
+                consumed_blitz.insert(b_idx);
+                let bdk = &blitz_list[b_idx];
+                item.source = "OP.GG+Blitz".to_string();
+                let w_o = (item.total_matches.max(1000)) as f64;
+                let w_b = (bdk.total_matches.max(1000)) as f64;
+                let tot_w = w_o + w_b;
+                item.avg_placement = (((item.avg_placement as f64 * w_o + bdk.avg_placement as f64 * w_b) / tot_w) * 100.0).round() as f32 / 100.0;
+                item.win_rate_pct = (((item.win_rate_pct as f64 * w_o + bdk.win_rate_pct as f64 * w_b) / tot_w) * 10.0).round() as f32 / 10.0;
+                item.top4_rate_pct = (((item.top4_rate_pct as f64 * w_o + bdk.top4_rate_pct as f64 * w_b) / tot_w) * 10.0).round() as f32 / 10.0;
+                item.total_matches = item.total_matches.saturating_add(bdk.total_matches);
+                if item.early_units.is_empty() && !bdk.early_units.is_empty() {
+                    item.early_units = bdk.early_units.clone();
+                }
+                if !bdk.carousel_priority.is_empty() {
+                    item.carousel_priority = bdk.carousel_priority.clone();
+                }
+                if !bdk.anchor_augments.is_empty() {
+                    item.anchor_augments = bdk.anchor_augments.clone();
+                }
+                if !bdk.playstyle_tags.is_empty() {
+                    item.playstyle_tags = bdk.playstyle_tags.clone();
+                }
+                if !bdk.key_level_stages.is_empty() {
+                    item.key_level_stages = bdk.key_level_stages.clone();
+                }
+                if !bdk.play_condition_hint.is_empty() {
+                    item.play_condition_hint = bdk.play_condition_hint.clone();
+                }
+                if bdk.op_tier == "OP" {
+                    item.op_tier = "OP".to_string();
+                }
+            } else {
+                item.source = "OP.GG".to_string();
+            }
+            merged.push(item);
+        }
+
+        for (b_idx, bdk) in blitz_list.iter().enumerate() {
+            if !consumed_blitz.contains(&b_idx) {
+                let mut item = bdk.clone();
+                item.source = "Blitz".to_string();
+                merged.push(item);
+            }
+        }
+
+        let tier_rank = |t: &str| -> u8 {
+            match t.to_uppercase().as_str() {
+                "OP" | "S" => 0,
+                "T1" | "A" => 1,
+                "T2" | "B" => 2,
+                _ => 3,
+            }
+        };
+        merged.sort_by(|a, b| {
+            tier_rank(&a.op_tier)
+                .cmp(&tier_rank(&b.op_tier))
+                .then_with(|| {
+                    let a_dual = u8::from(a.source != "OP.GG+Blitz");
+                    let b_dual = u8::from(b.source != "OP.GG+Blitz");
+                    a_dual.cmp(&b_dual)
+                })
+                .then_with(|| a.avg_placement.total_cmp(&b.avg_placement))
+        });
+        merged
     }
 
     pub fn get_champion(&self, name: &str) -> Option<&ChampionData> {
@@ -1443,6 +1706,235 @@ impl KnowledgeBase {
             }
         }
         matched
+    }
+
+    /// 从 OCR 原始文本中鲁棒提取海克斯强化名称（按名称长度降序匹配防短名吞长名，并支持去标点模糊容错）
+    pub fn match_augments_from_ocr_text(&self, raw_text: &str) -> Vec<String> {
+        let trimmed = raw_text.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let compact_raw: String = trimmed
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '·' && *c != '•')
+            .collect();
+        if compact_raw.is_empty() {
+            return Vec::new();
+        }
+
+        // 按名字字符数降序排序，确保 "高级贷款+" / "投资策略 II" 优先于 "高级贷款" / "投资" 被完整命中
+        let mut sorted_augs: Vec<&AugmentData> = self.augments.iter().collect();
+        sorted_augs.sort_by(|a, b| b.name.chars().count().cmp(&a.name.chars().count()));
+
+        let mut matched: Vec<String> = Vec::new();
+        let mut masked = compact_raw.clone();
+        for aug in &sorted_augs {
+            let clean_name: String = aug.name.chars().filter(|c| !c.is_whitespace()).collect();
+            if clean_name.chars().count() < 2 {
+                continue;
+            }
+            if masked.contains(&clean_name) && !matched.contains(&aug.name) {
+                matched.push(aug.name.clone());
+                masked = masked.replacen(&clean_name, " ", 1);
+                if matched.len() >= 3 {
+                    return matched;
+                }
+            }
+        }
+
+        // 二次容错：忽略感叹号/罗马数字/加号或单字 OCR 漏识（针对单张卡片切片）
+        let strip_punct = |s: &str| -> String {
+            s.chars()
+                .filter(|c| {
+                    !c.is_whitespace()
+                        && !c.is_ascii_punctuation()
+                        && !matches!(*c, '！' | '：' | '，' | '。' | '【' | '】' | '（' | '）')
+                })
+                .collect()
+        };
+        let norm_raw = strip_punct(trimmed);
+        if norm_raw.chars().count() >= 2 && matched.is_empty() {
+            for aug in &sorted_augs {
+                let norm_aug = strip_punct(&aug.name);
+                let n_len = norm_aug.chars().count();
+                if n_len >= 3 && norm_raw.contains(&norm_aug) && !matched.contains(&aug.name) {
+                    matched.push(aug.name.clone());
+                    break;
+                }
+            }
+        }
+
+        matched
+    }
+
+    /// 从屏幕奇遇公告文本中自动匹配当前版本配置的经验/特殊奇遇
+    pub fn match_encounter_from_ocr_text(&self, raw_text: &str) -> Option<(String, String)> {
+        let clean: String = raw_text.chars().filter(|c| !c.is_whitespace()).collect();
+        if clean.chars().count() < 3 {
+            return None;
+        }
+        for enc in &self.season_rules.xp_rules.season_encounters {
+            let clean_name: String = enc.name.chars().filter(|c| !c.is_whitespace()).collect();
+            if (!clean_name.is_empty() && clean.contains(&clean_name))
+                || ((clean.contains("迦娜") || clean.contains("风女"))
+                    && (clean.contains("经验") || clean.contains("顺风") || clean.contains("奇遇")))
+            {
+                return Some((enc.id.clone(), enc.name.clone()));
+            }
+        }
+        None
+    }
+
+    /// 零硬编码解析任意海克斯强化的战术分类及物/法属性倾向：`返回 (分类, 原始数据, 偏法系, 偏物理)`
+    pub fn classify_augment_semantics(
+        &self,
+        aug_name: &str,
+    ) -> (AugmentTacticalCategory, Option<&AugmentData>, bool, bool) {
+        let trimmed = aug_name.trim();
+        let strip = |s: &str| -> String {
+            s.chars()
+                .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation() && *c != '！')
+                .collect()
+        };
+        let norm_q = strip(trimmed);
+        let aug_opt = self
+            .augments
+            .iter()
+            .find(|a| a.name == trimmed)
+            .or_else(|| {
+                self.augments
+                    .iter()
+                    .find(|a| !norm_q.is_empty() && strip(&a.name) == norm_q)
+            });
+
+        let desc = aug_opt.map(|a| a.desc.as_str()).unwrap_or("");
+        let full_txt = format!("{trimmed} {desc}");
+
+        let mentions_ap = full_txt.contains("法术强度") || full_txt.contains("法力值");
+        let mentions_ad = full_txt.contains("攻击力") || full_txt.contains("护甲穿透");
+        let is_magic_only = mentions_ap && !mentions_ad && !full_txt.contains("攻击速度");
+        let is_phys_only = mentions_ad && !mentions_ap;
+
+        // 1. 识别羁绊纹章 / 之徽 / 之冕 / 羁绊天梯
+        if trimmed.contains("羁绊天梯") || trimmed.contains("羁绊追踪") || trimmed.contains("灵活摇摆") {
+            return (
+                AugmentTacticalCategory::TraitEmblem("多羁绊纹章".into()),
+                aug_opt,
+                is_magic_only,
+                is_phys_only,
+            );
+        }
+        for tr in &self.traits {
+            if !tr.name.is_empty()
+                && (trimmed.contains(&format!("{}之徽", tr.name))
+                    || trimmed.contains(&format!("{}之冕", tr.name))
+                    || trimmed.contains(&format!("{}之魂", tr.name))
+                    || desc.contains(&format!("【{}纹章】", tr.name)))
+            {
+                return (
+                    AugmentTacticalCategory::TraitEmblem(tr.name.clone()),
+                    aug_opt,
+                    is_magic_only,
+                    is_phys_only,
+                );
+            }
+        }
+
+        // 2. 识别英雄专属强化（描述中点名强化某个特定低/中费英雄，如 "你最强大的那个【贾克斯】" 或名称为 "<英雄>专属强化"）
+        if let Some(hero_stem) = trimmed.strip_suffix("专属强化")
+            && self.get_champion(hero_stem).is_some()
+        {
+            return (
+                AugmentTacticalCategory::HeroSpecific(hero_stem.to_string()),
+                aug_opt,
+                is_magic_only,
+                is_phys_only,
+            );
+        }
+        for ch in &self.champions {
+            let bracketed = format!("【{}】", ch.name);
+            if desc.contains(&bracketed)
+                && (desc.contains("你最强大的")
+                    || desc.contains("强化你的")
+                    || (desc.contains("获得1个") && desc.contains("技能")))
+            {
+                return (
+                    AugmentTacticalCategory::HeroSpecific(ch.name.clone()),
+                    aug_opt,
+                    is_magic_only,
+                    is_phys_only,
+                );
+            }
+        }
+
+        // 3. 识别经验加速类
+        if !self
+            .match_augment_xp_modifiers(&[trimmed.to_string()])
+            .is_empty()
+            || desc.contains("经验值")
+        {
+            return (
+                AugmentTacticalCategory::FastLevelXp,
+                aug_opt,
+                is_magic_only,
+                is_phys_only,
+            );
+        }
+
+        // 4. 识别免费刷新 / 低费赌狗类
+        let econ_mods = self.match_augment_econ_modifiers(&[trimmed.to_string()]);
+        if econ_mods.iter().any(|m| m.free_rerolls_per_round > 0)
+            || desc.contains("免费刷新")
+            || desc.contains("商店刷新")
+            || ((desc.contains("1费") || desc.contains("2费")) && !desc.contains("5费"))
+        {
+            return (
+                AugmentTacticalCategory::RerollTempo,
+                aug_opt,
+                is_magic_only,
+                is_phys_only,
+            );
+        }
+
+        // 5. 识别纯经济复利 / 爆金币类
+        if !econ_mods.is_empty()
+            || ((desc.contains("利息") || desc.contains("金币"))
+                && !desc.contains("伤害")
+                && !desc.contains("生命值")
+                && !desc.contains("护盾")
+                && !desc.contains("神器"))
+        {
+            return (
+                AugmentTacticalCategory::PureEconomy,
+                aug_opt,
+                is_magic_only,
+                is_phys_only,
+            );
+        }
+
+        // 6. 识别装备 / 神器 / 光明装补强类
+        if desc.contains("基础装备")
+            || desc.contains("成装")
+            || desc.contains("光明武器")
+            || desc.contains("神器")
+            || desc.contains("锻造器")
+            || desc.contains("窃贼手套")
+        {
+            return (
+                AugmentTacticalCategory::ItemArtifact,
+                aug_opt,
+                is_magic_only,
+                is_phys_only,
+            );
+        }
+
+        // 7. 默认归为即时战力类
+        (
+            AugmentTacticalCategory::CombatPower,
+            aug_opt,
+            is_magic_only,
+            is_phys_only,
+        )
     }
 
     /// 合并弈子原生羁绊与本局动态随机名单羁绊（如【合奏】每局随机赋予的 5~6 名成员）
@@ -2513,6 +3005,12 @@ impl KnowledgeBase {
             early_units,
             middle_units,
             final_units,
+            source: "动态推演".to_string(),
+            carousel_priority: Vec::new(),
+            anchor_augments: Vec::new(),
+            playstyle_tags: Vec::new(),
+            key_level_stages: BTreeMap::new(),
+            play_condition_hint: String::new(),
         })
     }
 
@@ -3531,11 +4029,15 @@ fn normalize_en_champ_token(raw: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphabetic()).collect()
 }
 
-/// 从带皮肤/流派驼峰后缀的官方 ID（如 "DA_AkaliKDA19" / "TFT19_EzrealHeartsteel"）中提取英雄主干英文词（"akali" / "ezreal"）
+/// 从带皮肤/流派驼峰后缀的官方 ID（如 "DA_AkaliKDA19" / "DA_Akali_TrueDamage19" / "DA_Seraphine19_Indie"）中提取英雄主干英文词（"akali" / "seraphine"）
 fn extract_primary_camel_stem(raw_case: &str) -> Option<String> {
-    let body = raw_case
-        .rsplit('_')
-        .find(|seg| seg.chars().any(|c| c.is_ascii_alphabetic()))?;
+    let body = raw_case.split('_').find(|seg| {
+        let low = seg.to_ascii_lowercase();
+        !low.is_empty()
+            && low != "da"
+            && !low.starts_with("tft")
+            && seg.chars().any(|c| c.is_ascii_alphabetic())
+    })?;
     let mut word = String::new();
     for ch in body.chars() {
         if !ch.is_ascii_alphabetic() {

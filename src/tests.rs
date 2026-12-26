@@ -1692,19 +1692,34 @@ fn test_player_damage_formula_dynamic_tolerance_lives_and_emergency_mode() {
         "野怪回合不扣玩家血，应允许暂保当前 30G 整十档吃最后一轮利息"
     );
 
-    // 4. 验证屏幕 hp_history 实测单轮从 54HP -> 39HP (-15HP) 时自动反推 8 只满入并触发后台哨兵警报
-    let mut bleed_board = BoardState::default();
-    bleed_board.stage = "4-3".into();
-    bleed_board.level = 7;
-    bleed_board.gold = 50;
-    bleed_board.hp = 39;
-    bleed_board.record_stage_hp("4-2", 54);
-    bleed_board.record_stage_hp("4-3", 39);
+    // 4. 验证消除“输球掉血即报警”噪音：单轮从 88HP -> 70HP (-18HP) 或 54HP -> 39HP (仍有 ~3 波容错) 时绝不再乱弹报警，
+    //    仅当真正跌入 ≤2.2 波容错生死线（如 4-3 仅余 22HP）时才标记紧急生存状态
+    let mut normal_loss_board = BoardState::default();
+    normal_loss_board.stage = "3-3".into();
+    normal_loss_board.level = 6;
+    normal_loss_board.gold = 40;
+    normal_loss_board.hp = 70;
+    normal_loss_board.record_stage_hp("3-2", 88);
+    normal_loss_board.record_stage_hp("3-3", 70);
     let mut sentinel = TacticalSentinel::default();
-    sentinel.hp_at_last_plan = 54;
+    sentinel.hp_at_last_plan = 88;
+    assert!(
+        sentinel
+            .evaluate_triggers(&kb, &normal_loss_board, &MatchmakingTracker::default(), &[])
+            .is_none(),
+        "普通输球掉 18 血但血量健康(70HP)时绝不允许弹出任何掉血警报！"
+    );
+
+    let mut critical_board = BoardState::default();
+    critical_board.stage = "4-3".into();
+    critical_board.level = 7;
+    critical_board.gold = 50;
+    critical_board.hp = 22;
+    critical_board.record_stage_hp("4-2", 37);
+    critical_board.record_stage_hp("4-3", 22);
     let alert = sentinel
-        .evaluate_triggers(&kb, &bleed_board, &MatchmakingTracker::default(), &[])
-        .expect("单轮被 8 只棋子满入 -15HP 应立即拉响生存警报");
+        .evaluate_triggers(&kb, &critical_board, &MatchmakingTracker::default(), &[])
+        .expect("跌入 ≤2.2 波容错紧急锁血线(22HP)时应标记紧急生存状态");
     assert_eq!(alert.kind, PivotTriggerKind::LowHpSurvivalLine);
 }
 
@@ -2539,6 +2554,350 @@ fn test_auto_encounter_under_card_purchase_winloss_econ_quality_gate_and_augment
     let mut ov_h = OverlayHarness(ui_app);
     let out = ov_ctx.frame(&mut ov_target, &mut ov_h);
     assert!(out.drawn);
+}
+
+#[test]
+fn test_pi_minimal_agent_zero_hardcoding_power_scorer_and_video_replay() {
+    use crate::app::TftHarnessApp;
+    use crate::combat_sim::CombatSimulator;
+    use crate::pi_agent::{
+        MatchSession, PiAgentTrigger, PiToolContext, execute_pi_tool,
+        ingest_user_chat_into_board, parse_llm_text_into_decision, pi_tool_schemas,
+        synthesize_local_pi_decision,
+    };
+    use crate::self_learner::{CalibratedPowerWeights, SelfLearner};
+    use crate::state::{BoardCellZone, UnitInstance};
+    use crate::video_replay::VideoReplayHarness;
+    use crate::vision::{parse_stage_str, resolve_self_hp_from_sidebar};
+    use cpui::{App, Context, Offscreen, Theme, Ui};
+    use image::{DynamicImage, Rgba, RgbaImage};
+
+    struct OverlayHarness(TftHarnessApp);
+    impl App for OverlayHarness {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.render_overlay_for_test(ui);
+        }
+    }
+
+    let dir = project_dir();
+    let kb = KnowledgeBase::load_season(&dir, "2026.S19");
+
+    // 1. 阶段号 WinRT 中文 OCR 容错（汉字 '一' U+4E00、字母近似与空格）与右侧血量栏本人突出框定位验证
+    assert_eq!(parse_stage_str("阶段 2一3"), Some("2-3".to_string()));
+    assert_eq!(parse_stage_str("Z一3"), Some("2-3".to_string()));
+    assert_eq!(parse_stage_str("3 - 2"), Some("3-2".to_string()));
+    assert_eq!(parse_stage_str("4 1"), Some("4-1".to_string()));
+    assert_eq!(parse_stage_str("一-4"), Some("1-4".to_string()));
+
+    // 合成右侧 8 人血量栏：第 1 行 (y=18) 榜首 98HP 左侧暗色；第 4 行 (y=95) 玩家本人 74HP 向左突出金色亮框
+    let mut sidebar_img = RgbaImage::from_pixel(100, 220, Rgba([16, 20, 30, 255]));
+    for y in 86..104 {
+        for x in 0..24 {
+            sidebar_img.put_pixel(x, y, Rgba([245, 198, 72, 255]));
+        }
+    }
+    let ocr_rows = vec![
+        (18.0f32, "河蟹A 98".to_string()),
+        (55.0f32, "河蟹B 86".to_string()),
+        (95.0f32, "我方玩家 74".to_string()),
+        (140.0f32, "河蟹D 60".to_string()),
+    ];
+    let self_hp =
+        resolve_self_hp_from_sidebar(&sidebar_img, &ocr_rows, Some(98), 78, "3-1", "3-2");
+    assert_eq!(
+        self_hp,
+        Some(74),
+        "右侧血量栏必须精准提取向左突出高亮框的玩家自身血量(74)，绝不误读榜首(98)"
+    );
+
+    // 2. 验证消除 OP.GG 1 费多三星赌狗阵幸存者偏差(2.39均名)霸榜：
+    // 2-3 场上摆了 3 真实伤害 + 2 护卫（0 张贾克斯/艾希，无赌狗强化），Top1 必须是真实伤害而非护卫贾克斯！
+    let mut board_2_3 = BoardState::default();
+    board_2_3.stage = "2-3".into();
+    board_2_3.level = 5;
+    board_2_3.gold = 18;
+    board_2_3.hp = 94;
+    board_2_3.active_traits.insert("真实伤害".into(), 3);
+    board_2_3.active_traits.insert("护卫".into(), 2);
+    let bundle_2_3 = HarnessEngine::build_instant_bundle(
+        &kb,
+        &board_2_3,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    let top1_name = &bundle_2_3.meta_report.top_recommendations[0].deck.name_cn;
+    assert!(
+        top1_name.contains("真实伤害"),
+        "2-3 场上 3 真实伤害 + 2 护卫且 0 张贾克斯时，Top1 必须顺应真实主羁绊推荐真实伤害而非幸存者偏差赌狗阵！实际: {top1_name}"
+    );
+
+    // 3. 零硬编码客观战力评分器单调性 & 胜负样本在线梯度自校准验证
+    let def_w = CalibratedPowerWeights::default();
+    let sample_front = kb
+        .champions
+        .iter()
+        .find(|c| c.cost == 4 && c.range <= 2)
+        .unwrap()
+        .name
+        .clone();
+    let sample_back = kb
+        .champions
+        .iter()
+        .find(|c| c.cost == 4 && c.range >= 3)
+        .unwrap()
+        .name
+        .clone();
+
+    let u_weak = vec![
+        UnitInstance::new(&sample_front, 1, BoardCellZone::FrontCenter),
+        UnitInstance::new(&sample_back, 1, BoardCellZone::BackCenter),
+    ];
+    let u_mid = vec![
+        UnitInstance::new(&sample_front, 2, BoardCellZone::FrontCenter),
+        UnitInstance::new(&sample_back, 2, BoardCellZone::BackCenter),
+    ];
+    let mut u_strong = u_mid.clone();
+    u_strong[0].items = vec!["狂徒铠甲".into(), "石像鬼石板甲".into()];
+    u_strong[1].items = vec!["无尽之刃".into(), "最后的轻语".into()];
+
+    let s_weak =
+        CombatSimulator::score_board_power(&kb, &u_weak, &BTreeMap::new(), &[], None, 4, &def_w);
+    let s_mid =
+        CombatSimulator::score_board_power(&kb, &u_mid, &BTreeMap::new(), &[], None, 4, &def_w);
+    let s_strong = CombatSimulator::score_board_power(
+        &kb,
+        &u_strong,
+        &board_2_3.active_traits,
+        &[],
+        None,
+        5,
+        &def_w,
+    );
+    assert!(
+        s_strong.total_score > s_mid.total_score && s_mid.total_score > s_weak.total_score,
+        "客观战力评分必须严格满足单调性: 带装2★({:.1}) > 白板2★({:.1}) > 白板1★({:.1})",
+        s_strong.total_score,
+        s_mid.total_score,
+        s_weak.total_score
+    );
+
+    // 验证右侧开 8 人血量栏导致 ally_units 为空时，score_ally_board 依然能从已购卡+羁绊+装备席算出准确战力
+    let ally_fallback_p = CombatSimulator::score_ally_board(&kb, &board_2_3, &def_w);
+    assert!(
+        ally_fallback_p.total_score >= 15.0,
+        "右侧开血量栏时我方战力分不能为 0: {:.1}",
+        ally_fallback_p.total_score
+    );
+
+    // 临时沙盒校准权重持久化验证
+    let tmp_learn_dir = std::env::temp_dir().join("tft_harness_pi_power_cal_test");
+    let _ = fs::remove_dir_all(&tmp_learn_dir);
+    fs::create_dir_all(tmp_learn_dir.join("data/seasons/2026.S19/static")).unwrap();
+    let mut learner = SelfLearner::load_for_season(&tmp_learn_dir, "2026.S19");
+    for _ in 0..4 {
+        learner.calibrate_from_combat_outcome(&tmp_learn_dir, &s_strong, &s_weak, true, 0);
+    }
+    assert_eq!(learner.power_weights().samples_calibrated, 4);
+    assert!(learner.power_weights().win_pred_accuracy >= 99.0);
+    assert!(
+        tmp_learn_dir
+            .join("data/seasons/2026.S19/static/power_weights.json")
+            .exists(),
+        "在线梯度校准后必须持久化赛季 power_weights.json"
+    );
+
+    // 4. Pi 极简 Agent 4 个零硬编码工具 + 自然语言提取动态羁绊/高费解锁 + 8级同装4费过渡 + 卖散牌凑整十利息
+    assert_eq!(pi_tool_schemas().len(), 4);
+
+    let mut high_board = BoardState::default();
+    high_board.stage = "4-1".into();
+    high_board.level = 8;
+    high_board.gold = 28; // 差 2G 凑 30G 整十利息
+    high_board.hp = 64;
+    high_board.item_bench = vec!["无尽之刃".into(), "最后的轻语".into()];
+    // 放一张与目标体系无关的 2 费非核心散牌在备战席用于测试凑整十卖牌提示
+    if let Some(filler_2c) = kb.champions.iter().find(|c| c.cost == 2) {
+        high_board.bench_units.push(filler_2c.name.clone());
+    }
+
+    // 动态从当前赛季配置取首个动态随机羁绊名与高费解锁卡名（测试代码本身也保持跨赛季数据驱动！）
+    if let Some((dyn_name, _)) = kb.season_rules.dynamic_roster_traits.iter().next() {
+        let sample_members: Vec<String> = kb
+            .champions
+            .iter()
+            .filter(|c| c.cost <= 3)
+            .take(4)
+            .map(|c| c.name.clone())
+            .collect();
+        let chat_msg = format!(
+            "这把本局{}是 {}",
+            dyn_name,
+            sample_members.join(" ")
+        );
+        let notes = ingest_user_chat_into_board(&kb, &mut high_board, &chat_msg);
+        assert!(!notes.is_empty());
+        assert!(
+            high_board
+                .match_dynamic_traits
+                .get(dyn_name)
+                .is_some_and(|m| m.len() >= 4),
+            "自然语言对话输入动态羁绊成员后必须自动写入 match_dynamic_traits"
+        );
+    }
+    if let Some((unlock_hero, _)) = kb.season_rules.seven_cost_unlocks.iter().next() {
+        let notes = ingest_user_chat_into_board(
+            &kb,
+            &mut high_board,
+            &format!("我开局想解锁{unlock_hero}"),
+        );
+        assert!(!notes.is_empty());
+        assert_eq!(
+            high_board.base_intent.target_carry.as_deref(),
+            Some(unlock_hero.as_str())
+        );
+    }
+
+    let mut tracker = MatchmakingTracker::default();
+    let mut opp_cnts = BTreeMap::new();
+    opp_cnts.insert(sample_front.clone(), 3);
+    opp_cnts.insert(sample_back.clone(), 3);
+    tracker.upsert_opponent_observation(&kb, Some("强敌河蟹"), "4-1", &u_strong, &opp_cnts, true);
+    assert!(
+        tracker.observed_opponent_power_stats().is_some(),
+        "看过对手后必须自动生成对手客观战力分排名统计"
+    );
+
+    let high_bundle = HarnessEngine::build_instant_bundle(
+        &kb,
+        &high_board,
+        &ScoutLedger::default(),
+        &tracker,
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    let pw = learner.power_weights();
+    let tool_ctx = PiToolContext {
+        kb: &kb,
+        board: &high_board,
+        ledger: &ScoutLedger::default(),
+        matchmaking: &tracker,
+        meta_report: &high_bundle.meta_report,
+        power_weights: &pw,
+    };
+
+    for (tname, targs) in [
+        ("eval_power_and_econ", "{}"),
+        ("query_meta_comps", "{}"),
+        ("query_season_data", r#"{"keywords":[]}"#),
+        ("solve_trait_graph", r#"{"target_level":9,"min_non_unique_traits":9}"#),
+    ] {
+        let out_json = execute_pi_tool(&tool_ctx, tname, targs);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&out_json).expect("Pi 原子工具必须输出合法 JSON");
+        assert!(parsed.get("error").is_none());
+    }
+
+    let dec = synthesize_local_pi_decision(&tool_ctx, &PiAgentTrigger::NewRound("4-1".into()), &[]);
+    assert!(
+        dec.line_direction.contains("4费") && dec.line_direction.contains("稳血"),
+        "冲高费目标在 Lv.8 战力不足时，【方向】必须推荐同装备系 4 费打工核心过渡防暴毙: {}",
+        dec.line_direction
+    );
+    assert!(
+        dec.line_sell.contains("30G"),
+        "28G 且备战席有 2 费非核心散牌时，【卖牌】必须精确提示卖散牌凑 30G 整十利息: {}",
+        dec.line_sell
+    );
+
+    // 验证 LLM 输出 4 行格式解析器
+    let parsed_dec = parse_llm_text_into_decision(
+        &dec,
+        "【答复】先用四费物理卡锁血\n【方向】8级用同装4费过渡\n【留/买】顺手留低费桥梁\n【卖牌】卖杂牌凑30G\n【节奏】下探30G搜二星稳血再上9",
+    );
+    assert_eq!(parsed_dec.chat_reply.as_deref(), Some("先用四费物理卡锁血"));
+    assert_eq!(parsed_dec.line_tempo, "下探30G搜二星稳血再上9");
+
+    // 5. 跨赛季零硬编码隔离校验：切换到怀旧赛季 Revival.Standard 时绝不出现 S19 专有动态羁绊名
+    let rev_kb = KnowledgeBase::load_season(&dir, "Revival.Standard");
+    let rev_board = BoardState::default();
+    let rev_bundle = HarnessEngine::build_instant_bundle(
+        &rev_kb,
+        &rev_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    let rev_ctx = PiToolContext {
+        kb: &rev_kb,
+        board: &rev_board,
+        ledger: &ScoutLedger::default(),
+        matchmaking: &MatchmakingTracker::default(),
+        meta_report: &rev_bundle.meta_report,
+        power_weights: &def_w,
+    };
+    let rev_graph = execute_pi_tool(&rev_ctx, "solve_trait_graph", "{}");
+    assert!(
+        !rev_graph.contains("合奏") && !rev_graph.contains("史密奇"),
+        "怀旧赛季下通用图论工具绝不能出现 S19 硬编码残留: {rev_graph}"
+    );
+
+    // 6. MatchSession 本局会话超 12 条自动折叠压缩验证
+    let mut sess = MatchSession::new("2026.S19");
+    for idx in 1..=8 {
+        sess.append_turn(
+            &tmp_learn_dir,
+            &format!("2-{idx}"),
+            &format!("[玩家对话] 回合 {idx} 状态"),
+            "【方向】主玩过渡\n【节奏】卡50G拉人口",
+            Some("现在怎么走"),
+            Some("卡息拉级"),
+        );
+    }
+    assert!(
+        sess.entries.len() <= 12,
+        "会话记录超过 12 条时必须自动折叠压缩早期历史防窗口膨胀，实际: {}",
+        sess.entries.len()
+    );
+    assert!(sess.entries[0].content.contains("早期回合压缩摘要"));
+
+    // 7. VideoReplayHarness 帧序列离线回放管道 & 极简悬浮窗 Alt+Q 即发即退焦点测试
+    let blank_frames = vec![
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(1280, 720, Rgba([20, 28, 44, 255]))),
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(1280, 720, Rgba([24, 34, 52, 255]))),
+    ];
+    let replay_rep =
+        VideoReplayHarness::replay_images_and_learn(&tmp_learn_dir, &kb, &mut learner, &blank_frames);
+    assert_eq!(replay_rep.total_frames_scanned, 2);
+
+    let mut app = TftHarnessApp::new(dir);
+    assert!(
+        app.capture_running
+            .load(std::sync::atomic::Ordering::Relaxed),
+        "应用启动后必须默认开启后台静默监控"
+    );
+    app.overlay_locked = true;
+    app.open_floating_question_box();
+    assert!(app.question_box_open && !app.overlay_locked);
+    app.submit_question_and_restore_lock("当前该卖哪张卡吃利息？".into());
+    assert!(
+        !app.question_box_open
+            && app.overlay_locked
+            && app.restore_overlay_click_through_pending,
+        "Alt+Q 对话提交瞬间必须自动收起输入框、恢复穿透锁并置位焦点归还标志，绝不吞游戏 D/F 键！"
+    );
+
+    let mut ov_target = Offscreen::new(448.0, 320.0, 1.5).expect("应创建极简瘦身悬浮窗离屏画布");
+    let mut ov_ctx = Context::new(Theme::dark());
+    let mut ov_h = OverlayHarness(app);
+    assert!(ov_ctx.frame(&mut ov_target, &mut ov_h).drawn);
+
+    let _ = fs::remove_dir_all(&tmp_learn_dir);
 }
 
 #[test]

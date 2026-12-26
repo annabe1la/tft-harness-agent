@@ -1798,23 +1798,67 @@ impl MetaAdvisor {
                 let (item_score, craftable_bis, matched_existing_items, _has_emblem) =
                     Self::evaluate_deck_item_synergy(kb, dk, &deck_trait_counts, &avail_items);
 
-                // 维度 3：左侧真实已激活羁绊 + 已选海克斯强化 / Blitz 绑定专属海克斯定向协同分
+                // 维度 3：左侧真实已激活羁绊（严格区分 3+ 人主体系大羁绊 vs 2 人通用前排挂件） + 已选海克斯强化定向协同分
                 let mut trait_aug_score = 0.0f32;
                 let mut hit_anchor_aug: Option<String> = None;
+                let board_has_major_trait = board.active_traits.values().any(|&c| c >= 3);
+                let deck_primary_trait = deck_trait_counts
+                    .iter()
+                    .max_by_key(|(_, c)| *c)
+                    .map(|(t, c)| (t.as_str(), *c));
+
                 for (act_tr, &act_cnt) in &board.active_traits {
                     if let Some(&dk_cnt) = deck_trait_counts.get(act_tr)
                         && dk_cnt >= 2
                     {
-                        trait_aug_score += (act_cnt.min(dk_cnt) as f32) * 8.5;
+                        let matched_tier = act_cnt.min(dk_cnt) as f32;
+                        if act_cnt >= 3 && dk_cnt >= 3 {
+                            // 玩家场上已开出 3+ 人核心主体系羁绊：顺势锚定，并奖励后续向高阶主羁绊纵向深化
+                            let vertical_growth =
+                                (dk_cnt.min(6).saturating_sub(act_cnt) as f32) * 6.0;
+                            trait_aug_score += matched_tier * 19.5 + vertical_growth;
+                        } else if dk_cnt >= 4 && act_cnt >= 2 {
+                            // 大体系羁绊前期 2 人起步过渡
+                            trait_aug_score += matched_tier * 8.0;
+                        } else {
+                            // 仅 2 人通用副羁绊挂件（如 2 护卫 / 2 格斗 / 2 秘术）
+                            trait_aug_score += matched_tier * 5.5;
+                        }
                     }
                 }
-                for aug_name in &board.active_augments {
-                    let aug_desc = kb
-                        .augments
+                // 若玩家场上已经明确开出了某个 3+ 人主羁绊，而该候选阵容的第一大主羁绊在玩家场上为 0 人，扣减主轴偏离分
+                if board_has_major_trait
+                    && let Some((prim_tr, prim_cnt)) = deck_primary_trait
+                    && prim_cnt >= 3
+                    && board.active_traits.get(prim_tr).copied().unwrap_or(0) == 0
+                {
+                    trait_aug_score -= 14.0;
+                }
+                // 动态随机名单羁绊（零硬编码：由 board.match_dynamic_traits 驱动）成员重合加分
+                for roster in board.match_dynamic_traits.values() {
+                    let dyn_hits = dk
+                        .final_units
                         .iter()
-                        .find(|a| &a.name == aug_name)
-                        .map(|a| a.desc.as_str())
-                        .unwrap_or("");
+                        .filter(|u| roster.contains(&u.name))
+                        .count();
+                    if dyn_hits >= 2 {
+                        trait_aug_score += (dyn_hits as f32) * 6.5;
+                    }
+                }
+                let mut has_reroll_friendly_aug = false;
+                for aug_name in &board.active_augments {
+                    let aug_opt = kb.augments.iter().find(|a| &a.name == aug_name);
+                    let aug_desc = aug_opt.map(|a| a.desc.as_str()).unwrap_or("");
+                    if aug_name.contains("DD")
+                        || aug_name.contains("刷新")
+                        || aug_name.contains("棱彩门票")
+                        || aug_name.contains("英雄福袋")
+                        || aug_desc.contains("免费刷新")
+                        || aug_desc.contains("1费")
+                        || aug_desc.contains("2费")
+                    {
+                        has_reroll_friendly_aug = true;
+                    }
                     // 优先检查是否精确命中 Blitz 阵容绑定的核心/英雄专属强化
                     for anc in &dk.anchor_augments {
                         let hero_stem = anc.trim_end_matches("专属强化");
@@ -1857,14 +1901,53 @@ impl MetaAdvisor {
                         }
                     }
                 }
-                // 防误导护栏：若该 Blitz 阵容强依赖英雄专属强化，但 2-1 过后我方并未拿到该专属强化，主动降权防止无强化硬赌
+                // 防误导护栏 1：若该阵容强依赖英雄专属强化，但我方并未拿到且当前三选一也未弹出，全程降权防止无强化硬赌
                 let requires_hero_aug = dk.anchor_augments.iter().any(|a| a.contains("专属强化"))
                     || dk.name_cn.contains("专属强化]");
-                if requires_hero_aug && hit_anchor_aug.is_none() && board.stage.as_str() >= "2-2" {
-                    trait_aug_score -= 34.0;
+                if requires_hero_aug && hit_anchor_aug.is_none() {
+                    trait_aug_score -= 38.0;
                 }
 
-                // 维度 4：玩家手动锁定 / 3-2 自动拍板硬锁锚定 + 双擎共识与版本强度 - 同行争抢惩罚
+                // 防误导护栏 2：消除 OP.GG 1~3 费多三星赌狗阵吃鸡幸存者偏差（如 2.39/3.05 均名的 3~4 三星赌狗阵）霸榜
+                let mid_low_three_stars: Vec<&str> = dk
+                    .final_units
+                    .iter()
+                    .filter(|u| {
+                        u.tier >= 3
+                            && kb.get_champion(&u.name).is_some_and(|c| c.cost <= 3)
+                    })
+                    .map(|u| u.name.as_str())
+                    .collect();
+                let explicit_low_reroll = dk
+                    .playstyle_tags
+                    .iter()
+                    .any(|t| t.contains("5级慢D") || t.contains("6级慢D") || t.contains("7级慢D"));
+                let has_geared_high_cost_carry = dk.final_units.iter().any(|u| {
+                    u.items.len() >= 2 && kb.get_champion(&u.name).is_some_and(|c| c.cost >= 4)
+                });
+                let is_multi_three_star_reroll = mid_low_three_stars.len() >= 2;
+                let is_low_cost_reroll_deck = is_multi_three_star_reroll
+                    || explicit_low_reroll
+                    || (!has_geared_high_cost_carry
+                        && dk.final_units.iter().any(|u| {
+                            (u.is_core || u.items.len() >= 2)
+                                && u.tier >= 3
+                                && kb.get_champion(&u.name).is_some_and(|c| c.cost <= 2)
+                        }));
+                if is_low_cost_reroll_deck && hit_anchor_aug.is_none() && !has_reroll_friendly_aug {
+                    let has_natural_low_copies = dk.final_units.iter().any(|u| {
+                        (u.is_core || u.tier >= 3)
+                            && kb.get_champion(&u.name).is_some_and(|c| c.cost <= 3)
+                            && (owned_copies.get(&u.name).copied().unwrap_or(0)
+                                + shop_multiset.get(u.name.as_str()).copied().unwrap_or(0))
+                                >= 2
+                    });
+                    if !has_natural_low_copies {
+                        trait_aug_score -= 26.0;
+                    }
+                }
+
+                // 维度 4：玩家手动锁定 / 3-2 自动拍板硬锁锚定 + 归一化静态榜单平局决胜分(0~6分) - 同行争抢惩罚
                 let mut intent_bonus = 0.0f32;
                 if intent.committed_deck_id.as_ref().is_some_and(|cid| cid == &dk.id) {
                     intent_bonus += 240.0;
@@ -1881,10 +1964,19 @@ impl MetaAdvisor {
                     }
                 }
 
-                let dual_consensus_bonus = if dk.source == "OP.GG+Blitz" { 5.5 } else { 0.0 };
-                let tier_bonus = if dk.op_tier == "OP" { 6.0 } else { 3.5 };
-                let stat_score =
-                    ((4.6 - dk.avg_placement).max(0.0) * 9.5) + tier_bonus + dual_consensus_bonus;
+                let normalized_placement = if is_multi_three_star_reroll {
+                    dk.avg_placement.max(3.80)
+                } else if is_low_cost_reroll_deck {
+                    dk.avg_placement.max(3.45)
+                } else {
+                    dk.avg_placement.max(3.15)
+                };
+                let dual_consensus_bonus = if dk.source == "OP.GG+Blitz" { 1.2 } else { 0.0 };
+                let tier_bonus = if dk.op_tier == "OP" { 1.2 } else { 0.5 };
+                let stat_score = (((4.6 - normalized_placement).clamp(0.0, 1.5) * 2.4)
+                    + tier_bonus
+                    + dual_consensus_bonus)
+                    .min(6.0);
                 let learned_adj = learned_offsets.get(&dk.id).copied().unwrap_or(0.0);
 
                 let raw_physical_fit =

@@ -2647,6 +2647,7 @@ impl KnowledgeBase {
         Some((holder, bis_items, ranged_carry, main_tank))
     }
 
+    #[allow(dead_code)]
     pub fn build_fact_context(&self, champ_names: &[String], trait_names: &[String]) -> String {
         let mut out = format!(
             "【本地预存知识库】大版本: {} · {} (补丁 {})\n",

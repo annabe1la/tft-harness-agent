@@ -63,6 +63,7 @@ impl TacticalSentinel {
     }
 
     /// 每次静默抓帧或状态更新时运行（纯本地毫秒级判定，0 Token）
+    #[allow(dead_code)]
     pub fn evaluate_triggers(
         &mut self,
         kb: &KnowledgeBase,
@@ -167,39 +168,29 @@ impl TacticalSentinel {
             }
         }
 
-        // 5. 动态容错与惨败血入紧急警报（结合阶段基础扣血 + 敌方剩余存活棋子数推算的真实容错波数）
+        // 5. 动态容错生死线检查（彻底废除旧版“累计掉18血即报警”的噪音误报，仅在真正跌入 ≤2.2 波容错紧急锁血线时标记内部状态）
         let survival = CombatSimulator::evaluate_survival_tolerance(kb, board, None);
-        let hp_drop = self.hp_at_last_plan - board.hp;
-        let heavy_single_hit = survival
-            .last_measured_loss
-            .is_some_and(|(loss_hp, surv)| loss_hp >= 13 || surv >= 7);
-        if survival.tier.is_emergency_or_worse() || heavy_single_hit || hp_drop >= 18 {
+        if survival.tier.is_emergency_or_worse() {
             let tier_tag = match survival.tier {
                 SurvivalUrgencyTier::LastStandAllIn => "allin",
-                SurvivalUrgencyTier::Emergency => "emerg",
-                _ => "bleed",
+                _ => "emerg",
             };
-            let key = format!("survival:{tier_tag}:{}:{}", board.stage.chars().next().unwrap_or('4'), board.hp / 10);
+            let key = format!("survival:{tier_tag}:{}", board.stage.chars().next().unwrap_or('4'));
             if self.fired_keys.insert(key) {
                 let title = if survival.tier == SurvivalUrgencyTier::LastStandAllIn {
                     format!(
                         "🔥 绝境生死模式 · 仅{}HP (满入-{}HP即直接出局！)",
                         board.hp, survival.max_wipeout_dmg
                     )
-                } else if survival.tier == SurvivalUrgencyTier::Emergency {
+                } else {
                     format!(
                         "🚨 紧急锁血模式 · 仅余~{:.1}波容错 (现{}HP)",
                         survival.expected_tolerance_lives, board.hp
                     )
-                } else {
-                    format!(
-                        "🟡 惨败失血警报 · 现{}HP (容错缩至~{:.1}波)",
-                        board.hp, survival.expected_tolerance_lives
-                    )
                 };
                 let detail = survival.emergency_directive.unwrap_or_else(|| {
                     format!(
-                        "{} · 原定慢存 50G 计划风险极高，请立即破息提质量换怪减伤！",
+                        "{} · 请立即破息提质量换怪减伤！",
                         survival.formula_breakdown
                     )
                 });

@@ -1,9 +1,39 @@
-use crate::combat_sim::CombatMatchupReport;
+use crate::combat_sim::{BoardPowerScore, CombatMatchupReport};
 use crate::state::BoardState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+
+/// 零硬编码赛季战力评分自校准权重（物理初值全为 1.0，支持从实战/视频回放胜负差中通过逻辑斯谛梯度在线收敛）
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct CalibratedPowerWeights {
+    pub ehp_weight: f32,
+    pub dps_weight: f32,
+    pub two_star_mult: f32,
+    pub three_star_mult: f32,
+    pub item_mult: f32,
+    pub trait_tier_mult: f32,
+    #[serde(default)]
+    pub samples_calibrated: u32,
+    #[serde(default)]
+    pub win_pred_accuracy: f32,
+}
+
+impl Default for CalibratedPowerWeights {
+    fn default() -> Self {
+        Self {
+            ehp_weight: 1.0,
+            dps_weight: 1.0,
+            two_star_mult: 1.0,
+            three_star_mult: 1.0,
+            item_mult: 1.0,
+            trait_tier_mult: 1.0,
+            samples_calibrated: 0,
+            win_pred_accuracy: 0.0,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnSnapshot {
@@ -25,6 +55,8 @@ pub struct PersistentLearningStore {
     pub deck_weight_offsets: BTreeMap<String, f32>,
     pub learned_lessons: Vec<String>,
     pub last_evolution_log: String,
+    #[serde(default)]
+    pub power_weights: CalibratedPowerWeights,
 }
 
 pub struct SelfLearner {
@@ -43,11 +75,16 @@ impl SelfLearner {
     pub fn load_for_season(base_dir: &Path, season_id: &str) -> Self {
         let p = Self::store_path(base_dir, season_id);
         let fallback_p = base_dir.join("data").join("static").join("self_learning_state.json");
-        let store: PersistentLearningStore = fs::read_to_string(&p)
+        let mut store: PersistentLearningStore = fs::read_to_string(&p)
             .or_else(|_| fs::read_to_string(&fallback_p))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        if let Ok(pw_raw) = fs::read_to_string(Self::weights_path(base_dir, season_id))
+            && let Ok(pw) = serde_json::from_str::<CalibratedPowerWeights>(&pw_raw)
+        {
+            store.power_weights = pw;
+        }
         Self {
             store,
             season_id: season_id.to_string(),
@@ -65,12 +102,84 @@ impl SelfLearner {
         }
     }
 
+    fn weights_path(base_dir: &Path, season_id: &str) -> std::path::PathBuf {
+        let season_static = base_dir.join("data").join("seasons").join(season_id).join("static");
+        if season_static.exists() {
+            season_static.join("power_weights.json")
+        } else {
+            base_dir.join("data").join("static").join("power_weights.json")
+        }
+    }
+
     fn save_store(&self, base_dir: &Path) {
         let p = Self::store_path(base_dir, &self.season_id);
         if let Some(parent) = p.parent() {
             let _ = fs::create_dir_all(parent);
         }
         let _ = fs::write(&p, serde_json::to_string_pretty(&self.store).unwrap_or_default());
+        let wp = Self::weights_path(base_dir, &self.season_id);
+        if let Some(parent) = wp.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(
+            &wp,
+            serde_json::to_string_pretty(&self.store.power_weights).unwrap_or_default(),
+        );
+    }
+
+    pub fn power_weights(&self) -> CalibratedPowerWeights {
+        self.store.power_weights
+    }
+
+    /// 零硬编码 Bradley-Terry / 逻辑斯谛梯度在线校准：
+    /// 利用实战或对局视频回放中每场战斗「战前敌我客观战力拆解 vs 战后真实掉血胜负」自动微调当前赛季战力权重
+    pub fn calibrate_from_combat_outcome(
+        &mut self,
+        base_dir: &Path,
+        ally: &BoardPowerScore,
+        enemy: &BoardPowerScore,
+        actual_won: bool,
+        hp_delta: i32,
+    ) -> f32 {
+        let score_diff = ally.total_score - enemy.total_score;
+        let pred_win = 1.0 / (1.0 + (-score_diff / 22.0).exp());
+        let target = if actual_won || hp_delta >= 0 { 1.0f32 } else { 0.0f32 };
+        let err = target - pred_win;
+        let pred_correct = (pred_win >= 0.5) == (target >= 0.5);
+
+        let scale = ally.total_score.max(enemy.total_score).max(20.0);
+        let severity = 1.0 + ((hp_delta.abs() as f32) / 15.0).min(1.0);
+        let lr = 0.045 * severity;
+
+        let pw = &mut self.store.power_weights;
+        pw.ehp_weight = (pw.ehp_weight + lr * err * ((ally.ehp_component - enemy.ehp_component) / scale))
+            .clamp(0.55, 1.95);
+        pw.dps_weight = (pw.dps_weight + lr * err * ((ally.dps_component - enemy.dps_component) / scale))
+            .clamp(0.55, 1.95);
+        pw.item_mult = (pw.item_mult + lr * err * ((ally.item_power - enemy.item_power) / scale))
+            .clamp(0.55, 1.95);
+        pw.trait_tier_mult = (pw.trait_tier_mult
+            + lr * err * ((ally.trait_power - enemy.trait_power) / scale))
+            .clamp(0.55, 1.95);
+        pw.two_star_mult = (pw.two_star_mult
+            + lr * 0.8 * err * (ally.two_star_ratio - enemy.two_star_ratio))
+            .clamp(0.55, 1.95);
+        pw.three_star_mult = (pw.three_star_mult
+            + lr * 0.9 * err * (ally.three_star_ratio - enemy.three_star_ratio))
+            .clamp(0.55, 2.20);
+
+        let prev_n = pw.samples_calibrated;
+        pw.samples_calibrated = prev_n.saturating_add(1);
+        let hit_val = if pred_correct { 100.0 } else { 0.0 };
+        pw.win_pred_accuracy = if prev_n == 0 {
+            hit_val
+        } else {
+            let alpha = (1.0 / (pw.samples_calibrated.min(50) as f32)).max(0.04);
+            ((pw.win_pred_accuracy * (1.0 - alpha) + hit_val * alpha) * 10.0).round() / 10.0
+        };
+
+        self.save_store(base_dir);
+        pred_win
     }
 
     /// 记录本局观测到的关键对手行为模式（如分段流行 4-1 激进抢池、高频换位抓角），在跨局进化时写入策略卡
@@ -116,7 +225,7 @@ impl SelfLearner {
                     )
                 } else if prev.enemy_had_diver {
                     format!(
-                        "实战偏差复盘({}→{}, ΔHP {}): 遭遇切后排刺客体系发生高胜率翻车，见阿卡丽/洛/派克必须沉底包夹或换边放诱饵",
+                        "实战偏差复盘({}→{}, ΔHP {}): 遭遇切后排突进体系发生高胜率翻车，见切后排单位必须沉底包夹或换边放诱饵",
                         prev.stage, board.stage, delta_hp
                     )
                 } else if prev.gold >= 50 {

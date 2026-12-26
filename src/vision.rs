@@ -22,8 +22,8 @@ impl NormRect {
     }
 }
 
-/// 顶部阶段号区域（已拓宽以兼容常规回合、选秀、野怪与奇遇图标位移）
-pub const ROI_STAGE: NormRect = NormRect(0.320, 0.003, 0.515, 0.062);
+/// 顶部阶段号区域（已拓宽以全面覆盖常规回合、选秀、野怪与奇遇图标偏移）
+pub const ROI_STAGE: NormRect = NormRect(0.280, 0.002, 0.540, 0.072);
 pub const ROI_OPPONENT_BANNER: NormRect = NormRect(0.515, 0.004, 0.690, 0.058);
 pub const ROI_GOLD: NormRect = NormRect(0.435, 0.868, 0.525, 0.928);
 /// 金币栏右侧连胜(暖红橙火焰)/连败(冷蓝冰心)徽章区域
@@ -31,9 +31,9 @@ pub const ROI_STREAK: NormRect = NormRect(0.524, 0.868, 0.578, 0.928);
 pub const ROI_LEVEL: NormRect = NormRect(0.134, 0.868, 0.220, 0.928);
 pub const ROI_XP_PROGRESS: NormRect = NormRect(0.132, 0.920, 0.228, 0.968);
 pub const ROI_HP: NormRect = NormRect(0.908, 0.162, 0.994, 0.232);
-pub const ROI_PLAYER_SIDEBAR: NormRect = NormRect(0.892, 0.160, 0.995, 0.820);
-/// 左侧官方局内真实激活羁绊栏（100% 真实反映场上已登场棋子羁绊构成，零假阳性）
-pub const ROI_TRAITS: NormRect = NormRect(0.003, 0.165, 0.134, 0.775);
+pub const ROI_PLAYER_SIDEBAR: NormRect = NormRect(0.875, 0.155, 0.995, 0.825);
+/// 左侧官方局内真实激活羁绊文字栏（起始 X 右移至 0.032 避开左侧装备图标架花色遮挡干扰）
+pub const ROI_TRAITS: NormRect = NormRect(0.032, 0.165, 0.146, 0.775);
 pub const ROI_GAME_OVER_CENTER: NormRect = NormRect(0.300, 0.360, 0.700, 0.720);
 pub const ROI_SHOP_SLOTS: [NormRect; 5] = [
     NormRect(0.248, 0.926, 0.352, 0.992),
@@ -265,15 +265,65 @@ impl VisionPipeline {
         max_lum < 12.0 && (sum_lum / n) < 3.5
     }
 
-    /// 按当前配置执行【游戏内容窗口捕获 (WGC 优先 + 窗口区域显示器硬件裁剪兜底)】或【全屏屏幕捕获】
+    /// 按当前配置执行【游戏内容窗口捕获 (Win32 RiotWindowClass + GetClientRect 零权限 1 像素精准裁切优先)】或【全屏屏幕捕获】
     pub fn capture_by_config(cfg: &CaptureConfig) -> Result<CapturedFrameInfo, String> {
         let t0 = Instant::now();
+        let kw = if cfg.window_keyword.trim().is_empty() {
+            "TFT"
+        } else {
+            cfg.window_keyword.trim()
+        };
+
+        // 0. Windows 平台最高优通道：使用零权限 Win32 GetClassNameW("RiotWindowClass") + GetClientRect + ClientToScreen
+        //    完全不触发受腾讯 ACE 保护的 OpenProcess，且在任意系统 DPI 及窗口/屏幕捕获模式下均能 1 像素零偏差切出无标题栏纯净客户区！
+        #[cfg(target_os = "windows")]
+        if let Some((cx, cy, cw, ch, win_label)) = query_win32_tft_client_screen_rect(kw)
+            && let Ok(monitors) = xcap::Monitor::all()
+        {
+            let center_x = cx + (cw as i32) / 2;
+            let center_y = cy + (ch as i32) / 2;
+            let target_mon = monitors
+                .iter()
+                .find(|m| {
+                    let mx = m.x().unwrap_or(0);
+                    let my = m.y().unwrap_or(0);
+                    let mw = m.width().unwrap_or(0) as i32;
+                    let mh = m.height().unwrap_or(0) as i32;
+                    center_x >= mx && center_x < mx + mw && center_y >= my && center_y < my + mh
+                })
+                .or_else(|| monitors.first());
+
+            if let Some(mon) = target_mon
+                && let Ok(mon_rgba) = mon.capture_image()
+            {
+                let mx = mon.x().unwrap_or(0);
+                let my = mon.y().unwrap_or(0);
+                let (mw, mh) = mon_rgba.dimensions();
+                let x0 = (cx - mx).max(0) as u32;
+                let y0 = (cy - my).max(0) as u32;
+                if x0 < mw && y0 < mh {
+                    let crop_w = cw.min(mw - x0).max(1);
+                    let crop_h = ch.min(mh - y0).max(1);
+                    if crop_w >= 480 && crop_h >= 270 {
+                        let client_img =
+                            DynamicImage::ImageRgba8(mon_rgba).crop_imm(x0, y0, crop_w, crop_h);
+                        let black = Self::is_rgba_black_frame(&client_img.to_rgba8());
+                        if !black {
+                            return Ok(CapturedFrameInfo {
+                                image: client_img,
+                                source_label: format!(
+                                    "Win32精准客户区: {win_label} ({crop_w}×{crop_h})"
+                                ),
+                                capture_ms: t0.elapsed().as_millis(),
+                                is_black_frame: false,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         if cfg.source_type != "screen" {
-            let kw = if cfg.window_keyword.trim().is_empty() {
-                "TFT"
-            } else {
-                cfg.window_keyword.trim()
-            };
             let windows = xcap::Window::all().map_err(|e| format!("枚举系统窗口失败: {e}"))?;
             let self_pid = std::process::id();
 
@@ -814,39 +864,81 @@ impl VisionPipeline {
             let target_h = if slot_idx == 0 { 72u32 } else { 64u32 };
             let max_scale = if slot_idx == 0 { 4.2f32 } else { 3.6f32 };
             let scale = (target_h as f32 / ch as f32).clamp(1.2, max_scale);
-            let target_w = ((cw as f32 * scale).round() as u32).clamp(24, atlas_w - 32);
+            let max_w = if slot_idx == 0 { 252u32 } else { atlas_w - 32 };
+            let target_w = ((cw as f32 * scale).round() as u32).clamp(24, max_w);
             let scaled = crop
-                .resize_exact(target_w, target_h, image::imageops::FilterType::CatmullRom)
+                .resize_exact(target_w, target_h, image::imageops::FilterType::Triangle)
                 .to_rgba8();
 
             let y_offset = (slot_idx as u32) * ATLAS_SLOT_STRIDE + 12;
             let x_offset = 16u32;
-            for y in 0..target_h {
-                for x in 0..target_w {
-                    let mut px = *scaled.get_pixel(x, y);
-                    // 对槽位 0（顶部阶段号）实施更强的亮白数字提亮与暗底压制，消除半透明背景干扰
-                    let lum = (px[0] as u32 * 3 + px[1] as u32 * 4 + px[2] as u32) / 8;
-                    if slot_idx == 0 {
-                        if lum >= 125 {
-                            px[0] = px[0].saturating_add(45);
-                            px[1] = px[1].saturating_add(45);
-                            px[2] = px[2].saturating_add(45);
-                        } else {
-                            px[0] /= 3;
-                            px[1] /= 3;
-                            px[2] /= 3;
-                        }
-                    } else if lum >= 135 {
-                        px[0] = px[0].saturating_add(28);
-                        px[1] = px[1].saturating_add(28);
-                        px[2] = px[2].saturating_add(28);
-                    } else if lum <= 75 {
-                        px[0] /= 2;
-                        px[1] /= 2;
-                        px[2] /= 2;
+
+            if slot_idx == 0 {
+                // 槽位 0（顶部阶段号）：计算自适应亮度分布，左半放平滑高对比图，右半并排放留白边框白底黑字反相图（同一次 OCR 双保险！）
+                let mut min_lum = 255u32;
+                let mut max_lum = 0u32;
+                let mut sum_lum = 0u64;
+                for p in scaled.pixels() {
+                    let l = (p[0] as u32 * 3 + p[1] as u32 * 4 + p[2] as u32) / 8;
+                    min_lum = min_lum.min(l);
+                    max_lum = max_lum.max(l);
+                    sum_lum += l as u64;
+                }
+                let avg_lum = (sum_lum / (target_w as u64 * target_h as u64).max(1)) as u32;
+                let span = (max_lum.saturating_sub(min_lum)).max(24) as f32;
+                let pivot = ((avg_lum + max_lum) / 2).max(avg_lum + 10) as f32;
+
+                // 右侧白底静音背景板（带 6px 白色留白框，显著提升 WinRT 中文 OCR 对短数字串识别率）
+                let inv_x0 = 288u32;
+                for by in y_offset.saturating_sub(6)..(y_offset + target_h + 6).min(atlas_h) {
+                    for bx in inv_x0.saturating_sub(6)..(inv_x0 + target_w + 6).min(atlas_w) {
+                        atlas.put_pixel(bx, by, Rgba([246, 248, 252, 255]));
                     }
-                    px[3] = 255;
-                    atlas.put_pixel(x_offset + x, y_offset + y, px);
+                }
+
+                for y in 0..target_h {
+                    for x in 0..target_w {
+                        let raw_px = *scaled.get_pixel(x, y);
+                        let lum = (raw_px[0] as u32 * 3 + raw_px[1] as u32 * 4 + raw_px[2] as u32) / 8;
+                        // 左半：平滑线性对比拉伸（保留字体边缘抗锯齿灰阶，避免硬二值化锯齿）
+                        let norm = ((lum as f32 - min_lum as f32) / span).clamp(0.0, 1.0);
+                        let smooth = (norm.powf(1.35) * 255.0).round().clamp(8.0, 255.0) as u8;
+                        atlas.put_pixel(
+                            x_offset + x,
+                            y_offset + y,
+                            Rgba([smooth, smooth, smooth, 255]),
+                        );
+
+                        // 右半：自适应白底黑字平滑反相（字越亮 -> 越接近深墨黑 15；背景越暗 -> 越接近纯白 248）
+                        let fg_strength = ((lum as f32 - (pivot - span * 0.22)) / (span * 0.45))
+                            .clamp(0.0, 1.0);
+                        let ink = (248.0 - fg_strength * 232.0).round().clamp(14.0, 248.0) as u8;
+                        if inv_x0 + x < atlas_w {
+                            atlas.put_pixel(
+                                inv_x0 + x,
+                                y_offset + y,
+                                Rgba([ink, ink, ink, 255]),
+                            );
+                        }
+                    }
+                }
+            } else {
+                for y in 0..target_h {
+                    for x in 0..target_w {
+                        let mut px = *scaled.get_pixel(x, y);
+                        let lum = (px[0] as u32 * 3 + px[1] as u32 * 4 + px[2] as u32) / 8;
+                        if lum >= 135 {
+                            px[0] = px[0].saturating_add(28);
+                            px[1] = px[1].saturating_add(28);
+                            px[2] = px[2].saturating_add(28);
+                        } else if lum <= 75 {
+                            px[0] /= 2;
+                            px[1] /= 2;
+                            px[2] /= 2;
+                        }
+                        px[3] = 255;
+                        atlas.put_pixel(x_offset + x, y_offset + y, px);
+                    }
                 }
             }
         }
@@ -1020,10 +1112,33 @@ impl VisionPipeline {
         } else if board.level != prev_level && board.level < kb.max_level() {
             board.xp_to_next_level_gold = kb.level_xp_threshold(board.level + 1);
         }
-        if let Some(hp) = parsed_hp {
+        // 右侧玩家列表：扫描整列 OCR 行坐标，优先按「向左突出高亮行」定位玩家本人真实血量，彻底避免名次下降后误读第 1 名 100 血！
+        let sidebar_crop = ROI_PLAYER_SIDEBAR.crop(img);
+        let sidebar_rgba = sidebar_crop.to_rgba8();
+        let sidebar_ocr_lines = os_native_ocr_lines(base_dir, &sidebar_rgba);
+        let resolved_self_hp = resolve_self_hp_from_sidebar(
+            &sidebar_rgba,
+            &sidebar_ocr_lines,
+            parsed_hp,
+            prev_hp,
+            &prev_stage,
+            &board.stage,
+        );
+        if let Some(hp) = resolved_self_hp {
             board.hp = hp;
         }
         board.record_current_stage_hp();
+
+        let sidebar_raw_joined = sidebar_ocr_lines
+            .iter()
+            .map(|(_, t)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let sidebar_players = if sidebar_raw_joined.is_empty() {
+            Vec::new()
+        } else {
+            parse_sidebar_players(&sidebar_raw_joined, board.hp)
+        };
 
         // 双通道连胜/连败追踪 + 跨回合实测超额打钱速率感知：
         if prev_stage != "1-1" && board.stage != prev_stage {
@@ -1076,11 +1191,6 @@ impl VisionPipeline {
                 format!("❄️{}连败", board.streak_count.abs())
             });
         }
-
-        // 右侧玩家列表：提取大厅存活对手及各自剩余生命值
-        let sidebar_players = Self::ocr_crop(base_dir, &ROI_PLAYER_SIDEBAR.crop(img))
-            .map(|raw| parse_sidebar_players(&raw, board.hp))
-            .unwrap_or_default();
 
         // 0-Token 商店消费买牌增量追踪：若同阶段内金币减少且商店比上一帧恰好少了几张卡且费用吻合，自动记入我方已购牌账本！
         if board.stage == prev_stage
@@ -1849,10 +1959,14 @@ fn map_ocr_stage_digit(c: char) -> Option<u8> {
     match c {
         '1'..='8' => Some((c as u8) - b'0'),
         '１'..='８' => Some((c as u32 - '０' as u32) as u8),
-        'I' | 'l' | '|' | '丨' | '!' => Some(1),
-        'Z' | 'z' => Some(2),
-        'S' | 's' => Some(5),
-        'B' => Some(8),
+        'I' | 'l' | '|' | '丨' | '!' | '一' => Some(1),
+        'Z' | 'z' | '二' => Some(2),
+        '三' => Some(3),
+        '四' => Some(4),
+        'S' | 's' | '五' => Some(5),
+        '六' => Some(6),
+        '七' => Some(7),
+        'B' | '八' => Some(8),
         _ => None,
     }
 }
@@ -1865,39 +1979,239 @@ fn is_valid_tft_stage(major: u8, minor: u8) -> bool {
     }
 }
 
-fn parse_stage_str(s: &str) -> Option<String> {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() < 3 {
+fn is_stage_separator_char(c: char) -> bool {
+    // 特别包含简体中文汉字 '一' (U+4E00)：Windows zh-Hans 中文 OCR 极易把 "2-3" 中间的短横杠识别为 "2一3"！
+    matches!(
+        c,
+        '-' | '—' | '–' | '－' | '−' | 'ｰ' | '~' | '_' | '·' | '•' | ':' | '.' | '/' | '一'
+    )
+}
+
+pub(crate) fn parse_stage_str(s: &str) -> Option<String> {
+    // 预处理：压缩分隔符两侧可能出现的零散空格（如 "2 - 3" 或 "2 一 3" -> "2-3" / "2一3"）
+    let raw_chars: Vec<char> = s.chars().collect();
+    let mut compact: Vec<char> = Vec::with_capacity(raw_chars.len());
+    let mut idx = 0;
+    while idx < raw_chars.len() {
+        if raw_chars[idx] == ' '
+            && ((!compact.is_empty() && is_stage_separator_char(*compact.last().unwrap()))
+                || (idx + 1 < raw_chars.len() && is_stage_separator_char(raw_chars[idx + 1])))
+        {
+            idx += 1;
+            continue;
+        }
+        compact.push(raw_chars[idx]);
+        idx += 1;
+    }
+
+    if compact.len() < 3 {
         return None;
     }
-    // 第一轮：匹配显式连字符/分隔符（半角/全角减号、破折号、波浪号、下划线、中点、冒号、点）
-    for i in 0..chars.len().saturating_sub(2) {
-        let sep = chars[i + 1];
-        let is_sep = matches!(
-            sep,
-            '-' | '—' | '–' | '－' | '~' | '_' | '·' | '•' | ':' | '.' | '/'
-        );
-        if is_sep
-            && let (Some(maj), Some(min)) = (map_ocr_stage_digit(chars[i]), map_ocr_stage_digit(chars[i + 2]))
+    // 第一轮：匹配显式连字符/分隔符（含汉字 '一'，如 "2一3" -> "2-3"，"一-2" -> "1-2"）
+    for i in 0..compact.len().saturating_sub(2) {
+        let sep = compact[i + 1];
+        if is_stage_separator_char(sep)
+            && let (Some(maj), Some(min)) = (
+                map_ocr_stage_digit(compact[i]),
+                map_ocr_stage_digit(compact[i + 2]),
+            )
             && is_valid_tft_stage(maj, min)
-            && (i == 0 || !chars[i - 1].is_ascii_digit())
-            && (i + 3 >= chars.len() || !chars[i + 3].is_ascii_digit())
+            && (i == 0 || !compact[i - 1].is_ascii_digit())
+            && (i + 3 >= compact.len() || !compact[i + 3].is_ascii_digit())
         {
             return Some(format!("{maj}-{min}"));
         }
     }
     // 第二轮兜底：OCR 漏掉细短横线读成单空格（如 "3 2" 或 "4 1"）
-    for i in 0..chars.len().saturating_sub(2) {
-        if chars[i + 1] == ' '
-            && let (Some(maj), Some(min)) = (map_ocr_stage_digit(chars[i]), map_ocr_stage_digit(chars[i + 2]))
+    for i in 0..raw_chars.len().saturating_sub(2) {
+        if raw_chars[i + 1] == ' '
+            && let (Some(maj), Some(min)) = (
+                map_ocr_stage_digit(raw_chars[i]),
+                map_ocr_stage_digit(raw_chars[i + 2]),
+            )
             && is_valid_tft_stage(maj, min)
-            && (i == 0 || !chars[i - 1].is_ascii_alphanumeric())
-            && (i + 3 >= chars.len() || !chars[i + 3].is_ascii_alphanumeric())
+            && (i == 0 || !raw_chars[i - 1].is_ascii_alphanumeric())
+            && (i + 3 >= raw_chars.len() || !raw_chars[i + 3].is_ascii_alphanumeric())
         {
             return Some(format!("{maj}-{min}"));
         }
     }
     None
+}
+
+/// 从右侧 8 人血量侧边栏中精准识别玩家本人真实血量：
+/// 利用云顶 UI 中「玩家本人血量条向左突出且带高亮边框」的几何特征，并结合同局生命值连续性过滤榜首 100 血误读。
+pub(crate) fn resolve_self_hp_from_sidebar(
+    sidebar_rgba: &RgbaImage,
+    ocr_lines: &[(f32, String)],
+    fallback_top_hp: Option<i32>,
+    prev_hp: i32,
+    prev_stage: &str,
+    cur_stage: &str,
+) -> Option<i32> {
+    let is_new_game = prev_stage == "1-1"
+        || cur_stage == "1-1"
+        || cur_stage == "1-2"
+        || (prev_stage.starts_with(['3', '4', '5', '6']) && cur_stage.starts_with(['1', '2']));
+    let max_plausible_hp = if is_new_game || prev_hp <= 0 || prev_hp >= 100 {
+        100
+    } else {
+        // 同局内除个别回血强化(+2~3HP)外血量单调不增，绝不可能从 76 突然跳回榜首的 100！
+        (prev_hp + 6).min(100)
+    };
+
+    let (sw, sh) = sidebar_rgba.dimensions();
+    if sw >= 24 && sh >= 80 && !ocr_lines.is_empty() {
+        let mut candidates: Vec<(f32, i32)> = Vec::new();
+        // 扫描每行 OCR 文本对应的左侧 0..24% 突出区亮度与色彩活跃度（非本人行左侧为棋盘暗背景，本人高亮行向左伸出）
+        let probe_w = (sw * 24 / 100).max(4);
+        for (cy, txt) in ocr_lines {
+            let Some(hp) = parse_first_int(txt).filter(|&v| (1..=100).contains(&v)) else {
+                continue;
+            };
+            if hp > max_plausible_hp {
+                continue;
+            }
+            let y0 = (*cy as i32 - 10).max(0) as u32;
+            let y1 = (*cy as i32 + 10).clamp(1, sh as i32) as u32;
+            let mut bright_score = 0.0f32;
+            let mut samples = 0.0f32;
+            for y in y0..y1 {
+                for x in 0..probe_w {
+                    let p = sidebar_rgba.get_pixel(x, y);
+                    let lum = 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+                    let sat = (p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])) as f32;
+                    if lum >= 135.0 || (lum >= 95.0 && sat >= 55.0) {
+                        bright_score += 1.0 + sat * 0.01;
+                    }
+                    samples += 1.0;
+                }
+            }
+            let protrusion_density = bright_score / samples.max(1.0);
+            // 综合左侧突出高亮密度与同局血量邻近连续性
+            let continuity_bonus = if !is_new_game && prev_hp < 100 {
+                let diff = (prev_hp - hp).abs();
+                if diff <= 18 {
+                    0.18 - (diff as f32 * 0.006)
+                } else {
+                    -0.12
+                }
+            } else {
+                0.0
+            };
+            candidates.push((protrusion_density + continuity_bonus, hp));
+        }
+        if let Some((_, best_hp)) = candidates
+            .into_iter()
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+        {
+            return Some(best_hp);
+        }
+    }
+
+    fallback_top_hp.filter(|&h| h <= max_plausible_hp)
+}
+
+/// Windows 原生零权限局内客户区坐标探测（不调用受腾讯 ACE 限制的 OpenProcess，直锁 RiotWindowClass + GetClientRect）
+#[cfg(target_os = "windows")]
+fn query_win32_tft_client_screen_rect(keyword: &str) -> Option<(i32, i32, u32, u32, String)> {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetClientRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+
+    struct SearchCtx {
+        self_pid: u32,
+        keyword: String,
+        best: Option<(u32, i32, i32, u32, u32, String)>,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            let ctx = &mut *(lparam.0 as *mut SearchCtx);
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return TRUE;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == ctx.self_pid {
+                return TRUE;
+            }
+
+            let mut cls_buf = [0u16; 128];
+            let cls_len = GetClassNameW(hwnd, &mut cls_buf) as usize;
+            let cls_name = String::from_utf16_lossy(&cls_buf[..cls_len]);
+            let cls_low = cls_name.to_lowercase();
+
+            // 严格排除 LOL 大厅客户端 (LeagueClientUx.exe 的窗口类名为 RCLIENT / CEFCLIENT)
+            if cls_low.contains("rclient") || cls_low.contains("cefclient") {
+                return TRUE;
+            }
+
+            let title_len = GetWindowTextLengthW(hwnd);
+            let title = if title_len > 0 {
+                let mut t_buf = vec![0u16; (title_len + 1) as usize];
+                let n = GetWindowTextW(hwnd, &mut t_buf) as usize;
+                String::from_utf16_lossy(&t_buf[..n]).trim().to_string()
+            } else {
+                String::new()
+            };
+
+            // RiotWindowClass 是云顶之弈/英雄联盟局内 DX11 渲染窗口唯一原生类名，直接赋予 120 最高权重！
+            let score = if cls_name == "RiotWindowClass" {
+                120
+            } else {
+                VisionPipeline::score_game_window_match(&title, &cls_name, &ctx.keyword)
+            };
+            if score == 0 {
+                return TRUE;
+            }
+
+            let mut crect = RECT::default();
+            if GetClientRect(hwnd, &mut crect).is_err() {
+                return TRUE;
+            }
+            let cw = (crect.right - crect.left).max(0) as u32;
+            let ch = (crect.bottom - crect.top).max(0) as u32;
+            if cw < 640 || ch < 360 {
+                return TRUE;
+            }
+
+            let mut tl = POINT {
+                x: crect.left,
+                y: crect.top,
+            };
+            if !ClientToScreen(hwnd, &mut tl).as_bool() {
+                return TRUE;
+            }
+
+            let label = if !title.is_empty() {
+                format!("{title} [{cls_name}]")
+            } else {
+                cls_name
+            };
+            let area = cw as u64 * ch as u64;
+            let replace = ctx.best.as_ref().is_none_or(|b| {
+                score > b.0 || (score == b.0 && area > (b.3 as u64 * b.4 as u64))
+            });
+            if replace {
+                ctx.best = Some((score, tl.x, tl.y, cw, ch, label));
+            }
+            TRUE
+        }
+    }
+
+    let mut ctx = SearchCtx {
+        self_pid: std::process::id(),
+        keyword: keyword.to_string(),
+        best: None,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut SearchCtx as isize));
+    }
+    ctx.best.map(|(_, x, y, w, h, lbl)| (x, y, w, h, lbl))
 }
 
 fn parse_first_int(s: &str) -> Option<i32> {

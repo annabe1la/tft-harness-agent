@@ -151,7 +151,8 @@ impl HarnessEngine {
         }
     }
 
-    /// 生成供 SSE 流式实时助手使用的超低延迟提示词（首字 ~0.8s，3秒播完，不再因严格 JSON 解析失败而吞掉回复！）
+    /// 生成供 SSE 流式实时助手使用的超低延迟提示词（兼容基准测试）
+    #[allow(dead_code)]
     pub fn build_realtime_stream_prompts(
         base_dir: &Path,
         kb: &KnowledgeBase,
@@ -337,6 +338,7 @@ impl HarnessEngine {
     }
 
     /// 当用户尚未填写 API Key 时，为实时参谋回复舱生成清晰的本地确定性 3 行即时解答
+    #[allow(dead_code)]
     pub fn format_instant_local_reply(
         board: &BoardState,
         bundle: &FullAnalysisBundle,
@@ -389,6 +391,7 @@ impl HarnessEngine {
         }
     }
 
+    #[allow(dead_code)]
     pub fn build_pre_guardrails(
         board: &BoardState,
         report: Option<&ThreeStarReport>,
@@ -461,6 +464,7 @@ impl HarnessEngine {
         rules
     }
 
+    #[allow(dead_code)]
     fn load_matching_skills(harness_dir: &Path, active_season_id: &str, active_traits: &[String]) -> String {
         let skills_dir = harness_dir.join("skills");
         let Ok(entries) = fs::read_dir(skills_dir) else {

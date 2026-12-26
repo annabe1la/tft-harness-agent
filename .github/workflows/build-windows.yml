@@ -42,7 +42,7 @@ jobs:
           Copy-Item -Recurse "data" "$pkg/data"
           Copy-Item -Recurse "harness" "$pkg/harness"
           # Ensure zero runtime cache or mock artifacts exist in clean distribution
-          Get-ChildItem -Path "$pkg/data" -Recurse -Include "self_learning_state.json","auto_patch_diff.json" -ErrorAction SilentlyContinue | Remove-Item -Force
+          Get-ChildItem -Path "$pkg/data" -Recurse -Include "self_learning_state.json","auto_patch_diff.json","session_current.jsonl","power_weights.json" -ErrorAction SilentlyContinue | Remove-Item -Force
           Remove-Item -Recurse -Force "$pkg/data/bin" -ErrorAction SilentlyContinue
           Remove-Item -Force "$pkg/harness/skills/auto_self_learned.md" -ErrorAction SilentlyContinue
           Compress-Archive -Path "$pkg" -DestinationPath "tft-harness-agent-windows-x64.zip" -Force
@@ -60,12 +60,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v0.9.4-win64"
+          $tag = "v0.9.5-win64"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
           } else {
             gh release create $tag "tft-harness-agent-windows-x64.zip" `
-              --title "TFT Harness² v0.9.4 (OP.GG+Blitz双擎融合 · 胜负×经济升级时刻表 · 锁血停手标尺 · 海克斯三选一参谋 · Win无框与高DPI悬浮窗重构)" `
-              --notes "1. OP.GG + Blitz.gg 双擎智能阵容融合：实网接入 Blitz 铂金+ 全量样本池并与 OP.GG 同核合并认证，补齐英雄专属强化阵、选秀散件优先级与慢D/速8节奏标签。2. Windows 主窗口与高 DPI 悬浮窗根治重构：移除主窗口误开的 transparent 属性恢复 Win32 原生外置缩放框与 DWM 圆角，双层防溢出顶栏确保右上角关闭按钮 100% 精准点击且双窗口一键联动退出；悬浮窗全面改为流式排版与显示器工作区高度自适应滚动，消除高 DPI 挤压竖排与截断。3. 全自动奇遇/强化感知 + 胜负耦合经济 + 玩家实战四卡 HUD：模 4 不变量突破买牌遮蔽自动识别风女奇遇、左中右三卡独立高精度切片识别海克斯并自动入账战力强化；场面真实战力胜率直接驱动连胜/控败经济与『几级开搜·哪阶段升哪级』时刻表；新增『锁血质量停手标尺』与『2-1/3-2/4-2 海克斯三选一智能推荐』。"
+              --title "TFT Harness² v0.9.5 (Pi极简Agent架构 · 零硬编码战力评分&视频回放自学习 · Win32精准抓屏 · 单卡4行极简悬浮窗)" `
+              --notes "1. Win32 精准客户区抓屏与双极性阶段识别：零权限 GetClassNameW(RiotWindowClass)+GetClientRect 1像素剥离标题栏并避开 ACE 进程句柄拦截，兼容中文『一』(2一3->2-3)，从右侧突出高亮框提取真实血量。2. 消除赌狗幸存者偏差霸榜与掉血报警噪音：压缩静态榜单分至 0~6 分并提高场上 3+ 人主羁绊权重；彻底移除悬浮窗掉血报警弹窗，瘦身为顶栏+单卡4行指令(方向/留买/卖牌/节奏)+Alt+Q即发即退焦点对话。3. Pi 极简 Agent 循环与 4 个零硬编码通用工具 + 敌我战力评分 & 视频回放自学习：每新回合与选海克斯自动推演；支持喂入对局视频/连续截图离线测试并在线校准赛季战力评分权重。"
           }

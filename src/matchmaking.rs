@@ -1,4 +1,6 @@
+use crate::combat_sim::CombatSimulator;
 use crate::kb::KnowledgeBase;
+use crate::self_learner::CalibratedPowerWeights;
 use crate::state::UnitInstance;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,6 +12,9 @@ pub struct OpponentProfile {
     pub threat_tag: String,
     pub has_diver: bool,
     pub units: Vec<UnitInstance>,
+    /// 客观战力评分（看一眼该对手或 PVP 交战时自动打分，得分越高越强）
+    #[serde(default)]
+    pub power_score: f32,
     /// 该对手当前持有的 1~7 费卡牌统计（按玩家独立覆写，阵亡淘汰时自动从共享卡池扣除释放！）
     #[serde(default)]
     pub held_unit_counts: BTreeMap<String, i32>,
@@ -343,6 +348,48 @@ impl MatchmakingTracker {
 
         opp.behavior_tags = b_tags;
         opp.counter_strategy = counter_parts.join("；");
+
+        // 自动对该对手盘面进行零硬编码客观战力打分
+        let opp_power = CombatSimulator::score_units_or_counts(
+            kb,
+            &opp.units,
+            &opp.held_unit_counts,
+            &CalibratedPowerWeights::default(),
+        );
+        if opp_power.total_score > 1.0 {
+            opp.power_score = opp_power.total_score;
+        }
+    }
+
+    /// 使用校准后的最新赛季权重重算所有已观测存活对手的客观战力分
+    pub fn refresh_power_scores(&mut self, kb: &KnowledgeBase, weights: &CalibratedPowerWeights) {
+        for opp in &mut self.opponents {
+            if !opp.units.is_empty() || !opp.held_unit_counts.is_empty() {
+                let p = CombatSimulator::score_units_or_counts(kb, &opp.units, &opp.held_unit_counts, weights);
+                if p.total_score > 1.0 {
+                    opp.power_score = p.total_score;
+                }
+            }
+        }
+    }
+
+    /// 汇总已观测到的存活对手战力统计 `(已测人数, 平均战力分, 最高战力分, 按战力降序的 (对手名, 战力分) 清单)`
+    pub fn observed_opponent_power_stats(&self) -> Option<(usize, f32, f32, Vec<(String, f32)>)> {
+        let mut list: Vec<(String, f32)> = self
+            .opponents
+            .iter()
+            .filter(|o| o.hp > 0 && o.power_score > 1.0)
+            .map(|o| (o.name.clone(), o.power_score))
+            .collect();
+        if list.is_empty() {
+            return None;
+        }
+        list.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let count = list.len();
+        let sum: f32 = list.iter().map(|(_, s)| *s).sum();
+        let avg = ((sum / count as f32) * 10.0).round() / 10.0;
+        let max_s = list[0].1;
+        Some((count, avg, max_s, list))
     }
 
     pub fn bind_scouted_opponent(
@@ -363,6 +410,7 @@ impl MatchmakingTracker {
             threat_tag: String::new(),
             has_diver: false,
             units: Vec::new(),
+            power_score: 0.0,
             held_unit_counts: BTreeMap::new(),
             observed_count: 0,
             last_seen_stage: String::new(),

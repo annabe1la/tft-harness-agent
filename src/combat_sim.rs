@@ -1,8 +1,22 @@
 use crate::kb::KnowledgeBase;
+use crate::self_learner::CalibratedPowerWeights;
 use crate::state::{BoardCellZone, BoardState, UnitInstance};
 use crate::unit_compare::{TraitBonusVector, UnitCompareEngine};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// 零硬编码客观盘面战力评分拆解（得分越高代表盘面综合战斗力越强，同一把标尺衡量我方与任意对手）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BoardPowerScore {
+    pub total_score: f32,
+    pub unit_power: f32,
+    pub item_power: f32,
+    pub trait_power: f32,
+    pub ehp_component: f32,
+    pub dps_component: f32,
+    pub two_star_ratio: f32,
+    pub three_star_ratio: f32,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SidePhysicsStats {
@@ -86,6 +100,308 @@ pub struct CombatMatchupReport {
 pub struct CombatSimulator;
 
 impl CombatSimulator {
+    /// 评估我方当前盘面的零硬编码客观战力评分（自动融合场上弈子/已持有卡牌、穿戴与库存装备、激活羁绊与动态羁绊）
+    pub fn score_ally_board(
+        kb: &KnowledgeBase,
+        board: &BoardState,
+        weights: &CalibratedPowerWeights,
+    ) -> BoardPowerScore {
+        let owned = board.owned_unit_copies();
+        let mut merged_traits = board.active_traits.clone();
+        for (dyn_tr, members) in &board.match_dynamic_traits {
+            let hits = owned
+                .keys()
+                .filter(|u| members.contains(u))
+                .count() as u8;
+            if hits > 0 {
+                let entry = merged_traits.entry(dyn_tr.clone()).or_insert(0);
+                *entry = (*entry).max(hits);
+            }
+        }
+        Self::score_board_power(
+            kb,
+            &board.ally_units,
+            &merged_traits,
+            &board.item_bench,
+            Some(&owned),
+            board.level.max(1),
+            weights,
+        )
+    }
+
+    /// 评估对手盘面（支持完整 `UnitInstance` 列表或巡视记牌计数回退）的客观战力评分
+    pub fn score_units_or_counts(
+        kb: &KnowledgeBase,
+        units: &[UnitInstance],
+        counts: &BTreeMap<String, i32>,
+        weights: &CalibratedPowerWeights,
+    ) -> BoardPowerScore {
+        let est_lvl = if !units.is_empty() {
+            units.len().clamp(1, 10) as u8
+        } else {
+            counts.values().filter(|&&c| c > 0).count().clamp(1, 10) as u8
+        };
+        let empty_traits = BTreeMap::new();
+        Self::score_board_power(
+            kb,
+            units,
+            &empty_traits,
+            &[],
+            if counts.is_empty() { None } else { Some(counts) },
+            est_lvl,
+            weights,
+        )
+    }
+
+    /// 零硬编码客观战力打分核心（同一物理量纲衡量敌我，得分越高越强）：
+    /// 总分 = 弈子攻防与星级分(`unit_power`) + 装备与散件协同分(`item_power`) + 真实激活羁绊阶位分(`trait_power`)
+    pub fn score_board_power(
+        kb: &KnowledgeBase,
+        units: &[UnitInstance],
+        active_traits: &BTreeMap<String, u8>,
+        extra_items: &[String],
+        fallback_counts: Option<&BTreeMap<String, i32>>,
+        level_hint: u8,
+        weights: &CalibratedPowerWeights,
+    ) -> BoardPowerScore {
+        let cap = level_hint.clamp(1, 10) as usize;
+        let mut eff_units: Vec<UnitInstance> = if !units.is_empty() {
+            units.to_vec()
+        } else if let Some(counts) = fallback_counts {
+            let mut synthesized: Vec<(u8, u8, UnitInstance)> = counts
+                .iter()
+                .filter(|(_, c)| **c > 0)
+                .map(|(name, &cnt)| {
+                    let star = if cnt >= 9 {
+                        3
+                    } else if cnt >= 3 {
+                        2
+                    } else {
+                        1
+                    };
+                    let ch = kb.get_champion(name);
+                    let cost = ch.map(|c| c.cost).unwrap_or(2);
+                    let zone = if ch.is_some_and(|c| c.range <= 2) {
+                        BoardCellZone::FrontCenter
+                    } else {
+                        BoardCellZone::BackCenter
+                    };
+                    (star, cost, UnitInstance::new(name.clone(), star, zone))
+                })
+                .collect();
+            synthesized.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+            synthesized.into_iter().take(cap).map(|(_, _, u)| u).collect()
+        } else {
+            Vec::new()
+        };
+
+        // 若右侧开 8 人血量栏导致仅靠羁绊感知而未知全部单卡名，按当前等级商店概率期望费率的赛季代表卡补齐至在场人口上限
+        if eff_units.len() < cap && (!active_traits.is_empty() || !eff_units.is_empty()) {
+            let exp_cost = Self::expected_unit_cost_at_level(kb, level_hint).round().clamp(1.0, 5.0) as u8;
+            if let Some(rep_ch) = kb
+                .champions
+                .iter()
+                .find(|c| c.cost == exp_cost)
+                .or_else(|| kb.champions.first())
+            {
+                while eff_units.len() < cap {
+                    let zone = if eff_units.len() % 2 == 0 {
+                        BoardCellZone::FrontCenter
+                    } else {
+                        BoardCellZone::BackCenter
+                    };
+                    eff_units.push(UnitInstance::new(rep_ch.name.clone(), 1, zone));
+                }
+            }
+        }
+
+        if eff_units.is_empty() && active_traits.is_empty() && extra_items.is_empty() {
+            return BoardPowerScore::default();
+        }
+
+        let mut merged_traits = active_traits.clone();
+        let mut derived: BTreeMap<String, u8> = BTreeMap::new();
+        for u in &eff_units {
+            if let Some(ch) = kb.get_champion(&u.name) {
+                for t in &ch.traits {
+                    *derived.entry(t.clone()).or_default() += 1;
+                }
+            }
+        }
+        for (t, cnt) in derived {
+            let entry = merged_traits.entry(t).or_insert(0);
+            *entry = (*entry).max(cnt);
+        }
+
+        let side = Self::compute_side_stats(kb, &eff_units, Some(&merged_traits));
+        let unit_n = eff_units.len().max(1) as f32;
+        let two_star_cnt = eff_units.iter().filter(|u| u.star == 2).count() as f32;
+        let three_star_cnt = eff_units.iter().filter(|u| u.star >= 3).count() as f32;
+        let two_star_ratio = two_star_cnt / unit_n;
+        let three_star_ratio = three_star_cnt / unit_n;
+
+        let star_cal = (1.0
+            + two_star_ratio * (weights.two_star_mult - 1.0) * 0.65
+            + three_star_ratio * (weights.three_star_mult - 1.0) * 1.15)
+            .clamp(0.6, 1.8);
+
+        let avg_ehp = if eff_units.is_empty() {
+            0.0
+        } else {
+            (side.frontline_phys_ehp + side.frontline_magic_ehp) * 0.5
+        };
+        let eff_dps = if eff_units.is_empty() {
+            0.0
+        } else {
+            let pen_p = if side.has_sunder { 1.25 } else { 1.0 };
+            let pen_m = if side.has_shred { 1.25 } else { 1.0 };
+            let burn_b = if side.has_burn { 1.10 } else { 1.0 };
+            (side.raw_phys_dps * pen_p + side.raw_magic_dps * pen_m) * burn_b
+        };
+
+        let ehp_component = (avg_ehp / 360.0) * weights.ehp_weight * star_cal;
+        let dps_component = (eff_dps / 24.0) * weights.dps_weight * star_cal;
+        let unit_power = ehp_component + dps_component;
+
+        // 装备贡献分（覆盖棋子已穿戴成装与左侧库存成装/散件）
+        let mut raw_item_pts = 0.0f32;
+        for it in eff_units
+            .iter()
+            .flat_map(|u| u.items.iter())
+            .chain(extra_items.iter())
+        {
+            if it.trim().is_empty() {
+                continue;
+            }
+            let canon = kb.canonicalize_item_name(it);
+            if KnowledgeBase::is_base_component(&canon) {
+                raw_item_pts += 1.5;
+            } else if kb.emblem_trait_of_item(&canon).is_some() {
+                raw_item_pts += 5.0;
+            } else {
+                raw_item_pts += 4.2;
+            }
+        }
+        let item_power = raw_item_pts * weights.item_mult;
+
+        // 真实激活羁绊贡献分（严格按赛季 traits.json 激活阈值与属性乘区动态计算）
+        let mut raw_trait_pts = 0.0f32;
+        for (tname, &cnt) in &merged_traits {
+            let spec = UnitCompareEngine::parse_trait_spec(kb, tname);
+            let min_req = spec.tiers.get(1).copied().unwrap_or(1).max(1);
+            if cnt >= min_req {
+                let tier_depth = spec
+                    .tiers
+                    .iter()
+                    .skip(1)
+                    .filter(|&&req| req > 0 && cnt >= req)
+                    .count() as f32;
+                let bv = UnitCompareEngine::resolve_active_trait_bonus(kb, tname, cnt);
+                let stat_mag = (bv.damage_amp_pct * 0.08
+                    + (bv.ad_pct + bv.ap_flat + bv.as_pct + bv.hp_pct) * 0.04
+                    + (bv.armor + bv.mr) * 0.03)
+                    .clamp(0.0, 7.5);
+                raw_trait_pts += 2.6 + tier_depth * 2.1 + (cnt as f32) * 0.65 + stat_mag * 0.45;
+            }
+        }
+        let trait_power = raw_trait_pts * weights.trait_tier_mult;
+
+        let round1 = |v: f32| (v * 10.0).round() / 10.0;
+        let total = round1((unit_power + item_power + trait_power).max(1.0));
+        BoardPowerScore {
+            total_score: total,
+            unit_power: round1(unit_power),
+            item_power: round1(item_power),
+            trait_power: round1(trait_power),
+            ehp_component: round1(ehp_component),
+            dps_component: round1(dps_component),
+            two_star_ratio: (two_star_ratio * 100.0).round() / 100.0,
+            three_star_ratio: (three_star_ratio * 100.0).round() / 100.0,
+        }
+    }
+
+    /// 由赛季 `shop_odds` 与 `champions.json` 动态推导指定阶段/等级的全厅期望基准战力分（用于尚未看到任何对手时的客观参照线）
+    pub fn stage_baseline_power(
+        kb: &KnowledgeBase,
+        stage: &str,
+        level: u8,
+        weights: &CalibratedPowerWeights,
+    ) -> f32 {
+        let major = stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
+        let std_lvl = crate::kb::SeasonPlayerDamageRules::expected_lobby_board_size(stage)
+            .max(level as i32)
+            .clamp(2, 10) as u8;
+        let exp_cost = Self::expected_unit_cost_at_level(kb, std_lvl).round().clamp(1.0, 5.0) as u8;
+        let two_star_slots = match major {
+            1 => 0usize,
+            2 => (std_lvl as usize) / 3,
+            3 => (std_lvl as usize) / 2,
+            4 => ((std_lvl as usize) * 2) / 3,
+            _ => (std_lvl as usize).saturating_sub(1),
+        };
+        let mut bench_units = Vec::new();
+        let front_ch = kb
+            .champions
+            .iter()
+            .find(|c| c.cost == exp_cost && c.range <= 2)
+            .or_else(|| kb.champions.first());
+        let back_ch = kb
+            .champions
+            .iter()
+            .find(|c| c.cost == exp_cost && c.range >= 3)
+            .or(front_ch);
+        for idx in 0..(std_lvl as usize) {
+            let star = if idx < two_star_slots { 2 } else { 1 };
+            if idx % 2 == 0 {
+                if let Some(fc) = front_ch {
+                    bench_units.push(UnitInstance::new(fc.name.clone(), star, BoardCellZone::FrontCenter));
+                }
+            } else if let Some(bc) = back_ch {
+                bench_units.push(UnitInstance::new(bc.name.clone(), star, BoardCellZone::BackCenter));
+            }
+        }
+        // 期望完整成装件数随大阶段自然增长
+        let est_full_items = (major.saturating_sub(1) as usize) * 2;
+        let mut dummy_items = Vec::new();
+        if let Some(sample_full_item) = kb
+            .items
+            .iter()
+            .find(|it| !KnowledgeBase::is_base_component(&it.name))
+        {
+            for _ in 0..est_full_items {
+                dummy_items.push(sample_full_item.name.clone());
+            }
+        }
+        let base_score = Self::score_board_power(
+            kb,
+            &bench_units,
+            &BTreeMap::new(),
+            &dummy_items,
+            None,
+            std_lvl,
+            weights,
+        );
+        base_score.total_score.max(12.0)
+    }
+
+    fn expected_unit_cost_at_level(kb: &KnowledgeBase, level: u8) -> f32 {
+        let key = level.clamp(2, 10).to_string();
+        if let Some(odds) = kb.season_rules.shop_odds.get(&key) {
+            let mut sum = 0.0f32;
+            let mut w_total = 0.0f32;
+            for (cost_str, &pct) in odds {
+                if let Ok(c) = cost_str.parse::<u8>() {
+                    let w = pct as f32;
+                    sum += (c as f32) * w;
+                    w_total += w;
+                }
+            }
+            if w_total > 0.0 {
+                return (sum / w_total).clamp(1.0, 5.0);
+            }
+        }
+        ((level as f32) * 0.45).clamp(1.0, 4.5)
+    }
     pub fn simulate_matchup(kb: &KnowledgeBase, board: &BoardState) -> CombatMatchupReport {
         let mut ally_traits = board.active_traits.clone();
         let mut derived_ally: BTreeMap<String, u8> = BTreeMap::new();

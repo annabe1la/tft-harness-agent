@@ -10,6 +10,7 @@ mod kb;
 mod llm;
 mod matchmaking;
 mod meta_advisor;
+mod pi_agent;
 mod quest_solver;
 mod self_learner;
 mod sentinel;
@@ -17,12 +18,17 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod unit_compare;
+mod video_replay;
 mod vision;
 
 use app::{TftHarnessApp, hextech_dark_theme, load_embedded_app_icon};
+use config::AppConfig;
 use cpui::{Appearance, Locale, Options};
+use kb::KnowledgeBase;
+use self_learner::SelfLearner;
 use std::env;
 use std::path::PathBuf;
+use video_replay::VideoReplayHarness;
 
 fn resolve_base_dir() -> PathBuf {
     if let Ok(exe) = env::current_exe()
@@ -42,6 +48,42 @@ fn resolve_base_dir() -> PathBuf {
 
 fn main() -> Result<(), cpui::Error> {
     let base_dir = resolve_base_dir();
+    let args: Vec<String> = env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--replay")
+        && let Some(target_path) = args.get(pos + 1)
+    {
+        let fps = args
+            .iter()
+            .position(|a| a == "--fps")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(0.5);
+        KnowledgeBase::ensure_season_vault(&base_dir);
+        let cfg = AppConfig::load(&base_dir);
+        let kb = KnowledgeBase::load_season(&base_dir, &cfg.active_season_id);
+        let mut learner = SelfLearner::load_for_season(&base_dir, &kb.season_id);
+        match VideoReplayHarness::run_from_path(
+            &base_dir,
+            &kb,
+            &mut learner,
+            &PathBuf::from(target_path),
+            fps,
+        ) {
+            Ok(report) => {
+                println!("{}", report.summary_line);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_default()
+                );
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("回放执行失败: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let app_state = TftHarnessApp::new(base_dir);
     let dark = hextech_dark_theme();
 

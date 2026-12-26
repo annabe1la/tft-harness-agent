@@ -2115,12 +2115,13 @@ pub(crate) fn resolve_self_hp_from_sidebar(
 /// Windows 原生零权限局内客户区坐标探测（不调用受腾讯 ACE 限制的 OpenProcess，直锁 RiotWindowClass + GetClientRect）
 #[cfg(target_os = "windows")]
 fn query_win32_tft_client_screen_rect(keyword: &str) -> Option<(i32, i32, u32, u32, String)> {
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, TRUE};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetClientRect, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     };
+    use windows::core::BOOL;
 
     struct SearchCtx {
         self_pid: u32,

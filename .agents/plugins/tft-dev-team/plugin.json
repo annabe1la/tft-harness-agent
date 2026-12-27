@@ -1,0 +1,11 @@
+{
+  "name": "tft-dev-team",
+  "displayName": "TFT Harness 三专业开发 Agent 团队",
+  "version": "1.0.0",
+  "description": "《云顶之弈》实时动态决策参谋专属多 Agent 研发团队：按物理文件边界解耦为 UI 与视觉交互 (tft-ui-agent)、游戏策略与第一性原理博弈 (tft-strategy-agent)、版本信息同步与知识库 (tft-sync-kb-agent)。",
+  "suggestedPrompts": [
+    "请派发 tft-ui-agent 优化悬浮窗 HUD 布局或 720p 视觉抓屏切片识别",
+    "请派发 tft-strategy-agent 调优经济曲线、兰彻斯特掉血或定阵防横跳策略",
+    "请派发 tft-sync-kb-agent 同步最新赛季官方数据、OP.GG+Blitz 阵容与静态棋子造型模板"
+  ]
+}

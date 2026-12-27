@@ -17,6 +17,8 @@ mod sentinel;
 mod state;
 #[cfg(test)]
 mod tests;
+mod ui_overlay;
+mod ui_tabs;
 mod unit_compare;
 mod video_replay;
 mod vision;

@@ -1,0 +1,41 @@
+[
+  {
+    "traitApiname": "DA_IonicSpark19",
+    "augmentApinames": [
+      "DA_19_IonicSparkPrismaticTour",
+      "DA_19_IonicSparkPrismaticTourPlus"
+    ],
+    "desc": "激活 7 离子火花时，获得一个「签名格子」，并完成收集签名任务。\n\n当有离子火花成员站在这个格子上开始战斗时，他会在你的专辑上签名！\n收集 10 个不重复的签名\n然后，上场 10 个离子火花，点燃火花！"
+  },
+  {
+    "traitApiname": "DA_KDA19",
+    "augmentApinames": [
+      "DA_19_KDAPrismaticTour",
+      "DA_19_KDAPrismaticTourPlus"
+    ],
+    "desc": "星级总和达到 21 星时，K/DA 发布新曲！\n\n上场总星级达 21 星的 K/DA 弈子"
+  },
+  {
+    "traitApiname": "DA_TrueDamage19",
+    "augmentApinames": [
+      "DA_19_TrueDamagePrismaticTour"
+    ],
+    "desc": "在激活 5 真实伤害的情况下，按顺序取得玩家对战的胜、负：\n\n负 胜 胜 负 胜 胜 负（该顺序实际游戏中是从几种组合中随机）"
+  },
+  {
+    "traitApiname": "DA_Heartsteel19",
+    "augmentApinames": [
+      "DA_19_HeartsteelPrismaticTour",
+      "DA_19_HeartsteelPrismaticTourPlus"
+    ],
+    "desc": "帮助心之钢成员为下一次复出做准备！\n在激活 7 心之钢的情况下（只有心之钢成员能推进进度），依次完成以下任务：\n\n造成 300,000 点物理伤害\n造成 200,000 点魔法伤害\n减免 300,000 点伤害\n回复 40,000 点生命值"
+  },
+  {
+    "traitApiname": "DA_Pentakill19",
+    "augmentApinames": [
+      "DA_19_PentakillPrismaticTour",
+      "DA_19_PentakillPrismaticTourPlus"
+    ],
+    "desc": "在激活 7 五杀摇滚的情况下，让一名五杀摇滚弈子依次完成以下任务：\n（必须按顺序完成，每场战斗最多推进一项）\n\n完成 1 次击杀！\n完成双杀（2 连杀）！\n完成三杀（3 连杀）！\n完成四杀！\n完成五杀！！\n\n达到 10 级"
+  }
+]

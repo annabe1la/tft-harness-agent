@@ -801,13 +801,42 @@ fn test_v08_tft_window_match_ocr_atlas_sse_stream_and_game_over_clear() {
     assert!(VisionPipeline::detect_game_over_text("恭喜获得 第1名 离开游戏"));
     assert!(!VisionPipeline::detect_game_over_text("阶段 4-2 商店刷新"));
 
-    // 4. 验证 OpenAI o1/o3/o4/gpt-5 推理模型 temperature 兼容过滤与 SSE 流式帧解析
-    assert!(LlmClient::supports_custom_temperature("gpt-4o-mini"));
-    assert!(LlmClient::supports_custom_temperature("gpt-4.1-mini"));
-    assert!(!LlmClient::supports_custom_temperature("o3-mini"));
-    assert!(!LlmClient::supports_custom_temperature("o4-mini"));
-    assert!(!LlmClient::supports_custom_temperature("gpt-5"));
-    assert!(!LlmClient::supports_custom_temperature("gpt-5-mini"));
+    // 4. 验证跨全模型零 temperature 兼容请求构建、多模态 400 无损剥离与 SSE 流式帧解析
+    for mdl in [
+        "gpt-4o-mini",
+        "gpt-4.1-mini",
+        "o3-mini",
+        "o4-mini",
+        "gpt-5",
+        "openai/gpt-5-mini",
+        "deepseek-reasoner",
+        "kimi-k2.5",
+    ] {
+        let p = LlmClient::build_chat_payload(
+            mdl,
+            &[serde_json::json!({"role": "user", "content": "hi"})],
+            None,
+            true,
+        );
+        assert!(
+            p.get("temperature").is_none(),
+            "模型 {mdl} 请求 JSON 必须省略非必要的 temperature 字段以杜绝 400 报错"
+        );
+    }
+    let mut mm_msgs = vec![serde_json::json!({
+        "role": "user",
+        "content": [
+            { "type": "text", "text": "盘面状态" },
+            { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,AAAA" } }
+        ]
+    })];
+    assert!(LlmClient::is_vision_unsupported_error(
+        "API 错误 (400 Bad Request): Invalid content type image_url"
+    ));
+    assert!(LlmClient::strip_vision_images_from_messages(&mut mm_msgs));
+    assert_eq!(mm_msgs[0]["content"], "盘面状态");
+    let schemas_txt = serde_json::to_string(&crate::pi_agent::pi_tool_schemas()).unwrap();
+    assert!(!schemas_txt.contains("additionalProperties"));
 
     assert_eq!(
         LlmClient::parse_sse_data_line(r#"data: {"choices":[{"delta":{"content":"▶ 立刻买下厄斐琉斯"}}]}"#),
@@ -2898,6 +2927,314 @@ fn test_pi_minimal_agent_zero_hardcoding_power_scorer_and_video_replay() {
     assert!(ov_ctx.frame(&mut ov_target, &mut ov_h).drawn);
 
     let _ = fs::remove_dir_all(&tmp_learn_dir);
+}
+
+#[test]
+fn test_720p_sprite_zncc_lanchester_damage_and_match_context_anti_flipflop() {
+    use crate::combat_sim::CombatSimulator;
+    use crate::llm::LlmClient;
+    use crate::meta_advisor::MetaAdvisor;
+    use crate::pi_agent::{PiAgentTrigger, PiToolContext, execute_pi_tool, pi_tool_schemas};
+    use crate::self_learner::CalibratedPowerWeights;
+    use crate::state::{BoardCellZone, UnitInstance};
+    use crate::vision::{ROI_BENCH_SLOTS, VisionPipeline};
+    use image::{DynamicImage, Rgba, RgbaImage};
+    use serde_json::json;
+
+    let dir = project_dir();
+    let kb = KnowledgeBase::load_season(&dir, "2026.S19");
+    assert!(
+        kb.sprite_templates.len() >= 90,
+        "2026.S19 应自动加载离线预置的全套 >=90 张静态俯视造型模板，实际: {}",
+        kb.sprite_templates.len()
+    );
+    assert!(
+        kb.hero_tasks.len() >= 30 && kb.prismatic_tasks.len() >= 5,
+        "应成功加载腾讯官方 32 名英雄解锁任务与 5 大棱彩羁绊任务"
+    );
+
+    // ==================== 1. 验证 1280×720 静态模板仓 ZNCC 识别（含不同地板底色、备战席未上场野怪掉卡与 *_ingame.png 优先权） ====================
+    let sprites_dir = dir.join("data/seasons/2026.S19/sprites");
+    let smeech_png = image::open(sprites_dir.join("史密奇.png")).expect("应存在史密奇静态模板");
+    let ahri_png = image::open(sprites_dir.join("阿狸.png")).expect("应存在阿狸静态模板");
+
+    // 构造 1280×720 模拟游戏画布：不同区域铺设不同颜色的棋盘地板纹理，验证前景遮罩彩色 ZNCC 背景无关性
+    let mut canvas = RgbaImage::from_fn(1280, 720, |x, y| {
+        let r = (24 + ((x * 3 + y) % 28)) as u8;
+        let g = (42 + ((x + y * 2) % 32)) as u8;
+        let b = (58 + ((x * 2 + y * 3) % 26)) as u8;
+        Rgba([r, g, b, 255])
+    });
+
+    let paste_rgba = |dst: &mut RgbaImage, src: &DynamicImage, x0: u32, y0: u32, tw: u32, th: u32| {
+        let resized = src
+            .resize_exact(tw, th, image::imageops::FilterType::Lanczos3)
+            .to_rgba8();
+        for sy in 0..th {
+            for sx in 0..tw {
+                let p = resized.get_pixel(sx, sy);
+                if p[3] > 32 && x0 + sx < dst.width() && y0 + sy < dst.height() {
+                    let a = p[3] as f32 / 255.0;
+                    let bg = dst.get_pixel(x0 + sx, y0 + sy);
+                    let nr = (p[0] as f32 * a + bg[0] as f32 * (1.0 - a)) as u8;
+                    let ng = (p[1] as f32 * a + bg[1] as f32 * (1.0 - a)) as u8;
+                    let nb = (p[2] as f32 * a + bg[2] as f32 * (1.0 - a)) as u8;
+                    dst.put_pixel(x0 + sx, y0 + sy, Rgba([nr, ng, nb, 255]));
+                }
+            }
+        }
+    };
+
+    // (a) 在备战席 #2 台位放置未上场的野怪掉落棋子【史密奇】（无左侧羁绊辅助），头顶绘制 2D 绿血条
+    let b2 = ROI_BENCH_SLOTS[1];
+    let bx1 = (b2.0 * 1280.0) as u32;
+    let by1 = (b2.1 * 720.0) as u32;
+    let b_cx = ((b2.0 + b2.2) * 0.5 * 1280.0) as u32;
+    for y in (by1 + 8)..(by1 + 12) {
+        for x in (b_cx - 20)..(b_cx + 20) {
+            canvas.put_pixel(x, y, Rgba([45, 215, 95, 255]));
+        }
+    }
+    paste_rgba(&mut canvas, &smeech_png, bx1 + 14, by1 + 15, 56, 58);
+
+    // (b) 在我方后排 (cx=620, bar_y=410) 放置 2★【阿狸】（银星 + 绿血条 + 头顶穿戴蓝霸符图标）
+    let ahri_cx = 620u32;
+    let ahri_bar_y = 410u32;
+    for y in (ahri_bar_y - 3)..(ahri_bar_y + 1) {
+        for x in (ahri_cx - 24)..(ahri_cx - 14) {
+            canvas.put_pixel(x, y, Rgba([228, 232, 238, 255])); // 2★ 银色徽章
+        }
+        for x in (ahri_cx - 13)..(ahri_cx + 24) {
+            canvas.put_pixel(x, y, Rgba([48, 220, 102, 255])); // 友军 2D 绿血条
+        }
+    }
+    if let Some(blue_buff_it) = kb.get_item("蓝霸符")
+        && let Some(fname) = blue_buff_it.image_url.rsplit('/').next()
+        && let Ok(bb_im) = image::open(dir.join("data/icons/items").join(fname))
+    {
+        paste_rgba(&mut canvas, &bb_im, ahri_cx - 8, ahri_bar_y - 23, 17, 17);
+    }
+    paste_rgba(&mut canvas, &ahri_png, ahri_cx - 30, ahri_bar_y + 3, 60, 64);
+
+    let dyn_canvas = DynamicImage::ImageRgba8(canvas);
+    let mut obs_traits = BTreeMap::new();
+    obs_traits.insert("K/DA".to_string(), 3);
+    obs_traits.insert("法师".to_string(), 2);
+
+    let hits = VisionPipeline::scan_720p_board_and_bench_sprites(&kb, &dyn_canvas, &obs_traits);
+    let bench_hit = hits
+        .iter()
+        .find(|h| h.is_bench)
+        .expect("应精准检出备战席#2槽位的未上场棋子");
+    assert_eq!(
+        bench_hit.matched_name.as_deref(),
+        Some("史密奇"),
+        "备战席未上场野怪掉卡（不在左侧羁绊栏）应通过 720p 静态模板 ZNCC 直接识别为史密奇"
+    );
+    let board_hit = hits
+        .iter()
+        .find(|h| !h.is_bench && !h.is_enemy)
+        .expect("应精准检出我方后排场上棋子");
+    assert_eq!(board_hit.matched_name.as_deref(), Some("阿狸"));
+    assert_eq!(board_hit.star, 2, "银色星级徽章应识别为 2★");
+    assert!(
+        board_hit.items.contains(&"蓝霸符".to_string()),
+        "头顶 17x17 装备框应通过 16x16 彩色 ZNCC 识别出【蓝霸符】，实际: {:?}",
+        board_hit.items
+    );
+
+    // 验证临时隔离目录下点选一键录模保存 `*_ingame.png` 并享有最高匹配优先级
+    let tmp_calib_root = std::env::temp_dir().join("tft_sprite_calib_test");
+    let _ = fs::remove_dir_all(&tmp_calib_root);
+    let tmp_s19_static = tmp_calib_root.join("data/seasons/2026.S19/static");
+    fs::create_dir_all(&tmp_s19_static).unwrap();
+    fs::copy(
+        dir.join("data/seasons/2026.S19/static/champions.json"),
+        tmp_s19_static.join("champions.json"),
+    )
+    .unwrap();
+    let mut tmp_kb = KnowledgeBase::load_season(&tmp_calib_root, "2026.S19");
+    let saved_path = tmp_kb
+        .save_ingame_sprite_template(&tmp_calib_root, "阿狸", &board_hit.crop_image)
+        .expect("一键保存实机切片模板应成功");
+    assert!(saved_path.ends_with("阿狸_ingame.png"));
+    let (m_name, _m_sc, is_ig) = tmp_kb
+        .match_sprite_crop(&board_hit.crop_image, None)
+        .expect("实机切片应高分命中");
+    assert_eq!(m_name, "阿狸");
+    assert!(is_ig, "实机录制的 *_ingame.png 必须优先于预置底座生效");
+    let _ = fs::remove_dir_all(&tmp_calib_root);
+
+    // ==================== 2. 验证兰彻斯特战力差换怪 + 跨 2→3→4 阶段逐轮累扣真实掉血机制 ====================
+    // (a) 当 stage 停在初始 "1-1" 但玩家实际已 Lv.8 / 44HP 时，绝不能回退 2-1 固定掉 5 血！
+    let mut desync_board = BoardState::default();
+    desync_board.stage = "1-1".into();
+    desync_board.level = 8;
+    desync_board.hp = 44;
+    let surv_desync = CombatSimulator::evaluate_survival_tolerance(&kb, &desync_board, None);
+    assert_eq!(surv_desync.eval_stage, "4-2");
+    assert!(
+        surv_desync.expected_loss_dmg >= 9,
+        "Lv.8/44HP 处于 4 阶段基础伤 7，单败绝不可能是固定 5 血！实际: -{}HP",
+        surv_desync.expected_loss_dmg
+    );
+
+    // (b) 4-2 弱势空城摆烂 vs 4-2 势均力敌惜败：兰彻斯特平方律必须显著拉开扣血差距
+    let mut weak_4_2 = BoardState::default();
+    weak_4_2.stage = "4-2".into();
+    weak_4_2.level = 6;
+    weak_4_2.hp = 50;
+    weak_4_2.ally_units = vec![UnitInstance::new("莉莉娅", 1, BoardCellZone::FrontCenter)];
+    let surv_weak = CombatSimulator::evaluate_survival_tolerance(&kb, &weak_4_2, Some(15.0));
+
+    let mut close_4_2 = weak_4_2.clone();
+    close_4_2.level = 8;
+    close_4_2.ally_units = vec![
+        UnitInstance::new("阿狸", 2, BoardCellZone::BackLeft),
+        UnitInstance::new("蕾欧娜", 2, BoardCellZone::FrontCenter),
+        UnitInstance::new("阿利斯塔", 2, BoardCellZone::FrontLeft),
+        UnitInstance::new("卡莎", 2, BoardCellZone::BackRight),
+    ];
+    close_4_2.ally_units[0].items = vec!["蓝霸符".into(), "珠光护手".into(), "纳什之牙".into()];
+    close_4_2.ally_units[1].items = vec!["狂徒铠甲".into(), "石像鬼石板甲".into()];
+    let surv_close = CombatSimulator::evaluate_survival_tolerance(&kb, &close_4_2, Some(72.0));
+    assert!(
+        surv_weak.expected_loss_dmg >= 13 && surv_close.expected_loss_dmg <= 10,
+        "4-2 极弱空城应近乎满入(-13~-15HP)，而高战力成型阵惜败应仅掉 -8~-10HP；实际 weak=-{} vs close=-{}",
+        surv_weak.expected_loss_dmg,
+        surv_close.expected_loss_dmg
+    );
+
+    // (c) 跨阶段加速扣血校验：2-6 剩余 32HP（2阶段单败约-5~-6HP，若按旧版 32/5=6.4波严重高估；跨入3阶段基础伤跳至5，真实最多只能败 3.x 场并在 3-5 前出局！）
+    let mut cross_stage_board = BoardState::default();
+    cross_stage_board.stage = "2-6".into();
+    cross_stage_board.level = 4;
+    cross_stage_board.hp = 32;
+    let surv_cross = CombatSimulator::evaluate_survival_tolerance(&kb, &cross_stage_board, Some(28.0));
+    assert!(
+        surv_cross.expected_tolerance_lives <= 4.2,
+        "2-6 32HP 跨入 3 阶段后扣血剧增，真实可败场数必须远小于旧静态除法 32/5=6.4，实际: {:.1} 场 (预计 {} 出局，轨迹 {:?})",
+        surv_cross.expected_tolerance_lives,
+        surv_cross.projected_elimination_stage,
+        surv_cross.future_loss_trajectory
+    );
+    assert!(surv_cross.projected_elimination_stage.starts_with("3-"));
+
+    // ==================== 3. 验证 gpt 6.3 astra 传图零 temperature + 四大知识库 Tool Calls + 整局 MatchContext 零横跳 ====================
+    assert!(
+        LlmClient::supports_vision_input("gpt 6.3 astra"),
+        "gpt 6.3 astra 必须默认启用 1280×720 截图多模态传输！"
+    );
+    let schemas = pi_tool_schemas();
+    let payload = LlmClient::build_chat_payload(
+        "gpt 6.3 astra",
+        &[json!({"role": "user", "content": "测试"})],
+        Some(&schemas),
+        false,
+    );
+    assert!(
+        payload.get("temperature").is_none(),
+        "请求体必须彻底省略 temperature 字段以防 400 报错"
+    );
+
+    // 验证整局 MatchContext 防横跳：玩家在 2-3 拥有野怪爆出的【亚索】+【暴风大剑+饮血剑】确立主线后，
+    // 连续 4 次刷新出完全无关的五杀/KDA/离子火花商店路人牌，主推 Top1 阵容必须 100% 稳如泰山零横跳！
+    let mut match_board = BoardState::default();
+    match_board.stage = "2-3".into();
+    match_board.level = 4;
+    match_board.gold = 20;
+    match_board.orb_reward_units = vec!["亚索".into(), "赛娜".into()];
+    match_board.bench_units = vec!["亚索".into()];
+    match_board.ally_units = vec![
+        UnitInstance::new("赛娜", 2, BoardCellZone::BackLeft),
+        UnitInstance::new("凯南", 2, BoardCellZone::FrontCenter),
+        UnitInstance::new("奇亚娜", 1, BoardCellZone::FrontLeft),
+    ];
+    match_board.active_traits.insert("真实伤害".into(), 3);
+    match_board.item_bench = vec!["暴风大剑".into(), "负极斗篷".into(), "拳套".into()];
+
+    let bundle0 = HarnessEngine::build_instant_bundle(
+        &kb,
+        &match_board,
+        &ScoutLedger::default(),
+        &MatchmakingTracker::default(),
+        &BTreeMap::new(),
+        None,
+        None,
+    );
+    MetaAdvisor::apply_auto_commitment(&mut match_board, &bundle0.meta_report);
+    let initial_top1 = bundle0.meta_report.top_recommendations[0].deck.id.clone();
+
+    for distracting_shop in [
+        vec!["奥拉夫", "卡尔萨斯", "莫德凯撒", "约里克", "凯尔"],
+        vec!["伊莉丝", "拉克丝", "金克丝", "阿萝拉", "芸阿娜"],
+        vec!["莉莉娅", "阿狸", "卡莎", "妮蔻", "伊芙琳"],
+        vec!["塔里克", "佐伊", "雷克顿", "辛德拉", "扎克"],
+    ] {
+        match_board.shop_cards = distracting_shop.into_iter().map(str::to_string).collect();
+        let b_next = HarnessEngine::build_instant_bundle(
+            &kb,
+            &match_board,
+            &ScoutLedger::default(),
+            &MatchmakingTracker::default(),
+            &BTreeMap::new(),
+            None,
+            None,
+        );
+        MetaAdvisor::apply_auto_commitment(&mut match_board, &b_next.meta_report);
+        assert_eq!(
+            b_next.meta_report.top_recommendations[0].deck.id,
+            initial_top1,
+            "商店刷出未购入的异系随机路人牌时，整局 MatchContext 主推阵容绝不允许反复横跳！"
+        );
+    }
+
+    // 验证新增的完整装备库工具 lookup_items_and_bis 及全部 4 个知识库 Tool Calls
+    let def_w = CalibratedPowerWeights::default();
+    let t_ctx = PiToolContext {
+        kb: &kb,
+        board: &match_board,
+        ledger: &ScoutLedger::default(),
+        matchmaking: &MatchmakingTracker::default(),
+        meta_report: &bundle0.meta_report,
+        power_weights: &def_w,
+    };
+    let item_out = execute_pi_tool(
+        &t_ctx,
+        "lookup_items_and_bis",
+        r#"{"champion":"亚索","item_query":"饮血剑"}"#,
+    );
+    let item_val: serde_json::Value = serde_json::from_str(&item_out).unwrap();
+    assert!(
+        item_val["craftable_from_components"]
+            .as_array()
+            .is_some_and(|a| a.len() >= 2),
+        "应自动枚举装备席散件(大剑/斗篷/拳套)可合成的饮血剑、无尽之刃、水银: {item_out}"
+    );
+    assert_eq!(item_val["champion_bis"]["champion"], "亚索");
+    assert!(
+        !item_val["item_details"].as_array().unwrap().is_empty(),
+        "应返回饮血剑的合成配方与属性效果"
+    );
+
+    let champ_task_out = execute_pi_tool(
+        &t_ctx,
+        "lookup_champions_and_traits",
+        r#"{"keywords":["亚索","真实伤害"],"solve_puzzle_level":9}"#,
+    );
+    assert!(
+        champ_task_out.contains("6独特星级总数的【真实伤害】或【舞者】")
+            && champ_task_out.contains("official_prismatic_trait_task"),
+        "lookup_champions_and_traits 必须精确返回腾讯官方亚索解锁条件与真实伤害棱彩任务: {champ_task_out}"
+    );
+
+    let sync_out = execute_pi_tool(&t_ctx, "sync_board_and_eval_survival", "{}");
+    let sync_val: serde_json::Value = serde_json::from_str(&sync_out).unwrap();
+    assert!(
+        sync_val["ally_cap100_power_score"].as_f64().unwrap_or(0.0) > 0.0
+            && sync_val["future_pvp_loss_trajectory"].is_array()
+    );
+    let _ = PiAgentTrigger::ManualRefresh;
 }
 
 #[test]

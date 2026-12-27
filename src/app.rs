@@ -18,7 +18,7 @@ use crate::meta_advisor::{
     CompCommitmentPhase, DynamicMetaReport, MetaAdvisor,
 };
 use crate::pi_agent::{
-    MatchSession, PiAgentTrigger, PiToolContext, PiTurnDecision, ingest_user_chat_into_board,
+    MatchContext, PiAgentTrigger, PiToolContext, PiTurnDecision, ingest_user_chat_into_board,
     run_pi_agent_loop, synthesize_local_pi_decision,
 };
 use crate::quest_solver::SpecialQuestInsight;
@@ -28,7 +28,8 @@ use crate::state::{BaseStrategyIntent, BoardState, ScoutLedger};
 use crate::unit_compare::{RecommendedItemProfile, UnitCompareEngine};
 use crate::video_replay::{VideoReplayHarness, VideoReplayReport};
 use crate::vision::{
-    CapturedFrameInfo, MainVisionExtract, ScoutVisionExtract, VisionPipeline, WindowCandidate,
+    CapturedFrameInfo, DetectedSpriteCrop, MainVisionExtract, ScoutVisionExtract, VisionPipeline,
+    WindowCandidate,
 };
 use cpui::{
     App, AppControl, Appearance, Bitmap, Color, Gradient, IconName, Locale, Options, Sizing,
@@ -125,6 +126,7 @@ pub enum BgMessage {
         capture_ms: u128,
         is_black: bool,
         preview_rgba: Option<(u32, u32, Vec<u8>)>,
+        frame_720p: Option<image::DynamicImage>,
     },
     CaptureWindowMissing(String),
     AiStreamVisionSynced {
@@ -421,8 +423,8 @@ pub struct TftHarnessApp {
     pub econ_scenario: StreakScenario,
     pub econ_sandbox_expanded: bool,
 
-    /// Pi 极简 Agent 本局会话记忆、当前 4 行核心决策与全自动防抖触发状态
-    pub pi_session: MatchSession,
+    /// Pi 极简 Agent 整局单一持久上下文、当前 4 行核心决策与全自动防抖触发状态
+    pub pi_session: MatchContext,
     pub pi_decision: PiTurnDecision,
     pub last_auto_agent_stage: String,
     pub pending_stage_confirm: Option<(String, u8)>,
@@ -431,6 +433,11 @@ pub struct TftHarnessApp {
     pub restore_overlay_click_through_pending: bool,
     pub replay_input_path: String,
     pub last_replay_summary: String,
+    pub latest_captured_frame: Option<image::DynamicImage>,
+    pub sprite_calib_path: String,
+    pub sprite_calib_candidates: Vec<(DetectedSpriteCrop, Option<Bitmap>)>,
+    pub selected_sprite_crop_idx: usize,
+    pub sprite_calib_hero_filter: String,
 
     pub active_tab: usize,
     pub gallery_source_filter: usize,
@@ -551,7 +558,7 @@ impl TftHarnessApp {
         let (cmp_unit_a, cmp_traits_a, cmp_unit_b, cmp_traits_b) =
             Self::pick_default_compare_pair(&kb);
         let init_hk = cfg.ai_trigger_hotkey.clone();
-        let pi_session = MatchSession::new(&kb.season_id);
+        let pi_session = MatchContext::new(&kb.season_id);
         let init_pi_decision = {
             let pw = learner.power_weights();
             let ctx = PiToolContext {
@@ -597,6 +604,11 @@ impl TftHarnessApp {
             restore_overlay_click_through_pending: false,
             replay_input_path: String::new(),
             last_replay_summary: String::new(),
+            latest_captured_frame: None,
+            sprite_calib_path: String::new(),
+            sprite_calib_candidates: Vec::new(),
+            selected_sprite_crop_idx: 0,
+            sprite_calib_hero_filter: String::new(),
             active_tab: 0,
             gallery_source_filter: 0,
             deck_search_query: String::new(),
@@ -1119,6 +1131,7 @@ impl TftHarnessApp {
                         is_black_frame,
                     }) => {
                         let preview = Some(VisionPipeline::make_preview_rgba(&image, 320));
+                        let frame_720p = Some(VisionPipeline::normalize_to_720p(&image));
                         let ext =
                             VisionPipeline::extract_main_board(&base_dir, &kb, &image, &mut snap_board);
                         let _ = tx.send(BgMessage::RealtimeFrameSampled {
@@ -1128,6 +1141,7 @@ impl TftHarnessApp {
                             capture_ms,
                             is_black: is_black_frame,
                             preview_rgba: preview,
+                            frame_720p,
                         });
                     }
                     Err(e) => {
@@ -1188,6 +1202,7 @@ impl TftHarnessApp {
                             is_black_frame,
                         }) => {
                             let preview = Some(VisionPipeline::make_preview_rgba(&image, 320));
+                            let frame_720p = Some(VisionPipeline::normalize_to_720p(&image));
                             let ext = VisionPipeline::extract_main_board(
                                 &base_dir,
                                 &kb,
@@ -1204,6 +1219,7 @@ impl TftHarnessApp {
                                 capture_ms,
                                 is_black: is_black_frame,
                                 preview_rgba: preview,
+                                frame_720p,
                             });
                             waker.wake();
                         }
@@ -1553,6 +1569,7 @@ impl TftHarnessApp {
         let dry_spent_prev = self.sentinel.is_dry_roll_state(&self.board);
         let already_in_game = self.in_game_detected;
         let history_msgs = self.pi_session.to_openai_history_messages();
+        let cached_frame_720p = self.latest_captured_frame.clone();
         let gen_seq_ref = self.ai_gen_seq.clone();
         let tx = self.tx.clone();
         let waker = self.waker.clone();
@@ -1560,7 +1577,13 @@ impl TftHarnessApp {
         thread::spawn(move || {
             let chat_q_clone = chat_question.clone();
             let run_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut b64 = None;
+                let mut b64 = if cfg.llm.vision_enabled {
+                    cached_frame_720p
+                        .as_ref()
+                        .and_then(VisionPipeline::encode_jpeg_base64)
+                } else {
+                    None
+                };
 
                 if capture_fresh_frame {
                     match VisionPipeline::capture_by_config(&cfg.capture) {
@@ -2110,7 +2133,12 @@ impl TftHarnessApp {
                             (format!("Lv.{}", self.board.level), cyan_col, cyan_col.alpha(0.15)),
                             (format!("{}G", self.board.gold), amber_light, amber_col.alpha(0.15)),
                             (
-                                format!("{}HP({:.1}波)", self.board.hp, self.pi_decision.tolerance_lives),
+                                format!(
+                                    "{}HP(败-{}·{:.1}场)",
+                                    self.board.hp,
+                                    self.matchup.survival.expected_loss_dmg,
+                                    self.pi_decision.tolerance_lives
+                                ),
                                 hp_fg,
                                 hp_fg.alpha(0.15),
                             ),
@@ -6356,10 +6384,306 @@ impl TftHarnessApp {
             if trigger_replay_now {
                 self.spawn_video_replay_learning();
             }
+
+            // ==================== 舱 5：720p 静态棋子造型模板仓 & 截图/视频帧一键点选录模台 ====================
+            self.render_sprite_calibration_card(ui);
         });
 
         if let Some(sid) = season_to_switch {
             self.switch_active_season(sid);
+        }
+    }
+
+    /// 提取指定图像（当前 720p 抓屏帧 / 本地截图 / 本地对局视频抽帧）中所有带 2D 血条的棋盘与备战席棋子框供点选录模
+    fn extract_sprite_candidates_from_source(&mut self, use_live_capture: bool) {
+        let source_img: Option<image::DynamicImage> = if use_live_capture {
+            self.latest_captured_frame.clone()
+        } else {
+            let raw_p = PathBuf::from(self.sprite_calib_path.trim());
+            if !raw_p.exists() {
+                self.status_banner = format!("⚠️ 未找到文件或目录：{}", raw_p.display());
+                return;
+            }
+            let ext = raw_p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(ext.as_str(), "mp4" | "mkv" | "mov" | "avi" | "webm") {
+                let tmp_frame = self
+                    .base_dir
+                    .join("data")
+                    .join("bin")
+                    .join("calib_video_frame.png");
+                if let Some(parent) = tmp_frame.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = std::process::Command::new("ffmpeg")
+                    .args([
+                        "-y",
+                        "-ss",
+                        "00:02:00",
+                        "-i",
+                        raw_p.to_str().unwrap_or(""),
+                        "-frames:v",
+                        "1",
+                        tmp_frame.to_str().unwrap_or(""),
+                    ])
+                    .output();
+                if !tmp_frame.exists() {
+                    let _ = std::process::Command::new("ffmpeg")
+                        .args([
+                            "-y",
+                            "-i",
+                            raw_p.to_str().unwrap_or(""),
+                            "-frames:v",
+                            "1",
+                            tmp_frame.to_str().unwrap_or(""),
+                        ])
+                        .output();
+                }
+                let loaded = image::open(&tmp_frame).ok();
+                let _ = fs::remove_file(&tmp_frame);
+                loaded
+            } else {
+                image::open(&raw_p).ok()
+            }
+        };
+
+        let Some(img) = source_img else {
+            self.status_banner = if use_live_capture {
+                "⚠️ 当前尚无已抓取的局内画面，请先开启捕获或填入本地截图/视频路径".into()
+            } else {
+                "⚠️ 读取截图或抽帧失败（视频文件请确认系统已安装 ffmpeg）".into()
+            };
+            return;
+        };
+
+        let hits = VisionPipeline::scan_720p_board_and_bench_sprites(
+            &self.kb,
+            &img,
+            &self.board.all_observed_traits,
+        );
+        self.sprite_calib_candidates = hits
+            .into_iter()
+            .map(|det| {
+                let thumb = det
+                    .crop_image
+                    .resize_exact(64, 64, image::imageops::FilterType::Triangle)
+                    .to_rgba8();
+                let bmp = Bitmap::from_rgba(64, 64, thumb.into_raw());
+                (det, bmp)
+            })
+            .collect();
+        self.selected_sprite_crop_idx = 0;
+        self.status_banner = format!(
+            "📸 已在 1280×720 标准画布上检出 {} 个棋盘/备战席棋子切片，点选切片后点击下方英雄名即可永久保存真实造型模板",
+            self.sprite_calib_candidates.len()
+        );
+    }
+
+    fn render_sprite_calibration_card(&mut self, ui: &mut Ui<'_>) {
+        let total_tpls = self.kb.sprite_templates.len();
+        let ingame_tpls = self
+            .kb
+            .sprite_templates
+            .iter()
+            .filter(|t| t.is_ingame)
+            .count();
+
+        let mut act_extract_live = false;
+        let mut act_extract_file = false;
+        let mut pick_crop_idx: Option<usize> = None;
+        let mut save_for_hero: Option<String> = None;
+
+        ui.container(
+            Style::column()
+                .w_fill()
+                .p(18)
+                .gap(12)
+                .bg(Color::hex(0x0d1524))
+                .border(1, Color::hex(0x1e2f4a))
+                .rounded(18),
+        )
+        .children(|ui| {
+            ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                ui.icon(IconName::Image)
+                    .size(19)
+                    .text_color(Color::hex(0x4ade80));
+                ui.heading("720p 静态棋子造型模板仓 & 截图/视频帧一键点选记录");
+                ui.badge(format_args!(
+                    "已加载 {} 张模板 (实机切片 {} 张)",
+                    total_tpls, ingame_tpls
+                ))
+                .primary();
+            });
+
+            ui.text("大版本内棋子在棋盘与备战席的静止造型固定不变：内置全套俯视预置底座开箱即用，你也可从当前抓屏或本地截图/对局录像中提取棋子框，一键点选英雄名保存为最高优先级的真实画面模板 (*_ingame.png)。")
+                .w_fill()
+                .text_sm()
+                .muted();
+
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                if ui
+                    .button("提取当前抓屏帧棋子框")
+                    .icon(IconName::Camera)
+                    .primary()
+                    .disabled(self.latest_captured_frame.is_none())
+                    .clicked()
+                {
+                    act_extract_live = true;
+                }
+                ui.container(Style::row().w(Sizing::FILL)).children(|ui| {
+                    let sub = ui
+                        .text_input(&mut self.sprite_calib_path)
+                        .icon(IconName::Folder)
+                        .clearable()
+                        .placeholder("或输入本地对局截图 (.png/.jpg) / 录像 (.mp4) 路径")
+                        .submitted();
+                    if sub && !self.sprite_calib_path.trim().is_empty() {
+                        act_extract_file = true;
+                    }
+                });
+                if ui
+                    .button("从文件提取")
+                    .icon(IconName::Search)
+                    .outline()
+                    .disabled(self.sprite_calib_path.trim().is_empty())
+                    .clicked()
+                {
+                    act_extract_file = true;
+                }
+            });
+
+            if !self.sprite_calib_candidates.is_empty() {
+                ui.flow().w_fill().gap(10).children(|ui| {
+                    for (idx, (det, bmp_opt)) in self.sprite_calib_candidates.iter().enumerate() {
+                        let is_sel = idx == self.selected_sprite_crop_idx;
+                        let b_col = if is_sel {
+                            Color::hex(0x4ade80)
+                        } else {
+                            Color::hex(0x1e2f4a)
+                        };
+                        let guess = det
+                            .matched_name
+                            .as_deref()
+                            .unwrap_or("待点选认领");
+                        let (_, tile_resp) = ui
+                            .container(
+                                Style::column()
+                                    .w(112)
+                                    .p(7)
+                                    .gap(4)
+                                    .items_center()
+                                    .bg(if is_sel {
+                                        Color::hex(0x13263a)
+                                    } else {
+                                        Color::hex(0x09101d)
+                                    })
+                                    .border(if is_sel { 2 } else { 1 }, b_col)
+                                    .rounded(12),
+                            )
+                            .children_with_response(|ui| {
+                                ui.text(format_args!("{} · {}★", det.slot_label, det.star))
+                                    .text_size(10.5)
+                                    .text_color(Color::hex(0x94a3b8))
+                                    .truncate();
+                                if let Some(bmp) = bmp_opt {
+                                    ui.image(bmp).size(56, 56).alt(&det.slot_label);
+                                }
+                                ui.text(format_args!(
+                                    "{}{}",
+                                    guess,
+                                    if det.is_ingame_tpl { "✓" } else { "" }
+                                ))
+                                .text_size(11.5)
+                                .font_bold()
+                                .text_color(if det.matched_name.is_some() {
+                                    Color::hex(0x38bdf8)
+                                } else {
+                                    Color::hex(0xfbbf24)
+                                })
+                                .truncate();
+                            });
+                        if tile_resp.clicked() {
+                            pick_crop_idx = Some(idx);
+                        }
+                    }
+                });
+
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.text(format_args!(
+                        "将选中切片 #{} 保存为当前赛季实机模板：",
+                        self.selected_sprite_crop_idx + 1
+                    ))
+                    .text_size(12.0)
+                    .font_bold();
+                    ui.container(Style::row().w(240)).children(|ui| {
+                        ui.text_input(&mut self.sprite_calib_hero_filter)
+                            .icon(IconName::Search)
+                            .clearable()
+                            .placeholder("筛选英雄中文名...");
+                    });
+                });
+
+                let q = self.sprite_calib_hero_filter.trim().to_string();
+                ui.flow().w_fill().gap(6).children(|ui| {
+                    for ch in self
+                        .kb
+                        .champions
+                        .iter()
+                        .filter(|c| q.is_empty() || c.name.contains(&q))
+                        .take(36)
+                    {
+                        if ui
+                            .button(format!("{}({}费)", ch.name, ch.cost))
+                            .outline()
+                            .small()
+                            .clicked()
+                        {
+                            save_for_hero = Some(ch.name.clone());
+                        }
+                    }
+                });
+            }
+        });
+
+        if act_extract_live {
+            self.extract_sprite_candidates_from_source(true);
+        } else if act_extract_file {
+            self.extract_sprite_candidates_from_source(false);
+        }
+        if let Some(idx) = pick_crop_idx {
+            self.selected_sprite_crop_idx = idx;
+        }
+        if let Some(hero_name) = save_for_hero
+            && let Some((det, _)) = self
+                .sprite_calib_candidates
+                .get(self.selected_sprite_crop_idx)
+                .cloned()
+        {
+            match self
+                .kb
+                .save_ingame_sprite_template(&self.base_dir, &hero_name, &det.crop_image)
+            {
+                Ok(saved_p) => {
+                    if let Some((slot_det, _)) = self
+                        .sprite_calib_candidates
+                        .get_mut(self.selected_sprite_crop_idx)
+                    {
+                        slot_det.matched_name = Some(hero_name.clone());
+                        slot_det.is_ingame_tpl = true;
+                        slot_det.confidence = 1.0;
+                    }
+                    self.status_banner = format!(
+                        "✅ 已永久记录【{hero_name}】真实画面模板 -> {}（当前版本自动最高优先级生效）",
+                        saved_p.file_name().and_then(|s| s.to_str()).unwrap_or("")
+                    );
+                }
+                Err(e) => {
+                    self.status_banner = format!("⚠️ 保存模板失败: {e}");
+                }
+            }
         }
     }
 
@@ -6809,8 +7133,12 @@ impl App for TftHarnessApp {
                     capture_ms,
                     is_black,
                     preview_rgba,
+                    frame_720p,
                 } => {
                     self.missing_window_streak = 0;
+                    if let Some(f720) = frame_720p {
+                        self.latest_captured_frame = Some(f720);
+                    }
                     if let Some((pw, ph, raw)) = preview_rgba
                         && let Some(bmp) = Bitmap::from_rgba(pw, ph, raw)
                     {

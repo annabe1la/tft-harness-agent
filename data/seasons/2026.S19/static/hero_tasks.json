@@ -1,0 +1,582 @@
+[
+  {
+    "Name": "可酷伯",
+    "apiname": "DA_Kobuko19",
+    "Cost": 1,
+    "desc": "2星【吉格斯】携带着1件装备",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100610.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [],
+      "champions": [
+        "DA_Ziggs19"
+      ],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 1
+    }
+  },
+  {
+    "Name": "萨勒芬妮",
+    "apiname": "DA_Seraphine19_Indie",
+    "Cost": 2,
+    "desc": "在第2阶段选秀前刷新4次。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100636.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "拉露恩",
+    "apiname": "DA_Alune19",
+    "Cost": 4,
+    "desc": "在战斗中登场4个不同的【心之钢】或【天才】弈子。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100576.png",
+    "requiredLevel": 7,
+    "dependencies": {
+      "traits": [
+        "DA_Heartsteel19",
+        "DA_Prodigy19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "伊芙琳",
+    "apiname": "DA_Evelynn19",
+    "Cost": 3,
+    "desc": "在战斗中登场3个不同的【K/DA】或【非主流】弈子",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100591.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_KDA19",
+        "DA_Renegade19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "提伯斯",
+    "apiname": "DA_Tibbers19",
+    "Cost": 3,
+    "desc": "2星【安妮】携带着1件装备。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100647.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [],
+      "champions": [
+        "DA_Annie19"
+      ],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 1
+    }
+  },
+  {
+    "Name": "艾希",
+    "apiname": "DA_Ashe19",
+    "Cost": 2,
+    "desc": "1个【海之歌】弈子携带着2件装备。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100580.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_OceanSong19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 2
+    }
+  },
+  {
+    "Name": "璐璐",
+    "apiname": "DA_Lulu19",
+    "Cost": 2,
+    "desc": "使你的【高能流行】弈子在该羁绊激活时施放10次技能。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100617.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_GlitterBomb19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "崔丝塔娜",
+    "apiname": "DA_Tristana19",
+    "Cost": 2,
+    "desc": "在激活【高能流行】的情况下达成5次击杀",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100648.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_GlitterBomb19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "金克丝",
+    "apiname": "DA_Jinx19",
+    "Cost": 4,
+    "desc": "3件装备配备在1个【离子火花】或【音乐制作人】弈子身上。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100603.png",
+    "requiredLevel": 7,
+    "dependencies": {
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Hitmaker19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 3
+    }
+  },
+  {
+    "Name": "凯尔",
+    "apiname": "DA_Kayle19",
+    "Cost": 4,
+    "desc": "4个不同的【五杀乐队】或【迅击鼓手】弈子。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100607.png",
+    "requiredLevel": 7,
+    "dependencies": {
+      "traits": [
+        "DA_Pentakill19",
+        "DA_Swiftstriker19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "锤石",
+    "apiname": "DA_Thresh19",
+    "Cost": 4,
+    "desc": "让敌人因【古典乐】而【沉醉】275秒",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100646.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_Virtuosos19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "薇恩",
+    "apiname": "DA_Vayne19",
+    "Cost": 4,
+    "desc": "5独特星级总数的【摇滚恶魔】或【花式射手】。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100651.png",
+    "requiredLevel": 7,
+    "dependencies": {
+      "traits": [
+        "DA_DemonVision19",
+        "DA_Trickshot19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "悟空",
+    "apiname": "DA_Wukong19",
+    "Cost": 4,
+    "desc": "在登场了【霞】的状态下，友军们造成25000伤害。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100655.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [],
+      "champions": [
+        "DA_Xayah19"
+      ],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "亚索",
+    "apiname": "DA_Yasuo19",
+    "Cost": 4,
+    "desc": "6独特星级总数的【真实伤害】或【舞者】弈子。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100657.png",
+    "requiredLevel": 7,
+    "dependencies": {
+      "traits": [
+        "DA_TrueDamage19",
+        "DA_Mosher19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "扎克",
+    "apiname": "DA_Zac19",
+    "Cost": 4,
+    "desc": "7个不同的【海之歌】或【主宰】弈子。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100662.png",
+    "requiredLevel": 7,
+    "dependencies": {
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Juggernaut19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "阿卡丽KDA",
+    "apiname": "DA_AkaliKDA19",
+    "Cost": 5,
+    "desc": "12独特星级总数的【K/DA】，且未解锁【阿卡丽(真实伤害)】。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100573.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_KDA19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [
+        "DA_Akali_TrueDamage19"
+      ],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "阿卡丽真实伤害",
+    "apiname": "DA_Akali_TrueDamage19",
+    "Cost": 5,
+    "desc": "赚取320来自【真实伤害】的【珠光贵气】，且未解锁【阿卡丽(K/DA)】。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100574.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_TrueDamage19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [
+        "DA_AkaliKDA19"
+      ],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "厄斐琉斯",
+    "apiname": "DA_Aphelios19",
+    "Cost": 5,
+    "desc": "2星【拉露恩】或【永恩】。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100579.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [],
+      "champions": [
+        "DA_Alune19",
+        "DA_Yone19"
+      ],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "格温",
+    "apiname": "DA_Gwen19",
+    "Cost": 5,
+    "desc": "【离子火花粉丝】热情应援250次。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100598.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_IonicSpark19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "李青",
+    "apiname": "DA_LeeSin19",
+    "Cost": 5,
+    "desc": "在登场了【霞】的状态下造成40玩家伤害。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100612.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [],
+      "champions": [
+        "DA_Xayah19"
+      ],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "莫德凯撒",
+    "apiname": "DA_Mordekaiser19",
+    "Cost": 5,
+    "desc": "9独特星级总数的【五杀乐队】。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100622.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_Pentakill19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "派克",
+    "apiname": "DA_Pyke19",
+    "Cost": 5,
+    "desc": "战斗结束时拥有85或更多金币。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100628.png",
+    "requiredLevel": 7,
+    "dependencies": {
+      "traits": [],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "塔莉娅",
+    "apiname": "DA_Taliyah19",
+    "Cost": 5,
+    "desc": "每个费用的1个弈子在开战时位于【海之歌】格子内。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100643.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_OceanSong19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "弗拉基米尔",
+    "apiname": "DA_Vladimir19",
+    "Cost": 5,
+    "desc": "仅1个弈子处在战场的前两排。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100654.png",
+    "requiredLevel": 8,
+    "dependencies": {
+      "traits": [],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "纳什男爵",
+    "apiname": "DA_BaronNashor19",
+    "Cost": 7,
+    "desc": "集齐全部5个男爵乐团成员；使用你最强大的那个【玛尔扎哈】造成60000伤害。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100583.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [],
+      "champions": [
+        "DA_Malzahar19"
+      ],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "迦娜",
+    "apiname": "DA_Janna19",
+    "Cost": 5,
+    "desc": "在登场了【霞】的状态下赚取25利息。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100600.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [],
+      "champions": [
+        "DA_Xayah19"
+      ],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "史密奇",
+    "apiname": "DA_Smeech19",
+    "Cost": 7,
+    "desc": "激活9个及以上的非单人羁绊",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100639.png",
+    "requiredLevel": 9,
+    "dependencies": {
+      "traits": [],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "娑娜",
+    "apiname": "DA_Sona19",
+    "Cost": 7,
+    "desc": "【合奏】弈子在玩家对战期间【灵光一闪】15次。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100640.png",
+    "requiredLevel": 10,
+    "dependencies": {
+      "traits": [
+        "DA_Collab19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "提莫",
+    "apiname": "DA_Teemo19",
+    "Cost": 5,
+    "desc": "收集900来自【高能流行】的【热度】。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100645.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_GlitterBomb19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "洛",
+    "apiname": "DA_Rakan19",
+    "Cost": 7,
+    "desc": "在8级及以上连续赢得4场战斗；在8级及以上连续输掉3场战斗",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100630.png",
+    "requiredLevel": 8,
+    "dependencies": {
+      "traits": [],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 0
+    }
+  },
+  {
+    "Name": "莎弥拉",
+    "apiname": "DA_Samira19",
+    "Cost": 2,
+    "desc": "1个【古典乐】、【非主流】或【花式射手】弈子携带2件装备。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100634.png",
+    "requiredLevel": null,
+    "dependencies": {
+      "traits": [
+        "DA_Virtuosos19",
+        "DA_Renegade19",
+        "DA_Trickshot19"
+      ],
+      "champions": [],
+      "augments": [],
+      "items": [],
+      "excludedChampions": [],
+      "equipCount": 2
+    }
+  },
+  {
+    "Name": "阿利斯塔",
+    "apiname": "DA_Alistar19",
+    "Cost": 4,
+    "desc": "1件【锁子甲】配备给1个术师或射手弈子。",
+    "img": "https://game.gtimg.cn/images/lol/act/img/tft/champions/100575.png",
+    "requiredLevel": 7,
+    "dependencies": {
+      "traits": [],
+      "champions": [],
+      "augments": [],
+      "items": [
+        "DA_Component_ChainVest"
+      ],
+      "excludedChampions": [],
+      "equipCount": 1
+    }
+  }
+]

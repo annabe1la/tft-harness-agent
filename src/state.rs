@@ -191,6 +191,9 @@ pub struct BoardState {
     /// 左侧羁绊栏全量观测到的羁绊计数（包含已激活与 1/2、1/3 未激活行，专用于野怪单张奖励卡反推）
     #[serde(default)]
     pub all_observed_traits: BTreeMap<String, u8>,
+    /// 整局单一 MatchContext 当前稳态锚定的主推阵容 ID（迟滞防抖锁，防止前期因微弱分差或商店刷新反复横跳）
+    #[serde(default)]
+    pub active_recommended_deck_id: Option<String>,
 }
 
 impl BoardState {
@@ -304,6 +307,7 @@ impl BoardState {
         self.pending_anvil_items.clear();
         self.orb_reward_units.clear();
         self.all_observed_traits.clear();
+        self.active_recommended_deck_id = None;
         self.ally_units.clear();
         self.bench_units.clear();
         self.shop_cards.clear();
@@ -353,6 +357,7 @@ impl Default for BoardState {
             pending_anvil_items: Vec::new(),
             orb_reward_units: Vec::new(),
             all_observed_traits: BTreeMap::new(),
+            active_recommended_deck_id: None,
         }
     }
 }

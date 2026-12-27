@@ -4,9 +4,27 @@ use crate::kb::KnowledgeBase;
 use crate::state::{BoardCellZone, BoardState, UnitInstance};
 use base64::Engine;
 use image::{DynamicImage, GenericImageView, Rgba, RgbaImage};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
+
+pub const STANDARD_720P_W: u32 = 1280;
+pub const STANDARD_720P_H: u32 = 720;
+
+/// `1280×720` 标准画布上由头顶 2D 血条锚定检出的单个棋盘/备战席静止棋子切片（兼供实战识别与 Tab 5 一键点选录模）
+#[derive(Debug, Clone)]
+pub struct DetectedSpriteCrop {
+    pub slot_label: String,
+    pub is_bench: bool,
+    pub is_enemy: bool,
+    pub zone: BoardCellZone,
+    pub star: u8,
+    pub matched_name: Option<String>,
+    pub confidence: f32,
+    pub is_ingame_tpl: bool,
+    pub items: Vec<String>,
+    pub crop_image: DynamicImage,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct NormRect(pub f32, pub f32, pub f32, pub f32);
@@ -265,7 +283,21 @@ impl VisionPipeline {
         max_lum < 12.0 && (sum_lum / n) < 3.5
     }
 
-    /// 按当前配置执行【游戏内容窗口捕获 (Win32 RiotWindowClass + GetClientRect 零权限 1 像素精准裁切优先)】或【全屏屏幕捕获】
+    /// 将任意客户区截图统一归一化至 FGA 同款 `1280×720` 标准视觉坐标系，彻底消除不同窗口大小对棋子/装备模板尺度的影响
+    pub fn normalize_to_720p(img: &DynamicImage) -> DynamicImage {
+        let (w, h) = img.dimensions();
+        if w == STANDARD_720P_W && h == STANDARD_720P_H {
+            img.clone()
+        } else {
+            img.resize_exact(
+                STANDARD_720P_W,
+                STANDARD_720P_H,
+                image::imageops::FilterType::Triangle,
+            )
+        }
+    }
+
+    /// 按当前配置执行【游戏内容窗口捕获 (WGC 窗口纹理直抓零遮挡优先 + PerMonitorV2 物理对齐 Win32 客户区兜底)】或【全屏屏幕捕获】
     pub fn capture_by_config(cfg: &CaptureConfig) -> Result<CapturedFrameInfo, String> {
         let t0 = Instant::now();
         let kw = if cfg.window_keyword.trim().is_empty() {
@@ -274,26 +306,144 @@ impl VisionPipeline {
             cfg.window_keyword.trim()
         };
 
-        // 0. Windows 平台最高优通道：使用零权限 Win32 GetClassNameW("RiotWindowClass") + GetClientRect + ClientToScreen
-        //    完全不触发受腾讯 ACE 保护的 OpenProcess，且在任意系统 DPI 及窗口/屏幕捕获模式下均能 1 像素零偏差切出无标题栏纯净客户区！
-        #[cfg(target_os = "windows")]
-        if let Some((cx, cy, cw, ch, win_label)) = query_win32_tft_client_screen_rect(kw)
-            && let Ok(monitors) = xcap::Monitor::all()
-        {
-            let center_x = cx + (cw as i32) / 2;
-            let center_y = cy + (ch as i32) / 2;
-            let target_mon = monitors
-                .iter()
-                .find(|m| {
-                    let mx = m.x().unwrap_or(0);
-                    let my = m.y().unwrap_or(0);
-                    let mw = m.width().unwrap_or(0) as i32;
-                    let mh = m.height().unwrap_or(0) as i32;
-                    center_x >= mx && center_x < mx + mw && center_y >= my && center_y < my + mh
-                })
-                .or_else(|| monitors.first());
+        if cfg.source_type != "screen" {
+            if let Ok(windows) = xcap::Window::all() {
+                let self_pid = std::process::id();
+                let mut best: Option<(u32, xcap::Window, String, u32, u32)> = None;
+                for win in windows {
+                    if win.is_minimized().unwrap_or(false) || win.pid().ok() == Some(self_pid) {
+                        continue;
+                    }
+                    let w = win.width().unwrap_or(0);
+                    let h = win.height().unwrap_or(0);
+                    if w < 640 || h < 360 {
+                        continue;
+                    }
+                    let title = win.title().unwrap_or_default();
+                    let app = win.app_name().unwrap_or_default();
+                    let sc = Self::score_game_window_match(&title, &app, kw);
+                    if sc > 0
+                        && best
+                            .as_ref()
+                            .is_none_or(|b| sc > b.0 || (sc == b.0 && w * h > b.3 * b.4))
+                    {
+                        let disp = if !title.trim().is_empty() {
+                            title.trim().to_string()
+                        } else {
+                            app.trim().to_string()
+                        };
+                        best = Some((sc, win, disp, w, h));
+                    }
+                }
 
-            if let Some(mon) = target_mon
+                if let Some((_, target_win, win_label, ww, wh)) = best {
+                    // 1. 首选 WGC / 原生窗口纹理直接捕获（不受桌面其他悬浮窗遮挡影响），剥离标题栏后归一化 1280×720
+                    if let Ok(rgba) = target_win.capture_image()
+                        && !Self::is_rgba_black_frame(&rgba)
+                    {
+                        let client_img =
+                            Self::strip_window_decorations(DynamicImage::ImageRgba8(rgba));
+                        let (cw, ch) = client_img.dimensions();
+                        return Ok(CapturedFrameInfo {
+                            image: client_img,
+                            source_label: format!("WGC游戏客户区: {win_label} ({cw}×{ch})"),
+                            capture_ms: t0.elapsed().as_millis(),
+                            is_black_frame: false,
+                        });
+                    }
+
+                    // 2. Windows 零权限 Win32 RiotWindowClass + PerMonitorV2 1:1 物理像素客户区裁剪兜底
+                    #[cfg(target_os = "windows")]
+                    if let Some((cx, cy, cw, ch, w32_label)) =
+                        query_win32_tft_client_screen_rect(kw)
+                        && let Ok(monitors) = xcap::Monitor::all()
+                    {
+                        let center_x = cx + (cw as i32) / 2;
+                        let center_y = cy + (ch as i32) / 2;
+                        let target_mon = monitors
+                            .iter()
+                            .find(|m| {
+                                let mx = m.x().unwrap_or(0);
+                                let my = m.y().unwrap_or(0);
+                                let mw = m.width().unwrap_or(0) as i32;
+                                let mh = m.height().unwrap_or(0) as i32;
+                                center_x >= mx
+                                    && center_x < mx + mw
+                                    && center_y >= my
+                                    && center_y < my + mh
+                            })
+                            .or_else(|| monitors.first());
+                        if let Some(mon) = target_mon
+                            && let Ok(mon_rgba) = mon.capture_image()
+                        {
+                            let mx = mon.x().unwrap_or(0);
+                            let my = mon.y().unwrap_or(0);
+                            let (mw, mh) = mon_rgba.dimensions();
+                            let x0 = (cx - mx).max(0) as u32;
+                            let y0 = (cy - my).max(0) as u32;
+                            if x0 < mw && y0 < mh {
+                                let crop_w = cw.min(mw - x0).max(1);
+                                let crop_h = ch.min(mh - y0).max(1);
+                                if crop_w >= 480 && crop_h >= 270 {
+                                    let client_img = DynamicImage::ImageRgba8(mon_rgba)
+                                        .crop_imm(x0, y0, crop_w, crop_h);
+                                    if !Self::is_rgba_black_frame(&client_img.to_rgba8()) {
+                                        return Ok(CapturedFrameInfo {
+                                            image: client_img,
+                                            source_label: format!(
+                                                "Win32物理客户区: {w32_label} ({crop_w}×{crop_h})"
+                                            ),
+                                            capture_ms: t0.elapsed().as_millis(),
+                                            is_black_frame: false,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. 跨平台显示器物理区域裁剪兜底
+                    if let (Ok(mon), Ok(wx), Ok(wy)) = (
+                        target_win.current_monitor(),
+                        target_win.x(),
+                        target_win.y(),
+                    ) && let Ok(mon_rgba) = mon.capture_image()
+                    {
+                        let mx = mon.x().unwrap_or(0);
+                        let my = mon.y().unwrap_or(0);
+                        let rel_x = (wx - mx).max(0) as u32;
+                        let rel_y = (wy - my).max(0) as u32;
+                        let (mw, mh) = mon_rgba.dimensions();
+                        if rel_x < mw && rel_y < mh {
+                            let cw = ww.min(mw - rel_x).max(1);
+                            let ch = wh.min(mh - rel_y).max(1);
+                            let raw_cropped =
+                                DynamicImage::ImageRgba8(mon_rgba).crop_imm(rel_x, rel_y, cw, ch);
+                            let client_img = Self::strip_window_decorations(raw_cropped);
+                            let (fw, fh) = client_img.dimensions();
+                            let black = Self::is_rgba_black_frame(&client_img.to_rgba8());
+                            return Ok(CapturedFrameInfo {
+                                image: client_img,
+                                source_label: format!(
+                                    "游戏窗口区域兜底: {win_label} ({fw}×{fh})"
+                                ),
+                                capture_ms: t0.elapsed().as_millis(),
+                                is_black_frame: black,
+                            });
+                        }
+                    }
+
+                    return Err(format!(
+                        "捕获游戏窗口 [{win_label}] 返回黑帧或失败（请确认游戏窗口未最小化）"
+                    ));
+                }
+            }
+
+            // 若 xcap::Window 未枚举到，仍尝试 Win32 RiotWindowClass 直接定位
+            #[cfg(target_os = "windows")]
+            if let Some((cx, cy, cw, ch, win_label)) = query_win32_tft_client_screen_rect(kw)
+                && let Ok(monitors) = xcap::Monitor::all()
+                && let Some(mon) = monitors.first()
                 && let Ok(mon_rgba) = mon.capture_image()
             {
                 let mx = mon.x().unwrap_or(0);
@@ -307,8 +457,7 @@ impl VisionPipeline {
                     if crop_w >= 480 && crop_h >= 270 {
                         let client_img =
                             DynamicImage::ImageRgba8(mon_rgba).crop_imm(x0, y0, crop_w, crop_h);
-                        let black = Self::is_rgba_black_frame(&client_img.to_rgba8());
-                        if !black {
+                        if !Self::is_rgba_black_frame(&client_img.to_rgba8()) {
                             return Ok(CapturedFrameInfo {
                                 image: client_img,
                                 source_label: format!(
@@ -321,86 +470,54 @@ impl VisionPipeline {
                     }
                 }
             }
+
+            return Err(format!(
+                "WindowNotFound:未检测到运行中的游戏窗口（目标: {kw}）"
+            ));
         }
 
-        if cfg.source_type != "screen" {
-            let windows = xcap::Window::all().map_err(|e| format!("枚举系统窗口失败: {e}"))?;
-            let self_pid = std::process::id();
-
-            let mut best: Option<(u32, xcap::Window, String, u32, u32)> = None;
-            for win in windows {
-                if win.is_minimized().unwrap_or(false) || win.pid().ok() == Some(self_pid) {
-                    continue;
-                }
-                let w = win.width().unwrap_or(0);
-                let h = win.height().unwrap_or(0);
-                if w < 640 || h < 360 {
-                    continue;
-                }
-                let title = win.title().unwrap_or_default();
-                let app = win.app_name().unwrap_or_default();
-                let sc = Self::score_game_window_match(&title, &app, kw);
-                if sc > 0 && best.as_ref().is_none_or(|b| sc > b.0 || (sc == b.0 && w * h > b.3 * b.4)) {
-                    let disp = if !title.trim().is_empty() {
-                        title.trim().to_string()
-                    } else {
-                        app.trim().to_string()
-                    };
-                    best = Some((sc, win, disp, w, h));
-                }
-            }
-
-            let Some((_, target_win, win_label, ww, wh)) = best else {
-                return Err(format!(
-                    "WindowNotFound:未检测到运行中的游戏窗口（目标: {kw}）"
-                ));
-            };
-
-            // 1. 首选 WGC / 原生窗口纹理直接捕获，并自动剥离 Windows 窗口模式顶部 ~32px 系统标题栏与细边框！
-            if let Ok(rgba) = target_win.capture_image()
-                && !Self::is_rgba_black_frame(&rgba)
-            {
-                let client_img = Self::strip_window_decorations(DynamicImage::ImageRgba8(rgba));
-                let (cw, ch) = client_img.dimensions();
-                return Ok(CapturedFrameInfo {
-                    image: client_img,
-                    source_label: format!("游戏窗口客户区: {win_label} ({cw}×{ch})"),
-                    capture_ms: t0.elapsed().as_millis(),
-                    is_black_frame: false,
-                });
-            }
-
-            // 2. 防黑屏硬件兜底：按该游戏窗口在所在显示器上的物理矩形进行硬件屏幕裁剪 + 自动剥离标题栏
-            if let (Ok(mon), Ok(wx), Ok(wy)) = (
-                target_win.current_monitor(),
-                target_win.x(),
-                target_win.y(),
-            ) && let Ok(mon_rgba) = mon.capture_image()
+        // 全屏屏幕捕获模式（若在全屏屏幕上检测到窗口化 TFT 客户区，同样自动精准裁出无标题栏客户区！）
+        #[cfg(target_os = "windows")]
+        if let Some((cx, cy, cw, ch, win_label)) = query_win32_tft_client_screen_rect(kw)
+            && let Ok(monitors) = xcap::Monitor::all()
+        {
+            let center_x = cx + (cw as i32) / 2;
+            let center_y = cy + (ch as i32) / 2;
+            if let Some(mon) = monitors
+                .iter()
+                .find(|m| {
+                    let mx = m.x().unwrap_or(0);
+                    let my = m.y().unwrap_or(0);
+                    let mw = m.width().unwrap_or(0) as i32;
+                    let mh = m.height().unwrap_or(0) as i32;
+                    center_x >= mx && center_x < mx + mw && center_y >= my && center_y < my + mh
+                })
+                && let Ok(mon_rgba) = mon.capture_image()
             {
                 let mx = mon.x().unwrap_or(0);
                 let my = mon.y().unwrap_or(0);
-                let rel_x = (wx - mx).max(0) as u32;
-                let rel_y = (wy - my).max(0) as u32;
                 let (mw, mh) = mon_rgba.dimensions();
-                if rel_x < mw && rel_y < mh {
-                    let cw = ww.min(mw - rel_x).max(1);
-                    let ch = wh.min(mh - rel_y).max(1);
-                    let raw_cropped = DynamicImage::ImageRgba8(mon_rgba).crop_imm(rel_x, rel_y, cw, ch);
-                    let client_img = Self::strip_window_decorations(raw_cropped);
-                    let (fw, fh) = client_img.dimensions();
-                    let black = Self::is_rgba_black_frame(&client_img.to_rgba8());
-                    return Ok(CapturedFrameInfo {
-                        image: client_img,
-                        source_label: format!("游戏窗口区域兜底: {win_label} ({fw}×{fh})"),
-                        capture_ms: t0.elapsed().as_millis(),
-                        is_black_frame: black,
-                    });
+                let x0 = (cx - mx).max(0) as u32;
+                let y0 = (cy - my).max(0) as u32;
+                if x0 < mw && y0 < mh {
+                    let crop_w = cw.min(mw - x0).max(1);
+                    let crop_h = ch.min(mh - y0).max(1);
+                    if crop_w >= 480 && crop_h >= 270 {
+                        let client_img =
+                            DynamicImage::ImageRgba8(mon_rgba).crop_imm(x0, y0, crop_w, crop_h);
+                        if !Self::is_rgba_black_frame(&client_img.to_rgba8()) {
+                            return Ok(CapturedFrameInfo {
+                                image: client_img,
+                                source_label: format!(
+                                    "屏幕内TFT客户区: {win_label} ({crop_w}×{crop_h})"
+                                ),
+                                capture_ms: t0.elapsed().as_millis(),
+                                is_black_frame: false,
+                            });
+                        }
+                    }
                 }
             }
-
-            return Err(format!(
-                "捕获游戏窗口 [{win_label}] 返回黑帧或失败（请确认游戏窗口未最小化）"
-            ));
         }
 
         // 全屏屏幕捕获模式
@@ -823,11 +940,7 @@ impl VisionPipeline {
     }
 
     pub fn encode_jpeg_base64(img: &DynamicImage) -> Option<String> {
-        let resized = if img.width() > 1280 {
-            img.resize(1280, 720, image::imageops::FilterType::Triangle)
-        } else {
-            img.clone()
-        };
+        let resized = Self::normalize_to_720p(img);
         let mut buf = std::io::Cursor::new(Vec::new());
         resized.write_to(&mut buf, image::ImageFormat::Jpeg).ok()?;
         Some(base64::engine::general_purpose::STANDARD.encode(buf.into_inner()))
@@ -1015,6 +1128,9 @@ impl VisionPipeline {
         let parsed_xp_pair = parse_xp_slash_pair(&slots[3]);
         let parsed_hp = parse_first_int(&slots[4]).filter(|&hp| (1..=100).contains(&hp));
         let current_fought_opponent = parse_opponent_banner_name(&slots[5]);
+        let is_viewing_away_board = slots[5].contains("正在观看")
+            || slots[11].contains("回到主场")
+            || slots[11].contains("返回主场");
 
         let mut detected_shop = Vec::new();
         for s_txt in &slots[6..11] {
@@ -1192,15 +1308,14 @@ impl VisionPipeline {
             });
         }
 
-        // 0-Token 商店消费买牌增量追踪：若同阶段内金币减少且商店比上一帧恰好少了几张卡且费用吻合，自动记入我方已购牌账本！
+        // 0-Token 商店消费买牌增量追踪：支持买完最后一张牌变全空槽，只要同阶段内金币减少额与消失卡牌费用吻合即入账！
         if board.stage == prev_stage
             && !prev_shop.is_empty()
-            && !detected_shop.is_empty()
             && detected_shop.len() < prev_shop.len()
             && prev_gold > board.gold
         {
             let spent = prev_gold - board.gold;
-            if (1..=15).contains(&spent) {
+            if (1..=21).contains(&spent) {
                 let mut rem_prev = prev_shop.clone();
                 for cur_card in &detected_shop {
                     if let Some(pos) = rem_prev.iter().position(|x| x == cur_card) {
@@ -1234,10 +1349,17 @@ impl VisionPipeline {
             }
             notes.push(format!("商店: {}", detected_shop.join("/")));
             board.shop_cards = detected_shop;
+        } else if has_shop_cards || parsed_gold.is_some() {
+            board.shop_cards.clear();
         }
 
-        // 左侧官方局内【真实激活羁绊栏 + 未激活 1/N 单卡羁绊 + 左侧装备席 + 野怪奖励卡双通道】识别（仅在我方自身视角生效）
-        if current_fought_opponent.is_none() {
+        // 统一归一化至 FGA 同款 1280×720 标准视觉画布，用于静态模板仓 ZNCC 识别棋盘与备战席棋子/装备
+        let canvas_720p = Self::normalize_to_720p(img);
+        let mut pvp_enemy_units = Vec::new();
+        let mut pvp_enemy_counts = BTreeMap::new();
+
+        // 在玩家主场视角（绝不因顶部 VS 交手横幅而误跳过！仅在明确按 1/2 切去客场观战时跳过）实时同步我方羁绊、装备席、备战席野怪掉卡与场上棋子
+        if !is_viewing_away_board {
             let trait_crop = ROI_TRAITS.crop(img);
             let (tw, th) = trait_crop.dimensions();
             if tw >= 24 && th >= 60 {
@@ -1258,10 +1380,12 @@ impl VisionPipeline {
                         notes.push(format!("羁绊: {}", tr_summary.join("/")));
                         board.active_traits = real_traits;
                     }
-                    // 通道 A：多羁绊唯一交集反推未经商店购买的野怪法球奖励棋子 / 开局初始棋子
+                    // 通道 A：多羁绊唯一交集反推未经商店购买的野怪法球奖励棋子 / 开局初始棋子（91.4% 棋子羁绊组合全库唯一）
                     let known_now = board.owned_unit_copies();
-                    let inferred_rewards = kb
-                        .infer_unpurchased_reward_units_from_traits(&board.all_observed_traits, &known_now);
+                    let inferred_rewards = kb.infer_unpurchased_reward_units_from_traits(
+                        &board.all_observed_traits,
+                        &known_now,
+                    );
                     if !inferred_rewards.is_empty() {
                         let mut newly_added = Vec::new();
                         for ru in inferred_rewards {
@@ -1276,14 +1400,71 @@ impl VisionPipeline {
                             }
                         }
                         if !newly_added.is_empty() {
-                            notes.push(format!("🎁野怪爆卡/在场: {}", newly_added.join("/")));
+                            notes.push(format!("🎁羁绊反推新卡: {}", newly_added.join("/")));
                         }
                     }
                 }
             }
 
-            // 通道 B：当右侧切至【战斗伤害统计栏】（此时无玩家血量侧栏）时，扫描我方参战 2D 头像并与左侧已观测羁绊交叉核验（0 假阳性）
-            if sidebar_players.is_empty() && !board.all_observed_traits.is_empty() {
+            // 通道 B：1280×720 静态模板仓 ZNCC 直接扫描我方棋盘与备战席 9 台位（含备战席未上场的野怪掉落棋子 + 场上星级 & 头顶 2D 装备！）
+            let sprite_hits = Self::scan_720p_board_and_bench_sprites(
+                kb,
+                &canvas_720p,
+                &board.all_observed_traits,
+            );
+            let mut bench_found = Vec::new();
+            let mut board_allies = Vec::new();
+            let mut board_enemies = Vec::new();
+            for hit in sprite_hits {
+                let Some(uname) = hit.matched_name else {
+                    continue;
+                };
+                if hit.is_enemy {
+                    let mut u = UnitInstance::new(uname.clone(), hit.star, hit.zone);
+                    u.items = hit.items;
+                    *pvp_enemy_counts.entry(uname).or_insert(0) += u.copies_equivalent();
+                    board_enemies.push(u);
+                } else if hit.is_bench {
+                    if !board.tracked_purchased_units.contains_key(&uname)
+                        && !board.orb_reward_units.contains(&uname)
+                    {
+                        board.orb_reward_units.push(uname.clone());
+                    }
+                    bench_found.push(uname);
+                } else {
+                    if !board.tracked_purchased_units.contains_key(&uname)
+                        && !board.orb_reward_units.contains(&uname)
+                    {
+                        board.orb_reward_units.push(uname.clone());
+                    }
+                    let mut u = UnitInstance::new(uname, hit.star, hit.zone);
+                    u.items = hit.items;
+                    board_allies.push(u);
+                }
+            }
+            if !bench_found.is_empty() {
+                notes.push(format!("备战席: {}", bench_found.join("/")));
+                board.bench_units = bench_found;
+            }
+            if !board_allies.is_empty() {
+                let ally_brief: Vec<String> = board_allies
+                    .iter()
+                    .take(5)
+                    .map(|u| format!("{}★{}", u.star, u.name))
+                    .collect();
+                notes.push(format!("场上: {}", ally_brief.join("/")));
+                board.ally_units = board_allies;
+            }
+            if !board_enemies.is_empty() {
+                board.enemy_units = board_enemies.clone();
+                pvp_enemy_units = board_enemies;
+            }
+
+            // 通道 C：若右侧恰好切在【战斗伤害统计栏】，用 2D 头像列做交叉补全
+            if sidebar_players.is_empty()
+                && board.ally_units.is_empty()
+                && !board.all_observed_traits.is_empty()
+            {
                 let my_recap =
                     Self::scan_avatar_column_with_stars(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
                 let mut verified_allies = Vec::new();
@@ -1309,8 +1490,8 @@ impl VisionPipeline {
                 }
             }
 
-            // 左侧装备席 0-Token 离线图标指纹扫描（捕获野怪掉落的散件、成装、金铲铲/金锅锅与转职纹章）
-            let rack_items = Self::scan_item_bench_zero_token(kb, img);
+            // 左侧装备席 0-Token 离线图标指纹扫描（统一基于 720p 标准画布）
+            let rack_items = Self::scan_item_bench_zero_token(kb, &canvas_720p);
             if !rack_items.is_empty() {
                 for it in &rack_items {
                     if kb.item_econ_modifiers.contains_key(it)
@@ -1330,14 +1511,25 @@ impl VisionPipeline {
             } else if has_shop_cards && !board.pending_anvil_items.is_empty() {
                 board.pending_anvil_items.clear();
             }
-        }
-
-        // 当玩家按 1 / 2 键切换到对手棋盘视角（顶部出现对手横幅名）时，顺手用 0-OCR 检测该对手备战席囤牌（不再从右侧玩家血量列乱扫小小英雄头像！）
-        let pvp_enemy_units = Vec::new();
-        let mut pvp_enemy_counts = BTreeMap::new();
-        if current_fought_opponent.is_some() {
-            let bench_hoard = Self::detect_bench_hoarding_zero_ocr(img);
-            if bench_hoard >= 5 {
+        } else {
+            // 玩家按 1 / 2 键切换到对手客场棋盘视角：用 720p 静态模板直接识别对手棋盘与备战席棋子，并检测囤牌追三
+            let opp_hits =
+                Self::scan_720p_board_and_bench_sprites(kb, &canvas_720p, &BTreeMap::new());
+            for hit in opp_hits {
+                if let Some(uname) = hit.matched_name {
+                    let mut u = UnitInstance::new(uname.clone(), hit.star, hit.zone);
+                    u.items = hit.items;
+                    *pvp_enemy_counts.entry(uname).or_insert(0) += u.copies_equivalent();
+                    if !hit.is_bench {
+                        pvp_enemy_units.push(u);
+                    }
+                }
+            }
+            if !pvp_enemy_units.is_empty() {
+                board.enemy_units = pvp_enemy_units.clone();
+            }
+            let bench_hoard = Self::detect_bench_hoarding_zero_ocr(&canvas_720p);
+            if bench_hoard >= 5 && pvp_enemy_counts.values().all(|&c| c < 5) {
                 let opp_trait_crop = ROI_TRAITS.crop(img);
                 if let Some(opp_tr_raw) = Self::ocr_crop(base_dir, &opp_trait_crop) {
                     let opp_traits = kb.match_active_traits_from_ocr(&opp_tr_raw);
@@ -1434,16 +1626,44 @@ impl VisionPipeline {
             return ScoutVisionExtract::default();
         }
 
-        // 1. 玩家按 1 / 2 键上下切看单家对手模式（0 OCR 头像扫描 + 备战席银星囤牌聚类）
-        let mut recap_units =
-            Self::scan_avatar_column_with_stars(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
-        if recap_units.is_empty() {
-            recap_units =
-                Self::scan_avatar_column_with_stars(kb, &ROI_ENEMY_RECAP_AVATARS.crop(img));
-        }
+        // 1. 玩家按 1 / 2 键上下切看单家对手模式：优先用 1280×720 静态模板仓 ZNCC 识别对手棋盘与备战席棋子（无需打开右侧伤害面板！）
+        let canvas_720p = Self::normalize_to_720p(img);
+        let sprite_hits = Self::scan_720p_board_and_bench_sprites(kb, &canvas_720p, &BTreeMap::new());
         let mut highest_cost_anchor: Option<(u8, String)> = None;
-        if !recap_units.is_empty() {
-            let mut enemy_instances = Vec::new();
+        let mut enemy_instances = Vec::new();
+        for hit in sprite_hits {
+            if let Some(name) = hit.matched_name
+                && let Some(ch) = kb.get_champion(&name)
+            {
+                let est_copies = match hit.star {
+                    3 => 9,
+                    2 => 3,
+                    _ => 1,
+                };
+                *counts.entry(name.clone()).or_insert(0) += est_copies;
+                if ch.cost >= 4
+                    && highest_cost_anchor
+                        .as_ref()
+                        .is_none_or(|(c, _)| ch.cost > *c || (ch.cost == *c && hit.star >= 2))
+                {
+                    highest_cost_anchor = Some((ch.cost, name.clone()));
+                }
+                if !hit.is_bench {
+                    let mut u = UnitInstance::new(name, hit.star, hit.zone);
+                    u.items = hit.items;
+                    enemy_instances.push(u);
+                }
+            }
+        }
+
+        // 若右侧恰好开了伤害统计头像列，补充交叉识别
+        if enemy_instances.is_empty() {
+            let mut recap_units =
+                Self::scan_avatar_column_with_stars(kb, &ROI_COMBAT_RECAP_AVATARS.crop(img));
+            if recap_units.is_empty() {
+                recap_units =
+                    Self::scan_avatar_column_with_stars(kb, &ROI_ENEMY_RECAP_AVATARS.crop(img));
+            }
             for (name, star) in recap_units {
                 if let Some(ch) = kb.get_champion(&name) {
                     let est_copies = match star {
@@ -1467,9 +1687,9 @@ impl VisionPipeline {
                     enemy_instances.push(UnitInstance::new(name, star, zone));
                 }
             }
-            if !enemy_instances.is_empty() {
-                board.enemy_units = enemy_instances;
-            }
+        }
+        if !enemy_instances.is_empty() {
+            board.enemy_units = enemy_instances;
         }
 
         let bench_hoard_copies = Self::detect_bench_hoarding_zero_ocr(img);
@@ -1897,6 +2117,294 @@ impl VisionPipeline {
         }
     }
 
+    /// `1280×720` 标准画布下头顶 2D 血条锚定棋盘 + 备战席 9 槽静止棋子、星级与穿戴 2D 装备扫描器：
+    /// 1) 无需打开右侧伤害面板，直接识别我方棋盘、备战席未上场野怪掉落棋子、以及对手棋盘棋子；
+    /// 2) 同时返回 `DetectedSpriteCrop` 切片清单，供 Tab 5「看视频 / 截图点选一键记录模板」直接展示与落盘。
+    pub fn scan_720p_board_and_bench_sprites(
+        kb: &KnowledgeBase,
+        img_any: &DynamicImage,
+        observed_ally_traits: &BTreeMap<String, u8>,
+    ) -> Vec<DetectedSpriteCrop> {
+        let canvas = Self::normalize_to_720p(img_any);
+        let rgba = canvas.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        if w < STANDARD_720P_W || h < STANDARD_720P_H {
+            return Vec::new();
+        }
+
+        // 由左侧已观测羁绊构造我方场上棋子优先候选子集（备战席野怪掉卡不受此限制，直接扫全库）
+        let ally_trait_candidates: BTreeSet<String> = if observed_ally_traits.is_empty() {
+            BTreeSet::new()
+        } else {
+            kb.champions
+                .iter()
+                .filter(|c| c.traits.iter().any(|t| observed_ally_traits.contains_key(t)))
+                .map(|c| c.name.clone())
+                .collect()
+        };
+
+        let is_ally_hp_px = |p: &Rgba<u8>| -> bool {
+            let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+            (g >= 155 && g > r + 32 && g > b + 20)
+                || (g >= 175 && b >= 145 && r <= 120)
+        };
+        let is_enemy_hp_px = |p: &Rgba<u8>| -> bool {
+            let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+            r >= 170 && r > g + 42 && r > b + 42
+        };
+
+        let detect_star_around_bar = |cx: u32, bar_y: u32| -> u8 {
+            let x0 = cx.saturating_sub(36);
+            let x1 = (cx + 12).min(w);
+            let y0 = bar_y.saturating_sub(8);
+            let y1 = (bar_y + 10).min(h);
+            let (mut gold_px, mut silver_px, mut bronze_px) = (0u32, 0u32, 0u32);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = rgba.get_pixel(x, y);
+                    let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+                    let spread = r.max(g).max(b) - r.min(g).min(b);
+                    if r >= 228 && g >= 182 && b <= 105 && (r - b) >= 115 {
+                        gold_px += 1;
+                    } else if r >= 210 && g >= 212 && b >= 216 && spread <= 22 {
+                        silver_px += 1;
+                    } else if (155..=222).contains(&r)
+                        && (96..=162).contains(&g)
+                        && b <= 94
+                        && (r - b) >= 62
+                    {
+                        bronze_px += 1;
+                    }
+                }
+            }
+            if gold_px >= 14 {
+                3
+            } else if silver_px >= 12 {
+                2
+            } else if bronze_px >= 8 {
+                1
+            } else {
+                1
+            }
+        };
+
+        let scan_overhead_items = |cx: u32, bar_top_y: u32| -> Vec<String> {
+            if kb.item_icon_sigs.is_empty() || bar_top_y < 20 {
+                return Vec::new();
+            }
+            // 兼容 1 件(居中)、2 件(双格对称) 与 3 件(三格并排) 及左侧星级徽章偏移：采用 4px 水平微步进 + 1D NMS 对齐图标正中心
+            let box_s = 17u32;
+            let mut raw_hits: Vec<(i32, f32, String)> = Vec::new();
+            for dy in [20u32, 17u32] {
+                let iy0 = bar_top_y.saturating_sub(dy);
+                let mut dx = -26i32;
+                while dx <= 20 {
+                    let ix0 = (cx as i32 + dx - (box_s as i32 / 2))
+                        .clamp(0, (w - box_s) as i32) as u32;
+                    let sub = canvas.crop_imm(ix0, iy0, box_s, box_s.min(h - iy0));
+                    if let Some((iname, conf)) = kb.match_item_icon_crop(&sub)
+                        && conf >= 0.64
+                    {
+                        if let Some(existing) =
+                            raw_hits.iter_mut().find(|(prev_dx, _, _)| (dx - *prev_dx).abs() < 14)
+                        {
+                            if conf > existing.1 {
+                                *existing = (dx, conf, iname);
+                            }
+                        } else {
+                            raw_hits.push((dx, conf, iname));
+                        }
+                    }
+                    dx += 4;
+                }
+            }
+            raw_hits.sort_by_key(|(dx, _, _)| *dx);
+            raw_hits.into_iter().take(3).map(|(_, _, n)| n).collect()
+        };
+
+        let mut results = Vec::new();
+
+        // ---------------- A. 扫描备战席 9 个固定台位 (100% 覆盖未上场野怪掉落棋子) ----------------
+        for (slot_idx, rect) in ROI_BENCH_SLOTS.iter().enumerate() {
+            let sx1 = ((rect.0 * w as f32) as u32).min(w - 8);
+            let sy1 = ((rect.1 * h as f32) as u32).min(h - 12);
+            let sx2 = ((rect.2 * w as f32) as u32).clamp(sx1 + 8, w);
+            let sy2 = ((rect.3 * h as f32) as u32).clamp(sy1 + 12, h);
+            let sw = sx2 - sx1;
+            let sh = sy2 - sy1;
+            let head_end = sy1 + (sh * 34 / 100).max(8);
+
+            let mut best_bar_row: Option<(u32, u32)> = None;
+            let mut star_badge_px = 0u32;
+            for y in sy1..head_end {
+                let mut row_hp = 0u32;
+                for x in sx1..sx2 {
+                    let p = rgba.get_pixel(x, y);
+                    if is_ally_hp_px(p) || is_enemy_hp_px(p) {
+                        row_hp += 1;
+                    } else {
+                        let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+                        let spread = r.max(g).max(b) - r.min(g).min(b);
+                        if (r >= 212 && g >= 214 && b >= 218 && spread <= 22)
+                            || ((160..=225).contains(&r)
+                                && (100..=165).contains(&g)
+                                && b <= 92
+                                && (r - b) >= 65)
+                        {
+                            star_badge_px += 1;
+                        }
+                    }
+                }
+                if row_hp >= 14
+                    && best_bar_row.as_ref().is_none_or(|(_, cnt)| row_hp >= *cnt)
+                {
+                    best_bar_row = Some((y, row_hp));
+                }
+            }
+
+            if best_bar_row.is_none() && star_badge_px < 18 {
+                continue;
+            }
+            let cx = sx1 + sw / 2;
+            let bar_y = best_bar_row.map(|(y, _)| y).unwrap_or(sy1 + 10);
+            let star = detect_star_around_bar(cx, bar_y);
+            let items = scan_overhead_items(cx, bar_y.saturating_sub(3));
+
+            let crop_w = 58u32.min(sw);
+            let crop_x0 = cx.saturating_sub(crop_w / 2).min(w - crop_w);
+            let crop_y0 = (bar_y + 3).min(h.saturating_sub(24));
+            let crop_h = (sy2.saturating_sub(crop_y0)).clamp(24, 64).min(h - crop_y0);
+            let unit_crop = canvas.crop_imm(crop_x0, crop_y0, crop_w, crop_h);
+
+            // 备战席棋子可能尚未上场（不在左侧羁绊栏），因此不传 candidate_filter 扫全库 sprites/
+            let matched = kb.match_sprite_crop(&unit_crop, None);
+            results.push(DetectedSpriteCrop {
+                slot_label: format!("备战席#{}", slot_idx + 1),
+                is_bench: true,
+                is_enemy: false,
+                zone: BoardCellZone::BackLeft,
+                star,
+                matched_name: matched.as_ref().map(|(n, _, _)| n.clone()),
+                confidence: matched.as_ref().map(|(_, c, _)| *c).unwrap_or(0.0),
+                is_ingame_tpl: matched.as_ref().is_some_and(|(_, _, ig)| *ig),
+                items,
+                crop_image: unit_crop,
+            });
+        }
+
+        // ---------------- B. 扫描 1280×720 棋盘主战区 (y: 92..508, x: 224..1036) 2D 水平血条锚点 ----------------
+        // (cx, bar_bottom_y, strength, is_enemy)
+        let mut raw_bars: Vec<(u32, u32, u32, bool)> = Vec::new();
+        for y in (92u32..508).step_by(2) {
+            let mut x = 224u32;
+            while x < 1036 {
+                let p = rgba.get_pixel(x, y);
+                let ally_hit = is_ally_hp_px(p);
+                let enemy_hit = !ally_hit && is_enemy_hp_px(p);
+                if !ally_hit && !enemy_hit {
+                    x += 2;
+                    continue;
+                }
+                let start_x = x;
+                let mut run_hits = 0u32;
+                let mut gap = 0u32;
+                while x < 1044 && gap <= 4 {
+                    let px = rgba.get_pixel(x, y);
+                    let ok = if ally_hit {
+                        is_ally_hp_px(px)
+                    } else {
+                        is_enemy_hp_px(px)
+                    };
+                    if ok {
+                        run_hits += 1;
+                        gap = 0;
+                    } else {
+                        gap += 1;
+                    }
+                    x += 1;
+                }
+                let span = x.saturating_sub(gap).saturating_sub(start_x);
+                if (20..=78).contains(&span) && run_hits >= 16 {
+                    let cx = start_x + span / 2;
+                    raw_bars.push((cx, y + 2, run_hits, enemy_hit));
+                }
+            }
+        }
+
+        // 2D NMS 非极大值抑制：合并同一名棋子多行血条像素（间距 < 36px 合并取底边）
+        raw_bars.sort_by(|a, b| b.2.cmp(&a.2));
+        let mut kept_bars: Vec<(u32, u32, bool)> = Vec::new();
+        for (cx, by, _str, is_en) in raw_bars {
+            if let Some(existing) = kept_bars.iter_mut().find(|(ex, ey, e_en)| {
+                *e_en == is_en && cx.abs_diff(*ex) < 36 && by.abs_diff(*ey) < 28
+            }) {
+                existing.1 = existing.1.max(by);
+            } else if kept_bars.len() < 22 {
+                kept_bars.push((cx, by, is_en));
+            }
+        }
+        kept_bars.sort_by_key(|(cx, by, is_en)| (!*is_en, *by, *cx));
+
+        for (idx, (cx, bar_bottom_y, is_enemy)) in kept_bars.into_iter().enumerate() {
+            let star = detect_star_around_bar(cx, bar_bottom_y.saturating_sub(2));
+            let items = scan_overhead_items(cx, bar_bottom_y.saturating_sub(5));
+            let crop_w = 60u32;
+            let crop_h = 64u32;
+            let x0 = cx.saturating_sub(crop_w / 2).min(w - crop_w);
+            let y0 = (bar_bottom_y + 2).min(h - crop_h);
+            let unit_crop = canvas.crop_imm(x0, y0, crop_w, crop_h);
+
+            let matched = if !is_enemy && !ally_trait_candidates.is_empty() {
+                kb.match_sprite_crop(&unit_crop, Some(&ally_trait_candidates))
+                    .or_else(|| kb.match_sprite_crop(&unit_crop, None))
+            } else {
+                kb.match_sprite_crop(&unit_crop, None)
+            };
+
+            let is_front = if is_enemy {
+                bar_bottom_y >= 185
+            } else {
+                bar_bottom_y < 392
+            };
+            let zone = if cx < 465 {
+                if is_front {
+                    BoardCellZone::FrontLeft
+                } else {
+                    BoardCellZone::BackLeft
+                }
+            } else if cx > 785 {
+                if is_front {
+                    BoardCellZone::FrontRight
+                } else {
+                    BoardCellZone::BackRight
+                }
+            } else if is_front {
+                BoardCellZone::FrontCenter
+            } else {
+                BoardCellZone::BackCenter
+            };
+
+            results.push(DetectedSpriteCrop {
+                slot_label: if is_enemy {
+                    format!("敌方棋盘#{}", idx + 1)
+                } else {
+                    format!("我方{}", zone.label())
+                },
+                is_bench: false,
+                is_enemy,
+                zone,
+                star,
+                matched_name: matched.as_ref().map(|(n, _, _)| n.clone()),
+                confidence: matched.as_ref().map(|(_, c, _)| *c).unwrap_or(0.0),
+                is_ingame_tpl: matched.as_ref().is_some_and(|(_, _, ig)| *ig),
+                items,
+                crop_image: unit_crop,
+            });
+        }
+
+        results
+    }
+
     pub fn ocr_crop(base_dir: &Path, crop: &DynamicImage) -> Option<String> {
         let lines = os_native_ocr_lines(base_dir, &crop.to_rgba8());
         if lines.is_empty() {
@@ -2253,6 +2761,9 @@ fn is_single_round_advance(prev: &str, curr: &str) -> bool {
 }
 
 fn parse_opponent_banner_name(raw: &str) -> Option<String> {
+    const NOISE_TOKENS: &[&str] = &[
+        "备战", "准备", "对战", "战斗", "选秀", "野怪", "阶段", "回合", "剩余",
+    ];
     for line in raw.lines() {
         let cleaned: String = line
             .trim()
@@ -2263,9 +2774,14 @@ fn parse_opponent_banner_name(raw: &str) -> Option<String> {
             .filter(|c| !c.is_control())
             .take(16)
             .collect();
-        if cleaned.chars().count() >= 2 && parse_stage_str(&cleaned).is_none() {
-            return Some(cleaned);
+        if cleaned.chars().count() < 2
+            || cleaned.chars().all(|c| c.is_ascii_digit() || c.is_ascii_punctuation() || c == ' ')
+            || NOISE_TOKENS.iter().any(|t| cleaned == *t)
+            || parse_stage_str(&cleaned).is_some()
+        {
+            continue;
         }
+        return Some(cleaned);
     }
     None
 }

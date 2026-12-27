@@ -60,12 +60,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "v0.9.5-win64"
+          $tag = "v0.9.6-win64"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "tft-harness-agent-windows-x64.zip" --clobber
           } else {
             gh release create $tag "tft-harness-agent-windows-x64.zip" `
-              --title "TFT Harness² v0.9.5 (Pi极简Agent架构 · 零硬编码战力评分&视频回放自学习 · Win32精准抓屏 · 单卡4行极简悬浮窗)" `
-              --notes "1. Win32 精准客户区抓屏与双极性阶段识别：零权限 GetClassNameW(RiotWindowClass)+GetClientRect 1像素剥离标题栏并避开 ACE 进程句柄拦截，兼容中文『一』(2一3->2-3)，从右侧突出高亮框提取真实血量。2. 消除赌狗幸存者偏差霸榜与掉血报警噪音：压缩静态榜单分至 0~6 分并提高场上 3+ 人主羁绊权重；彻底移除悬浮窗掉血报警弹窗，瘦身为顶栏+单卡4行指令(方向/留买/卖牌/节奏)+Alt+Q即发即退焦点对话。3. Pi 极简 Agent 循环与 4 个零硬编码通用工具 + 敌我战力评分 & 视频回放自学习：每新回合与选海克斯自动推演；支持喂入对局视频/连续截图离线测试并在线校准赛季战力评分权重。"
+              --title "TFT Harness² v0.9.6 (720p静态棋子模板仓ZNCC识别 · 完整装备知识库Tool · 整局单一MatchContext零横跳 · 兰彻斯特跨阶段真实掉血)" `
+              --notes "1. 720p静态棋子造型模板仓与高分屏对齐：启动开启 Per-Monitor DPI V2 物理像素对齐，内置 S19 全套 94 张俯视透明底造型模板并用前景遮罩彩色 ZNCC 识别备战席未上场野怪掉卡、场上星级/穿戴2D装备与对手棋盘，支持截图/视频帧一键点选保存真实切片(*_ingame.png)。2. 四大本地版本知识库 Tool Calls 与 gpt 6.3 astra 多模态直传：新增 lookup_items_and_bis 完整装备合成与英雄 OP.GG+Blitz BIS 库，接入腾讯官方 32 英雄解锁任务与 5 大棱彩任务；彻底省略 temperature 字段并默认附带 720p 实时截图。3. 整局单一 MatchContext 零横跳与兰彻斯特真实掉血：剥离未购入商店随机路人牌对主阵定调的干扰，加入迟滞稳态锁；按版本知识库 100 分基准战力比代入兰彻斯特平方律并沿跨阶段真实 PVP 回合逐轮累扣推算可败场数与预计出局阶段。"
           }

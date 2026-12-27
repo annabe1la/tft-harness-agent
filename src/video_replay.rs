@@ -287,6 +287,7 @@ impl VideoReplayHarness {
                     );
                     BoardPowerScore {
                         total_score: base_total,
+                        normalized_cap_score: (base_total / 1.15).clamp(10.0, 100.0),
                         unit_power: base_total * 0.68,
                         item_power: base_total * 0.17,
                         trait_power: base_total * 0.15,

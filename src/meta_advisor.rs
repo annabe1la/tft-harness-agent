@@ -265,13 +265,29 @@ impl MetaAdvisor {
         BaseStrategyIntent::default()
     }
 
-    /// 将实时定阵罗盘在 3-2 黄金节点（或提前天胡专属纹章/海克斯）产出的自动硬锁结果写回 `BoardState`
+    /// 将实时定阵罗盘产出的迟滞主推锚点及 3-2 黄金节点（或专属纹章/海克斯/场上核心二星）硬锁结果写回整局 `BoardState`
     pub fn apply_auto_commitment(board: &mut BoardState, report: &DynamicMetaReport) -> Option<String> {
+        let has_real_anchor = !board.orb_reward_units.is_empty()
+            || !board.ally_units.is_empty()
+            || !board.bench_units.is_empty()
+            || !board.tracked_purchased_units.is_empty()
+            || !board.item_bench.is_empty()
+            || !board.active_augments.is_empty()
+            || !board.active_traits.is_empty();
+        if has_real_anchor
+            && let Some(top) = report.top_recommendations.first()
+        {
+            board.active_recommended_deck_id = Some(top.deck.id.clone());
+        }
+
         if board.base_intent.user_explicit || board.base_intent.auto_committed_lock {
             return None;
         }
         if let Some(ref commit) = report.comp_direction.auto_commit_intent {
             board.base_intent = commit.clone();
+            if let Some(ref cid) = commit.committed_deck_id {
+                board.active_recommended_deck_id = Some(cid.clone());
+            }
             return Some(format!(
                 "🔒 已在 {} 拍板锁定本局主线：【{}】({})",
                 board.stage,
@@ -1738,10 +1754,10 @@ impl MetaAdvisor {
                         }
                     }
 
-                    if in_shop_cnt > 0 {
-                        let shop_w = if is_core { 11.5 } else { 5.5 };
-                        let pair_completion = if owned_cnt + in_shop_cnt >= 2 { 8.5 } else { 0.0 };
-                        unit_score += shop_w * (in_shop_cnt.min(2) as f32) + pair_completion;
+                    // 防横跳铁律：未购入的商店随机路人牌绝不参与改写主推阵容得分！
+                    // 商店 5 张牌仅记录进 shop_buy_now 决定“买不买”；仅当玩家已持有该核心卡且商店可凑二星时给极微弱 +1.5 平局分
+                    if in_shop_cnt > 0 && owned_cnt >= 2 && is_core {
+                        unit_score += 1.5;
                     }
 
                     let enemy_held = ledger.get_count(&fu.name);
@@ -1761,16 +1777,16 @@ impl MetaAdvisor {
                     }
                 }
 
-                // 前中期过渡打工牌（early_units & middle_units）来牌与对子胡度
+                // 前中期已持有的过渡打工牌（early_units & middle_units）来牌与对子胡度（未购入的商店随机牌不计入定阵分！）
                 if is_early_or_mid {
                     for eu in &dk.early_units {
                         let owned_cnt = owned_copies.get(eu).copied().unwrap_or(0);
                         let in_shop_cnt = shop_multiset.get(eu.as_str()).copied().unwrap_or(0);
-                        if (owned_cnt > 0 || in_shop_cnt > 0) && !matched.contains(eu) {
+                        if in_shop_cnt > 0 && board.stage.as_str() <= "2-6" && !shop_buy_now.contains(eu) {
+                            shop_buy_now.push(eu.clone());
+                        }
+                        if owned_cnt > 0 && !matched.contains(eu) {
                             matched.push(eu.clone());
-                            if in_shop_cnt > 0 && board.stage.as_str() <= "2-6" && !shop_buy_now.contains(eu) {
-                                shop_buy_now.push(eu.clone());
-                            }
                             unit_score += 5.5 + (owned_cnt.min(3) as f32) * 3.5;
                             if owned_cnt >= 2 {
                                 reward_or_pair_hits.push(format!(
@@ -1785,11 +1801,11 @@ impl MetaAdvisor {
                 for mu in &dk.middle_units {
                     let owned_cnt = owned_copies.get(mu).copied().unwrap_or(0);
                     let in_shop_cnt = shop_multiset.get(mu.as_str()).copied().unwrap_or(0);
-                    if (owned_cnt > 0 || in_shop_cnt > 0) && !matched.contains(mu) {
+                    if in_shop_cnt > 0 && is_early_or_mid && !shop_buy_now.contains(mu) {
+                        shop_buy_now.push(mu.clone());
+                    }
+                    if owned_cnt > 0 && !matched.contains(mu) {
                         matched.push(mu.clone());
-                        if in_shop_cnt > 0 && is_early_or_mid && !shop_buy_now.contains(mu) {
-                            shop_buy_now.push(mu.clone());
-                        }
                         unit_score += 5.0 + (owned_cnt.min(3) as f32) * 3.0;
                     }
                 }
@@ -1947,7 +1963,7 @@ impl MetaAdvisor {
                     }
                 }
 
-                // 维度 4：玩家手动锁定 / 3-2 自动拍板硬锁锚定 + 归一化静态榜单平局决胜分(0~6分) - 同行争抢惩罚
+                // 维度 4：玩家手动锁定 / 3-2 自动拍板硬锁锚定 / 整局 MatchContext 迟滞防抖保护 + 归一化静态榜单平局决胜分(0~6分)
                 let mut intent_bonus = 0.0f32;
                 if intent.committed_deck_id.as_ref().is_some_and(|cid| cid == &dk.id) {
                     intent_bonus += 240.0;
@@ -1962,6 +1978,16 @@ impl MetaAdvisor {
                     if has_intent_carry {
                         intent_bonus += 150.0;
                     }
+                }
+                // 迟滞稳态锚定 (Hysteresis)：在尚未硬锁的前期阶段，对上一轮已确立的主推阵容给予 +18.0 分稳态保护，
+                // 除非新爆出了另一套阵容的越级奖励卡/核心成装/专属海克斯产生显著分差，否则绝不反复横跳！
+                if intent_bonus == 0.0
+                    && board
+                        .active_recommended_deck_id
+                        .as_ref()
+                        .is_some_and(|aid| aid == &dk.id)
+                {
+                    intent_bonus += 18.0;
                 }
 
                 let normalized_placement = if is_multi_three_star_reroll {

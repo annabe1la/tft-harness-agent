@@ -46,7 +46,18 @@ fn resolve_base_dir() -> PathBuf {
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+fn enable_windows_per_monitor_dpi_v2() {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+        };
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
 fn main() -> Result<(), cpui::Error> {
+    enable_windows_per_monitor_dpi_v2();
     let base_dir = resolve_base_dir();
     let args: Vec<String> = env::args().collect();
     if let Some(pos) = args.iter().position(|a| a == "--replay")

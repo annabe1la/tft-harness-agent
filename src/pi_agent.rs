@@ -62,6 +62,9 @@ pub struct SessionEntry {
     pub content: String,
 }
 
+/// 整局单一持久化上下文（聚合整局锁定主阵、历轮对话与工具推演记忆，杜绝多轮割裂与阵容横跳）
+pub type MatchContext = MatchSession;
+
 /// 本局 Append-Only 会话记忆（借鉴 `pi-coding-agent` JSONL 会话树，仅保留纯文本历史命中 Prompt Cache，超 12 条自动折叠摘要）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MatchSession {
@@ -297,7 +300,7 @@ pub fn ingest_user_chat_into_board(
     notes
 }
 
-/// Sub-400-Token 极简 System Prompt（遵循 Mario Zechner `pi-agent-core` 哲学：规则极简，事实全由 4 个只读工具按需拉取）
+/// Sub-400-Token 极简 System Prompt（整局单一 MatchContext + 4 个本地版本知识库精确结构化 Tool Calls）
 pub fn build_pi_system_prompt(kb: &KnowledgeBase) -> String {
     let season_label = if kb.season_rules.season_name.is_empty() {
         kb.season_rules.season_id.as_str()
@@ -305,47 +308,59 @@ pub fn build_pi_system_prompt(kb: &KnowledgeBase) -> String {
         kb.season_rules.season_name.as_str()
     };
     format!(
-        "你是《云顶之弈》({season_label})极简实战决策Agent。严禁编造不在工具返回中的英雄/羁绊/海克斯。\n\
-         按需调用4个只读工具获取事实：eval_power_and_econ(敌我战力分对比/容错波数/利息与可卖卡)、query_meta_comps(阵容与8级同装4费过渡核)、query_season_data(海克斯/棋子/高费解锁规则)、solve_trait_graph(多羁绊拼图桥梁卡与动态羁绊叠层司机)。\n\
+        "你是《云顶之弈》({season_label})实战决策Agent，整局共享单一持久 MatchContext。严禁编造不在知识库工具返回中的英雄/装备/羁绊/海克斯，定阵后严禁随商店随机路人牌反复横跳。\n\
+         按需调用4个版本知识库工具获取100%精确事实：\n\
+         - sync_board_and_eval_survival: 获取基于知识库100分成型基准的敌我战力分、兰彻斯特跨阶段逐轮掉血与预计出局阶段、整十利息与可卖散牌清单；\n\
+         - lookup_items_and_bis: 查询散件两两可合成成装、装备/神器/纹章效果及任意英雄在OP.GG+Blitz的最优三神装(BIS)与替代装；\n\
+         - lookup_meta_comps: 按野怪掉卡/在场与备战席棋子/爆装/海克斯检索OP.GG+Blitz阵容及8级同装4费稳血打工核；\n\
+         - lookup_champions_and_traits: 查询英雄技能面板、羁绊层级、官方英雄解锁任务/棱彩任务及多羁绊图论拼图桥梁卡。\n\
          输出格式铁律（绝不输出多余寒暄或长段落）：\n\
          1. 若当前处于【海克斯强化选择】：仅输出2行：\n\
          【首选强化】★ <候选原名> (<左/中/右>)\n\
-         【选择理由】<结合当前战力比/经济/主线的一句话理由，并点明避坑项>\n\
-         2. 普通回合：严格只输出以下4行（每行≤44字）：\n\
-         【方向】<主玩体系与核心C；冲高费阵在8级战力比<1.0时必须指名同装4费打工核过渡>\n\
-         【留/买】<本轮商店必买牌 + 升级途中顺手预留的低费桥梁/卡对手3★牌>\n\
+         【选择理由】<结合当前战力比/经济/锁定主线的一句话理由，并点明避坑项>\n\
+         2. 普通回合：严格只输出以下4行（每行≤46字）：\n\
+         【方向】<主玩体系与核心C及当前优先合装；冲高费阵在8级战力不足时必须指名同装4费打工核稳血>\n\
+         【留/买】<本轮商店必买主线牌 + 升级途中顺留桥梁卡/卡对手3★牌>\n\
          【卖牌】<凑整十利息可卖的具体非核心散牌，或不卡息全留>\n\
-         【节奏】<基于战力比与容错波数：卡息拉几级 / 下探搜二星稳血线 / 质量达标停手上人口>\n\
+         【节奏】<基于100分制战力比与跨阶段可败场数：卡息拉几级 / 下探搜二星稳血线 / 质量达标停手上人口>\n\
          3. 若是【玩家对话提问】：先加1行 `【答复】<一句话直答>`，再附上述4行。"
     )
 }
 
-/// 4 个 100% 跨赛季零硬编码只读原子工具的 OpenAI Function Calling Schema
+/// 4 个 100% 跨赛季零硬编码本地版本知识库只读结构化 Tool Calls Schema
 pub fn pi_tool_schemas() -> Vec<Value> {
     vec![
         json!({
             "type": "function",
             "function": {
-                "name": "eval_power_and_econ",
-                "description": "计算我方客观战力分 vs 已观测对手战力分(相对战力比)、真实剩余容错波数、整十利息差额与可卖散牌清单、升级所需金币及当前商店费率概率。",
+                "name": "sync_board_and_eval_survival",
+                "description": "同步核验整局 MatchContext 盘面(场上带装棋子/备战席野怪掉卡/锁定主线)，计算基于知识库100分目标阵容基准的敌我成型战力分、兰彻斯特跨阶段逐轮掉血容错(本场败扣HP/预计出局阶段/未来PVP掉血账单)、整十利息差额与可卖散牌清单。",
                 "parameters": {
                     "type": "object",
-                    "properties": {},
-                    "additionalProperties": false
+                    "properties": {}
                 }
             }
         }),
         json!({
             "type": "function",
             "function": {
-                "name": "query_meta_comps",
-                "description": "检索当前赛季 OP.GG+Blitz 最契合盘面与来牌爆装的阵容，并动态找出同装备属性的无同行 4 费 8 级稳血过渡打工核心。",
+                "name": "lookup_items_and_bis",
+                "description": "检索本地完整装备知识库：1) 输入散件枚举全部可两两合成的成装及效果；2) 查询指定英雄在当前版本 OP.GG+Blitz 的最优三神装(BIS)、合成配方与过渡替代装；3) 查询任意成装/神器/转职纹章的属性效果与适配主C。",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "keyword": {
+                        "components": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "可选散件列表(留空则自动读取玩家当前装备席散件)"
+                        },
+                        "champion": {
                             "type": "string",
-                            "description": "可选过滤关键词（羁绊名或英雄名），留空则按当前盘面契合度返回Top3"
+                            "description": "可选目标英雄中文名(查询其OP.GG+Blitz三神装BIS与配方)"
+                        },
+                        "item_query": {
+                            "type": "string",
+                            "description": "可选装备/神器/纹章名称关键词(查询其合成公式与效果)"
                         }
                     }
                 }
@@ -354,36 +369,35 @@ pub fn pi_tool_schemas() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
-                "name": "query_season_data",
-                "description": "查询当前激活赛季的海克斯强化原版描述、弈子技能面板、羁绊层级、以及高费解锁/动态羁绊/棱彩任务规则。",
+                "name": "lookup_meta_comps",
+                "description": "按【野怪奖励卡/在场与备战席已持有棋子 + 已拥有装备/散件 + 已选海克斯】精确检索当前版本 OP.GG+Blitz 阵容库(含搜牌节奏、刚需散件序与8级同装无同行4费稳血打工核心)。",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "keywords": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "要查询的海克斯名、英雄名、羁绊名或规则关键词列表"
+                        "keyword": {
+                            "type": "string",
+                            "description": "可选过滤关键词(羁绊名或英雄名)，留空则按当前盘面真实持有物返回Top3"
                         }
-                    },
-                    "required": ["keywords"]
+                    }
                 }
             }
         }),
         json!({
             "type": "function",
             "function": {
-                "name": "solve_trait_graph",
-                "description": "通用图论羁绊求解器：1) 硬锁主力求解凑满 K 个非单人羁绊的最优高战力拼图与低费预留桥梁卡；2) 求解本局动态随机名单羁绊的最大羁绊重叠过渡核与高频攻击叠层带装司机。",
+                "name": "lookup_champions_and_traits",
+                "description": "查询当前版本知识库中的弈子技能面板、羁绊层级、海克斯强化原版描述、腾讯官方全英雄解锁任务与棱彩羁绊任务、动态随机羁绊叠层规则及多羁绊图论拼图桥梁卡。",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "target_level": {
-                            "type": "integer",
-                            "description": "目标登场人口数(6~10，默认9)"
+                        "keywords": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "要查询的英雄名、羁绊名、海克斯名或解锁规则关键词列表"
                         },
-                        "min_non_unique_traits": {
+                        "solve_puzzle_level": {
                             "type": "integer",
-                            "description": "要求凑满的非单人激活羁绊数(默认9)"
+                            "description": "可选：若需顺带求解多羁绊图论拼图(如羁绊天梯或9羁绊解锁)，填入目标人口(7~10)"
                         }
                     }
                 }
@@ -401,12 +415,63 @@ pub struct PiToolContext<'a> {
     pub power_weights: &'a CalibratedPowerWeights,
 }
 
-/// 毫秒级零副作用执行 4 个只读原子工具（100% 零硬编码，纯当前赛季数据与数学图论计算）
+/// 0.05ms 内存精确执行 4 个版本知识库只读结构化工具（同时向下兼容旧工具别名）
 pub fn execute_pi_tool(ctx: &PiToolContext<'_>, tool_name: &str, args_json: &str) -> String {
     let args: Value = serde_json::from_str(args_json).unwrap_or_else(|_| json!({}));
     match tool_name {
-        "eval_power_and_econ" => exec_eval_power_and_econ(ctx),
-        "query_meta_comps" => {
+        "sync_board_and_eval_survival" | "eval_power_and_econ" => exec_eval_power_and_econ(ctx),
+        "lookup_items_and_bis" => {
+            let mut comps: Vec<String> = args
+                .get("components")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if comps.is_empty() {
+                comps = ctx
+                    .board
+                    .item_bench
+                    .iter()
+                    .filter(|it| KnowledgeBase::is_base_component(it))
+                    .cloned()
+                    .collect();
+            }
+            let champ = args
+                .get("champion")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let effective_champ = if champ.is_empty() {
+                ctx.board
+                    .base_intent
+                    .target_carry
+                    .clone()
+                    .or_else(|| {
+                        ctx.meta_report
+                            .top_recommendations
+                            .first()
+                            .and_then(|r| r.deck.final_units.iter().find(|u| u.is_core))
+                            .map(|u| u.name.clone())
+                    })
+                    .unwrap_or_default()
+            } else {
+                champ
+            };
+            let iq = args
+                .get("item_query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            ctx.kb
+                .query_items_and_bis_json(&comps, &effective_champ, iq)
+                .to_string()
+        }
+        "lookup_meta_comps" | "query_meta_comps" => {
             let kw = args
                 .get("keyword")
                 .and_then(|v| v.as_str())
@@ -414,7 +479,7 @@ pub fn execute_pi_tool(ctx: &PiToolContext<'_>, tool_name: &str, args_json: &str
                 .trim();
             exec_query_meta_comps(ctx, kw)
         }
-        "query_season_data" => {
+        "lookup_champions_and_traits" | "query_season_data" => {
             let mut kws: Vec<String> = args
                 .get("keywords")
                 .and_then(|v| v.as_array())
@@ -431,7 +496,11 @@ pub fn execute_pi_tool(ctx: &PiToolContext<'_>, tool_name: &str, args_json: &str
             {
                 kws.push(single.trim().to_string());
             }
-            exec_query_season_data(ctx, &kws)
+            let puzzle_lvl = args
+                .get("solve_puzzle_level")
+                .and_then(|v| v.as_u64())
+                .map(|v| v.clamp(6, 10) as usize);
+            exec_query_season_data(ctx, &kws, puzzle_lvl)
         }
         "solve_trait_graph" => {
             let target_lvl = args
@@ -653,12 +722,33 @@ fn exec_eval_power_and_econ(ctx: &PiToolContext<'_>) -> String {
         .map(|d| format!("{}正追3★{}({}/9)→必扣{}张", d.opponent_name, d.unit_name, d.enemy_copies, d.copies_you_must_hold))
         .collect();
 
+    let ally_board_units: Vec<String> = ctx
+        .board
+        .ally_units
+        .iter()
+        .map(|u| {
+            if u.items.is_empty() {
+                format!("{}★{}", u.star, u.name)
+            } else {
+                format!("{}★{}[{}]", u.star, u.name, u.items.join("+"))
+            }
+        })
+        .collect();
+
     json!({
-        "stage": ctx.board.stage,
+        "stage": surv.eval_stage,
+        "raw_stage": ctx.board.stage,
         "level": ctx.board.level,
         "gold": ctx.board.gold,
         "hp": ctx.board.hp,
         "streak": ctx.board.streak_count,
+        "committed_mainline": ctx.meta_report.active_strategy_label,
+        "ally_board_units": ally_board_units,
+        "bench_units": ctx.board.bench_units,
+        "orb_reward_units": ctx.board.orb_reward_units,
+        "item_bench": ctx.board.item_bench,
+        "ally_cap100_power_score": surv.ally_cap100_score,
+        "enemy_cap100_reference_score": surv.enemy_cap100_score,
         "ally_power_score": ally_p.total_score,
         "ally_power_breakdown": {
             "unit": ally_p.unit_power,
@@ -669,8 +759,11 @@ fn exec_eval_power_and_econ(ctx: &PiToolContext<'_>) -> String {
         "enemy_reference_source": ref_note,
         "relative_power_ratio": ratio,
         "survival_tolerance_waves": surv.expected_tolerance_lives,
-        "expected_loss_hp": surv.expected_loss_dmg,
-        "max_wipeout_hp": surv.max_wipeout_dmg,
+        "expected_loss_hp_this_round": surv.expected_loss_dmg,
+        "close_loss_hp_this_round": surv.min_close_loss_dmg,
+        "max_wipeout_hp_this_round": surv.max_wipeout_dmg,
+        "projected_elimination_stage": surv.projected_elimination_stage,
+        "future_pvp_loss_trajectory": surv.future_loss_trajectory,
         "allowed_roll_gold_floor": surv.allowed_roll_gold_floor,
         "is_pve_round": surv.is_pve_breather,
         "xp_to_next_level": ctx.board.xp_to_next_level_gold,
@@ -760,7 +853,11 @@ fn exec_query_meta_comps(ctx: &PiToolContext<'_>, keyword: &str) -> String {
     .to_string()
 }
 
-fn exec_query_season_data(ctx: &PiToolContext<'_>, keywords: &[String]) -> String {
+fn exec_query_season_data(
+    ctx: &PiToolContext<'_>,
+    keywords: &[String],
+    puzzle_level: Option<usize>,
+) -> String {
     let mut augments_hit = Vec::new();
     let mut champs_hit = Vec::new();
     let mut traits_hit = Vec::new();
@@ -770,6 +867,9 @@ fn exec_query_season_data(ctx: &PiToolContext<'_>, keywords: &[String]) -> Strin
         let mut auto_kws = ctx.board.pending_augment_choices.clone();
         if let Some(ref tc) = ctx.board.base_intent.target_carry {
             auto_kws.push(tc.clone());
+        }
+        if let Some(ref tt) = ctx.board.base_intent.target_trait {
+            auto_kws.push(tt.clone());
         }
         for k in ctx.kb.season_rules.dynamic_roster_traits.keys() {
             auto_kws.push(k.clone());
@@ -790,13 +890,27 @@ fn exec_query_season_data(ctx: &PiToolContext<'_>, keywords: &[String]) -> Strin
         }
         for ch in &ctx.kb.champions {
             if ch.name.contains(kw) && champs_hit.len() < 6 {
+                let hero_unlock = ctx
+                    .kb
+                    .hero_tasks
+                    .iter()
+                    .filter(|ht| ht.name.contains(&ch.name) || ch.name.contains(&ht.name))
+                    .map(|ht| {
+                        json!({
+                            "task_name": ht.name,
+                            "required_level": ht.required_level,
+                            "unlock_condition": ht.desc
+                        })
+                    })
+                    .collect::<Vec<_>>();
                 champs_hit.push(json!({
                     "name": ch.name,
                     "cost": ch.cost,
                     "traits": ch.traits,
                     "damage_type": ch.damage_type,
                     "range": ch.range,
-                    "skill": truncate_chars(&ch.skill_desc, 90)
+                    "skill": truncate_chars(&ch.skill_desc, 90),
+                    "official_unlock_tasks": hero_unlock,
                 }));
             }
         }
@@ -804,7 +918,29 @@ fn exec_query_season_data(ctx: &PiToolContext<'_>, keywords: &[String]) -> Strin
             if tr.name.contains(kw) && traits_hit.len() < 5 {
                 traits_hit.push(json!({
                     "name": tr.name,
-                    "desc": truncate_chars(&tr.desc, 120)
+                    "desc": truncate_chars(&tr.desc, 130)
+                }));
+            }
+        }
+        for ht in &ctx.kb.hero_tasks {
+            if (ht.name.contains(kw) || ht.desc.contains(kw)) && rules_hit.len() < 10 {
+                rules_hit.push(json!({
+                    "type": "official_hero_unlock_task",
+                    "unit": ht.name,
+                    "cost": ht.cost,
+                    "required_level": ht.required_level,
+                    "condition": ht.desc,
+                }));
+            }
+        }
+        for pt in &ctx.kb.prismatic_tasks {
+            if (pt.desc.contains(kw) || pt.trait_apiname.to_lowercase().contains(&kw.to_lowercase()))
+                && rules_hit.len() < 12
+            {
+                rules_hit.push(json!({
+                    "type": "official_prismatic_trait_task",
+                    "trait_api": pt.trait_apiname,
+                    "condition": pt.desc,
                 }));
             }
         }
@@ -837,7 +973,6 @@ fn exec_query_season_data(ctx: &PiToolContext<'_>, keywords: &[String]) -> Strin
         }
     }
 
-    // 若当前存在海克斯三选一，附带本地语义打分供 Agent 交叉核验
     let aug_eval: Vec<Value> = ctx
         .meta_report
         .augment_advisor
@@ -854,6 +989,10 @@ fn exec_query_season_data(ctx: &PiToolContext<'_>, keywords: &[String]) -> Strin
         })
         .collect();
 
+    let trait_puzzle = puzzle_level.map(|lvl| {
+        serde_json::from_str::<Value>(&exec_solve_trait_graph(ctx, lvl, lvl)).unwrap_or(Value::Null)
+    });
+
     json!({
         "season": ctx.kb.season_rules.season_id,
         "season_name": ctx.kb.season_rules.season_name,
@@ -861,7 +1000,8 @@ fn exec_query_season_data(ctx: &PiToolContext<'_>, keywords: &[String]) -> Strin
         "augment_choices_evaluation": aug_eval,
         "champions": champs_hit,
         "traits": traits_hit,
-        "special_rules": rules_hit,
+        "special_rules_and_tasks": rules_hit,
+        "trait_graph_puzzle": trait_puzzle,
     })
     .to_string()
 }
@@ -973,7 +1113,7 @@ pub fn synthesize_local_pi_decision(
     trigger: &PiAgentTrigger,
     chat_notes: &[String],
 ) -> PiTurnDecision {
-    let (ally_p, ref_p, _ref_note, ratio) = compute_power_comparison(ctx);
+    let (_ally_p, _ref_p, _ref_note, ratio) = compute_power_comparison(ctx);
     let wp_hint = (50.0 + (ratio.max(0.25).ln() * 38.0)).clamp(12.0, 92.0);
     let surv = CombatSimulator::evaluate_survival_tolerance(ctx.kb, ctx.board, Some(wp_hint));
     let arch = MetaAdvisor::infer_item_archetype(ctx.kb, ctx.board);
@@ -1151,13 +1291,18 @@ pub fn synthesize_local_pi_decision(
         )
     } else if surv.tier.is_emergency_or_worse() && !surv.is_pve_breather {
         format!(
-            "战力比{ratio:.2}·仅余{:.1}波容错：破50G下探至{}G搜二星稳血",
-            surv.expected_tolerance_lives, surv.allowed_roll_gold_floor
+            "战力{:.0}/{:.0}·余{:.1}场(败-{}HP·{}危)：下探{}G搜二星稳血",
+            surv.ally_cap100_score,
+            surv.enemy_cap100_score,
+            surv.expected_tolerance_lives,
+            surv.expected_loss_dmg,
+            surv.projected_elimination_stage,
+            surv.allowed_roll_gold_floor
         )
     } else if ratio < 0.86 && ctx.board.level >= 7 && !surv.is_pve_breather {
         format!(
-            "战力偏弱({:.0} vs 均{:.0})：禁硬拉9，先在Lv.{}下探30G补二星主坦/打工C",
-            ally_p.total_score, ref_p, ctx.board.level
+            "战力偏弱({:.0}/{:.0}·败-{}HP)：禁硬拉9，先在Lv.{}下探30G补二星主坦/打工C",
+            surv.ally_cap100_score, surv.enemy_cap100_score, surv.expected_loss_dmg, ctx.board.level
         )
     } else {
         let xp_note = if xp_dyn.forbid_buy_xp_now(ctx.board.xp_to_next_level_gold) {
@@ -1166,8 +1311,11 @@ pub fn synthesize_local_pi_decision(
             String::new()
         };
         format!(
-            "{}（战力比{ratio:.2}·容错{:.1}波{xp_note}）",
-            ctx.meta_report.quality_gate.status_badge, surv.expected_tolerance_lives
+            "{}（战力{:.0}/{:.0}·可败~{:.1}场{xp_note}）",
+            ctx.meta_report.quality_gate.status_badge,
+            surv.ally_cap100_score,
+            surv.enemy_cap100_score,
+            surv.expected_tolerance_lives
         )
     };
 
@@ -1177,8 +1325,11 @@ pub fn synthesize_local_pi_decision(
                 Some(chat_notes.join("；"))
             } else {
                 Some(format!(
-                    "当前战力 {:.0}(比值{ratio:.2})，容错 {:.1} 波：{}",
-                    ally_p.total_score, surv.expected_tolerance_lives, line_tempo
+                    "当前战力 {:.0}/{:.0}(比值{ratio:.2})，可败 ~{:.1} 场：{}",
+                    surv.ally_cap100_score,
+                    surv.enemy_cap100_score,
+                    surv.expected_tolerance_lives,
+                    line_tempo
                 ))
             }
         }
@@ -1210,11 +1361,11 @@ pub fn synthesize_local_pi_decision(
         chat_reply,
         raw_text,
         tools_invoked: vec![
-            "eval_power_and_econ".into(),
-            "query_meta_comps".into(),
+            "sync_board_and_eval_survival".into(),
+            "lookup_meta_comps".into(),
         ],
-        ally_power: ally_p.total_score,
-        ref_enemy_power: ref_p,
+        ally_power: surv.ally_cap100_score,
+        ref_enemy_power: surv.enemy_cap100_score,
         power_ratio: ratio,
         tolerance_lives: surv.expected_tolerance_lives,
     }
@@ -1262,7 +1413,7 @@ fn strip_tag_prefix(line: &str, prefixes: &[&str]) -> Option<String> {
     None
 }
 
-/// 构建本轮发给 Pi Agent 的极简状态触发提示词（控制单轮输入 < 220 Tokens）
+/// 构建本轮发给 Pi Agent 的极简状态触发提示词（注入 720p 本地模板识别出的场上星级带装棋子、备战席野怪掉卡与整局锁定主阵）
 pub fn build_turn_user_prompt(
     ctx: &PiToolContext<'_>,
     trigger: &PiAgentTrigger,
@@ -1278,6 +1429,22 @@ pub fn build_turn_user_prompt(
             .collect::<Vec<_>>()
             .join("/")
     };
+    let ally_str = if ctx.board.ally_units.is_empty() {
+        "待截图/羁绊核验".to_string()
+    } else {
+        ctx.board
+            .ally_units
+            .iter()
+            .map(|u| {
+                if u.items.is_empty() {
+                    format!("{}★{}", u.star, u.name)
+                } else {
+                    format!("{}★{}[{}]", u.star, u.name, u.items.join("+"))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
     let items_all = ctx.board.all_available_items();
     let items_str = if items_all.is_empty() {
         "无".to_string()
@@ -1289,46 +1456,49 @@ pub fn build_turn_user_prompt(
     } else {
         ctx.board.shop_cards.join("/")
     };
-    let bench_str = if ctx.board.bench_units.is_empty() {
+    let bench_str = if ctx.board.bench_units.is_empty() && ctx.board.orb_reward_units.is_empty() {
         "空".to_string()
-    } else {
+    } else if !ctx.board.bench_units.is_empty() {
         ctx.board.bench_units.join("/")
+    } else {
+        format!("奖励卡:{}", ctx.board.orb_reward_units.join("/"))
     };
-    let intent_str = ctx.board.base_intent.summary_label();
+    let intent_str = &ctx.meta_report.active_strategy_label;
 
     let header = format!(
-        "[盘面 {}] Lv.{} | {}G | {}HP | 羁绊:{} | 商店:[{}] | 备战席:[{}] | 装备:[{}] | 当前意图:{}",
+        "[MatchContext {}] Lv.{} | {}G | {}HP | 场上:[{}] | 备战席:[{}] | 羁绊:{} | 装备:[{}] | 商店:[{}] | 本局主线:{}",
         ctx.board.stage,
         ctx.board.level,
         ctx.board.gold,
         ctx.board.hp,
-        traits_str,
-        shop_str,
+        ally_str,
         bench_str,
+        traits_str,
         items_str,
+        shop_str,
         intent_str
     );
 
     match trigger {
         PiAgentTrigger::AugmentPopup(choices) => format!(
-            "{header}\n[事件:海克斯强化三选一] 候选: {}。请调用 query_season_data 与 eval_power_and_econ 给出2行【首选强化】与【选择理由】。",
+            "{header}\n[事件:海克斯强化三选一] 候选: {}。请结合 720p 截图并调用 lookup_champions_and_traits 与 sync_board_and_eval_survival 给出2行【首选强化】与【选择理由】。",
             choices.join(" / ")
         ),
         PiAgentTrigger::UserChat(q) => {
             let note_str = if chat_notes.is_empty() {
                 String::new()
             } else {
-                format!("(系统已同步状态: {}) ", chat_notes.join("；"))
+                format!("(系统已更新MatchContext: {}) ", chat_notes.join("；"))
             };
             format!(
-                "{header}\n[玩家对话] {note_str}玩家说：“{q}”。请按需调用工具核实战力/经济/羁绊图，输出【答复】+4行指令。"
+                "{header}\n[玩家对话] {note_str}玩家说：“{q}”。请按需调用知识库工具(lookup_items_and_bis / lookup_meta_comps / lookup_champions_and_traits / sync_board_and_eval_survival)，输出【答复】+4行指令。"
             )
         }
         PiAgentTrigger::NewRound(st) => format!(
-            "{header}\n[事件:进入新回合 {st}] 请调用 eval_power_and_econ 与 query_meta_comps(必要时 solve_trait_graph)，严格输出4行指令。"
+            "{header}\n[事件:进入新回合 {st}] 请结合 720p 实时截图调用 sync_board_and_eval_survival、lookup_meta_comps 与 lookup_items_and_bis，严格输出4行指令（严禁随商店随机路人牌反复横跳主阵）。"
         ),
         PiAgentTrigger::ManualRefresh => format!(
-            "{header}\n[事件:刷新当前盘面决策] 请调用工具评估当前最优留买、卖牌吃息与升级/搜牌节奏，严格输出4行指令。"
+            "{header}\n[事件:刷新当前盘面决策] 请结合 720p 实时截图调用知识库工具评估最优合装、留买、卖牌吃息与搜牌/拉级节奏，严格输出4行指令。"
         ),
     }
 }
@@ -1379,9 +1549,11 @@ where
     let tools = pi_tool_schemas();
     let mut invoked_tools = Vec::new();
     let mut got_direct_text: Option<String> = None;
+    let mut tools_supported = true;
 
     // Pi 核心循环：最多 3 轮工具按需调用
-    for _step in 0..3 {
+    let mut step = 0usize;
+    while step < 3 {
         if is_cancelled() {
             return Ok((base_decision, user_prompt_txt));
         }
@@ -1400,29 +1572,38 @@ where
                         "content": result_str,
                     }));
                 }
+                step += 1;
             }
             Ok(LlmTurnOutcome::FinalText(txt)) => {
                 got_direct_text = Some(txt);
                 break;
             }
             Err(err) => {
-                // 兼容不支持 tools 字段的第三方中转网关：自动预注入核心原子工具快照并切换纯流式输出
-                if err.contains("400") || err.contains("tool") || err.contains("unsupport") {
+                // 1) 若目标模型实为纯文本模型却携带了 image_url 触发 400：自动剥离图片块原地无损重试
+                if LlmClient::is_vision_unsupported_error(&err)
+                    && LlmClient::strip_vision_images_from_messages(&mut messages)
+                {
+                    continue;
+                }
+                // 2) 兼容不支持 tools / function calling 的第三方中转网关：预注入核心工具快照并切换无 tools 纯流式输出
+                if step == 0 && LlmClient::is_tools_unsupported_error(&err) {
+                    tools_supported = false;
                     let pre_econ = exec_eval_power_and_econ(ctx);
                     let pre_meta = exec_query_meta_comps(ctx, "");
-                    let pre_season = exec_query_season_data(ctx, &[]);
+                    let pre_items = execute_pi_tool(ctx, "lookup_items_and_bis", "{}");
+                    let pre_season = exec_query_season_data(ctx, &[], None);
                     invoked_tools.extend([
-                        "eval_power_and_econ(fallback)".into(),
-                        "query_meta_comps(fallback)".into(),
+                        "sync_board_and_eval_survival(fallback)".into(),
+                        "lookup_meta_comps(fallback)".into(),
+                        "lookup_items_and_bis(fallback)".into(),
                     ]);
                     messages.push(json!({
                         "role": "user",
-                        "content": format!("[工具事实快照]\neval_power_and_econ={pre_econ}\nquery_meta_comps={pre_meta}\nquery_season_data={pre_season}")
+                        "content": format!("[工具事实快照]\nsync_board_and_eval_survival={pre_econ}\nlookup_meta_comps={pre_meta}\nlookup_items_and_bis={pre_items}\nlookup_champions_and_traits={pre_season}")
                     }));
                     break;
-                } else {
-                    return Err(err);
                 }
+                return Err(err);
             }
         }
     }
@@ -1430,13 +1611,52 @@ where
     let final_text = if let Some(txt) = got_direct_text {
         txt
     } else {
-        LlmClient::chat_messages_stream(cfg, proxy_url, &messages, &is_cancelled, |partial| {
-            let mut streaming_dec = parse_llm_text_into_decision(&base_decision, partial);
-            if !invoked_tools.is_empty() {
-                streaming_dec.tools_invoked = invoked_tools.clone();
+        let has_tool_history = messages
+            .iter()
+            .any(|m| m.get("role").and_then(|r| r.as_str()) == Some("tool"));
+        let stream_tools = if tools_supported && has_tool_history {
+            Some(tools.as_slice())
+        } else {
+            None
+        };
+        let stream_res = LlmClient::chat_messages_stream(
+            cfg,
+            proxy_url,
+            &messages,
+            stream_tools,
+            &is_cancelled,
+            |partial| {
+                let mut streaming_dec = parse_llm_text_into_decision(&base_decision, partial);
+                if !invoked_tools.is_empty() {
+                    streaming_dec.tools_invoked = invoked_tools.clone();
+                }
+                on_progress(&streaming_dec);
+            },
+        );
+        match stream_res {
+            Ok(t) => t,
+            Err(err)
+                if LlmClient::is_vision_unsupported_error(&err)
+                    && LlmClient::strip_vision_images_from_messages(&mut messages) =>
+            {
+                LlmClient::chat_messages_stream(
+                    cfg,
+                    proxy_url,
+                    &messages,
+                    stream_tools,
+                    &is_cancelled,
+                    |partial| {
+                        let mut streaming_dec =
+                            parse_llm_text_into_decision(&base_decision, partial);
+                        if !invoked_tools.is_empty() {
+                            streaming_dec.tools_invoked = invoked_tools.clone();
+                        }
+                        on_progress(&streaming_dec);
+                    },
+                )?
             }
-            on_progress(&streaming_dec);
-        })?
+            Err(e) => return Err(e),
+        }
     };
 
     let mut final_dec = parse_llm_text_into_decision(&base_decision, &final_text);

@@ -236,7 +236,7 @@ pub const BASE_ITEM_COMPONENTS: [&str; 10] = [
     "金锅锅",
 ];
 
-/// 本地离线装备图标指纹（用于左侧装备席 0-Token 散件/成装/纹章视觉识别）
+/// 本地离线装备图标指纹（用于左侧装备席与棋子头顶 2D 装备框的 0-Token 散件/成装/纹章视觉识别）
 #[derive(Debug, Clone)]
 pub struct ItemIconSignature {
     pub name: String,
@@ -244,6 +244,49 @@ pub struct ItemIconSignature {
     pub is_emblem: bool,
     pub dhash: u64,
     pub avg_rgb: [f32; 3],
+    /// 中心 76% 区域归一化 16x16 彩色 ZNCC 零均值单位范数向量（长度 16*16*3 = 768）
+    pub zncc_rgb16: Vec<f32>,
+}
+
+pub const SPRITE_ZNCC_DIM: u32 = 32;
+
+/// 按大版本隔离的静态棋子静止造型模板 (`data/seasons/<season_id>/sprites/*.png`)
+/// `*_ingame*.png` 代表来自真实 720p 游戏画面/视频帧的切片，优先级高于离线预渲染底座
+#[derive(Debug, Clone)]
+pub struct SpriteTemplate {
+    pub champ_name: String,
+    pub is_ingame: bool,
+    /// 前景像素索引 (`y * 32 + x`)
+    pub fg_indices: Vec<u16>,
+    /// 前景像素 R, G, B 联合去均值且 L2 单位归一化向量（长度 `fg_indices.len() * 3`）
+    pub norm_rgb: Vec<f32>,
+    pub avg_rgb: [f32; 3],
+}
+
+/// 腾讯国服官方英雄解锁任务（解析自 `urlHeroTaskData`，覆盖 1~7 费全部需任务解锁的英雄）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct OfficialHeroTask {
+    #[serde(alias = "Name", default)]
+    pub name: String,
+    #[serde(default)]
+    pub apiname: String,
+    #[serde(alias = "Cost", default)]
+    pub cost: u8,
+    #[serde(default)]
+    pub desc: String,
+    #[serde(rename = "requiredLevel", default)]
+    pub required_level: Option<u8>,
+}
+
+/// 腾讯国服官方棱彩羁绊任务（解析自 `urlPrismaticTraitTaskData`）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct OfficialPrismaticTask {
+    #[serde(rename = "traitApiname", default)]
+    pub trait_apiname: String,
+    #[serde(rename = "augmentApinames", default)]
+    pub augment_apinames: Vec<String>,
+    #[serde(default)]
+    pub desc: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -687,6 +730,10 @@ pub struct OfficialVersionEndpoint {
     pub url_job: String,
     pub url_equip: String,
     pub url_hex: String,
+    #[serde(default)]
+    pub url_hero_task: String,
+    #[serde(default)]
+    pub url_prismatic_task: String,
 }
 
 /// 大版本 / 多赛季独立档案元信息（供顶栏与设置页下拉热切换）
@@ -737,6 +784,9 @@ pub struct KnowledgeBase {
     pub blitz_raw_decks: Vec<OpggMetaDeck>,
     pub icon_sigs: Vec<(IconSignature, u64)>,
     pub item_icon_sigs: Vec<ItemIconSignature>,
+    pub sprite_templates: Vec<SpriteTemplate>,
+    pub hero_tasks: Vec<OfficialHeroTask>,
+    pub prismatic_tasks: Vec<OfficialPrismaticTask>,
     champ_by_name: BTreeMap<String, ChampionData>,
     trait_by_name: BTreeMap<String, TraitData>,
     item_by_name: BTreeMap<String, ItemData>,
@@ -874,6 +924,8 @@ impl KnowledgeBase {
                 url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/job.js".into(),
                 url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/equip.js".into(),
                 url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/hex.js".into(),
+                url_hero_task: "https://game.gtimg.cn/images/lol/act/img/tft/ChampionTask/ChampionTask_S19.js".into(),
+                url_prismatic_task: "https://game.gtimg.cn/images/lol/act/img/tft/TraitTask/PrismaticTraitTask_S19.json".into(),
             },
             OfficialVersionEndpoint {
                 season_id: "s18m18".into(),
@@ -885,6 +937,8 @@ impl KnowledgeBase {
                 url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/job-1230.js".into(),
                 url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-1230.js".into(),
                 url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-1230.js".into(),
+                url_hero_task: String::new(),
+                url_prismatic_task: String::new(),
             },
             OfficialVersionEndpoint {
                 season_id: "s18".into(),
@@ -896,6 +950,8 @@ impl KnowledgeBase {
                 url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/job.js".into(),
                 url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/equip.js".into(),
                 url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.23-2026.S18/hex.js".into(),
+                url_hero_task: String::new(),
+                url_prismatic_task: String::new(),
             },
             OfficialVersionEndpoint {
                 season_id: "s16m17".into(),
@@ -907,6 +963,8 @@ impl KnowledgeBase {
                 url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/job-1210.js".into(),
                 url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-1210.js".into(),
                 url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-1210.js".into(),
+                url_hero_task: String::new(),
+                url_prismatic_task: String::new(),
             },
             OfficialVersionEndpoint {
                 season_id: "s17m17".into(),
@@ -918,6 +976,8 @@ impl KnowledgeBase {
                 url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/job-6120.js".into(),
                 url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/equip-6120.js".into(),
                 url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/hex-6120.js".into(),
+                url_hero_task: String::new(),
+                url_prismatic_task: String::new(),
             },
             OfficialVersionEndpoint {
                 season_id: "s4.5m16".into(),
@@ -929,6 +989,8 @@ impl KnowledgeBase {
                 url_job: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/job-6110.js".into(),
                 url_equip: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/equip-6110.js".into(),
                 url_hex: "https://game.gtimg.cn/images/lol/act/img/tft/js/16.7-2026.S16-6110/hex-6110.js".into(),
+                url_hero_task: String::new(),
+                url_prismatic_task: String::new(),
             },
         ]
     }
@@ -1018,6 +1080,18 @@ impl KnowledgeBase {
                     .to_string(),
                 url_hex: item
                     .get("urlBuffData")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                url_hero_task: item
+                    .get("urlHeroTaskData")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                url_prismatic_task: item
+                    .get("urlPrismaticTraitTaskData")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .trim()
@@ -1365,7 +1439,19 @@ impl KnowledgeBase {
 
         let item_icon_sigs = build_item_icon_signatures(base_dir, &items);
 
-        let champ_by_name = champions.iter().map(|c| (c.name.clone(), c.clone())).collect();
+        let hero_tasks: Vec<OfficialHeroTask> = fs::read_to_string(static_dir.join("hero_tasks.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let prismatic_tasks: Vec<OfficialPrismaticTask> =
+            fs::read_to_string(static_dir.join("prismatic_tasks.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+
+        let champ_by_name: BTreeMap<String, ChampionData> =
+            champions.iter().map(|c| (c.name.clone(), c.clone())).collect();
+        let sprite_templates = load_season_sprite_templates(base_dir, &resolved_id, &champ_by_name);
         let trait_by_name = traits.iter().map(|t| (t.name.clone(), t.clone())).collect();
         let item_by_name = items.iter().map(|it| (it.name.clone(), it.clone())).collect();
 
@@ -1387,6 +1473,9 @@ impl KnowledgeBase {
             blitz_raw_decks,
             icon_sigs,
             item_icon_sigs,
+            sprite_templates,
+            hero_tasks,
+            prismatic_tasks,
             champ_by_name,
             trait_by_name,
             item_by_name,
@@ -3370,7 +3459,7 @@ impl KnowledgeBase {
         (ad.min(1.2), ap.min(1.2), tank.min(1.2))
     }
 
-    /// 针对左侧装备席单槽截图的 0-Token 离线图标指纹匹配（取中心 76% 避开台面边框）
+    /// 针对左侧装备席单槽与棋子头顶 2D 装备框的 0-Token 离线图标匹配（融合 16x16 彩色 ZNCC + 64-bit dHash）
     pub fn match_item_icon_crop(&self, img: &image::DynamicImage) -> Option<(String, f32)> {
         if self.item_icon_sigs.is_empty() {
             return None;
@@ -3378,9 +3467,10 @@ impl KnowledgeBase {
         let (query_hash, query_rgb, lum_contrast) = compute_center_item_dhash_rgb_and_contrast(img);
         // 过滤纯黑画面或无图标纹理的平坦空槽背景（同时完美保留暴风大剑等银灰高对比度金属散件！）
         let max_ch = query_rgb[0].max(query_rgb[1]).max(query_rgb[2]);
-        if max_ch < 22.0 || lum_contrast < 28 {
+        if max_ch < 22.0 || lum_contrast < 24 {
             return None;
         }
+        let query_zncc16 = compute_center_item_zncc16(img);
 
         let mut best: Option<(f32, String)> = None;
         for sig in &self.item_icon_sigs {
@@ -3389,14 +3479,381 @@ impl KnowledgeBase {
                 + (query_rgb[1] - sig.avg_rgb[1]).powi(2)
                 + (query_rgb[2] - sig.avg_rgb[2]).powi(2))
             .sqrt();
-            // 基础散件与纹章给予微幅优先，严守汉明距离 <= 10 与色彩距离 <= 44 的防误报门禁
-            let prio_bias = if sig.is_component || sig.is_emblem { -0.35 } else { 0.0 };
-            let score = hamming + rgb_dist * 0.11 + prio_bias;
-            if hamming <= 10.0 && rgb_dist <= 44.0 && best.as_ref().is_none_or(|(b, _)| score < *b) {
-                best = Some((score, sig.name.clone()));
+            let zncc = if let Some(ref qv) = query_zncc16 {
+                qv.iter()
+                    .zip(sig.zncc_rgb16.iter())
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>()
+            } else {
+                0.0
+            };
+
+            let pass_dhash = hamming <= 10.0 && rgb_dist <= 44.0;
+            let pass_zncc = zncc >= 0.64 && rgb_dist <= 52.0;
+            if !pass_dhash && !pass_zncc {
+                continue;
+            }
+            let dhash_conf = (1.0 - (hamming + rgb_dist * 0.11) / 26.0).clamp(0.0, 1.0);
+            let zncc_conf = ((zncc - 0.35) / 0.65).clamp(0.0, 1.0);
+            let mut conf = (dhash_conf * 0.45 + zncc_conf * 0.55).max(zncc_conf * 0.92).max(dhash_conf * 0.92);
+            if sig.is_component || sig.is_emblem {
+                conf = (conf + 0.015).min(1.0);
+            }
+            if best.as_ref().is_none_or(|(b, _)| conf > *b) {
+                best = Some((conf, sig.name.clone()));
             }
         }
-        best.map(|(s, name)| (name, (1.0 - s.max(0.0) / 26.0).clamp(0.1, 1.0)))
+        best.map(|(conf, name)| (name, conf))
+    }
+
+    /// 静态棋子静止造型模板仓 (`data/seasons/<season_id>/sprites/*.png`) 前景遮罩彩色 ZNCC 匹配：
+    /// - 自动屏蔽模板透明背景处的任意棋盘皮肤地板噪声；
+    /// - 支持传入 `candidate_filter`（例如由左侧羁绊栏或已知费级收敛的候选子集）以提升消歧精度；
+    /// - 玩家从视频/实机截图一键保存的 `*_ingame.png` 享有最高匹配优先级。
+    pub fn match_sprite_crop(
+        &self,
+        crop: &image::DynamicImage,
+        candidate_filter: Option<&BTreeSet<String>>,
+    ) -> Option<(String, f32, bool)> {
+        if self.sprite_templates.is_empty() {
+            return None;
+        }
+        let (cw, ch) = crop.dimensions();
+        if cw < 12 || ch < 12 {
+            return None;
+        }
+
+        // 统计哪些英雄已有真实游戏画面 `*_ingame` 模板（若有，则该英雄优先采用真实画面模板评估）
+        let ingame_heroes: BTreeSet<&str> = self
+            .sprite_templates
+            .iter()
+            .filter(|t| t.is_ingame)
+            .map(|t| t.champ_name.as_str())
+            .collect();
+
+        // 3 个微窗口容忍血条锚点 ±2~3px 偏移与比例微差
+        let sub_windows: [(f32, f32, f32, f32); 3] = [
+            (0.0, 0.0, 1.0, 1.0),
+            (0.06, 0.04, 0.94, 0.96),
+            (0.04, 0.09, 0.96, 1.0),
+        ];
+        let mut planes: Vec<[f32; (SPRITE_ZNCC_DIM * SPRITE_ZNCC_DIM * 3) as usize]> =
+            Vec::with_capacity(3);
+        for (fx0, fy0, fx1, fy1) in sub_windows {
+            let x0 = ((cw as f32 * fx0) as u32).min(cw.saturating_sub(4));
+            let y0 = ((ch as f32 * fy0) as u32).min(ch.saturating_sub(4));
+            let x1 = ((cw as f32 * fx1) as u32).clamp(x0 + 4, cw);
+            let y1 = ((ch as f32 * fy1) as u32).clamp(y0 + 4, ch);
+            let sub = crop
+                .crop_imm(x0, y0, x1 - x0, y1 - y0)
+                .resize_exact(
+                    SPRITE_ZNCC_DIM,
+                    SPRITE_ZNCC_DIM,
+                    image::imageops::FilterType::Triangle,
+                )
+                .to_rgba8();
+            let mut arr = [0.0f32; (SPRITE_ZNCC_DIM * SPRITE_ZNCC_DIM * 3) as usize];
+            for (idx, px) in sub.pixels().enumerate() {
+                let base = idx * 3;
+                arr[base] = px[0] as f32;
+                arr[base + 1] = px[1] as f32;
+                arr[base + 2] = px[2] as f32;
+            }
+            planes.push(arr);
+        }
+
+        let mut best: Option<(f32, String, bool)> = None;
+        for tpl in &self.sprite_templates {
+            if let Some(allowed) = candidate_filter
+                && !allowed.is_empty()
+                && !allowed.contains(&tpl.champ_name)
+            {
+                continue;
+            }
+            // 若该英雄已录入真实游戏截图模板，跳过其离线预渲染底座，以真实游戏画面为准
+            if !tpl.is_ingame && ingame_heroes.contains(tpl.champ_name.as_str()) {
+                continue;
+            }
+            if tpl.fg_indices.len() < 32 {
+                continue;
+            }
+
+            let n_vals = (tpl.fg_indices.len() * 3) as f32;
+            let mut best_tpl_score = f32::MIN;
+
+            for plane in &planes {
+                let mut sum_q = 0.0f32;
+                let mut sum_r = 0.0f32;
+                let mut sum_g = 0.0f32;
+                let mut sum_b = 0.0f32;
+                for &pidx in &tpl.fg_indices {
+                    let b = (pidx as usize) * 3;
+                    let (rv, gv, bv) = (plane[b], plane[b + 1], plane[b + 2]);
+                    sum_r += rv;
+                    sum_g += gv;
+                    sum_b += bv;
+                    sum_q += rv + gv + bv;
+                }
+                let mean_q = sum_q / n_vals;
+                let mut var_q = 0.0f32;
+                let mut dot = 0.0f32;
+                for (k, &pidx) in tpl.fg_indices.iter().enumerate() {
+                    let pb = (pidx as usize) * 3;
+                    let tb = k * 3;
+                    let dr = plane[pb] - mean_q;
+                    let dg = plane[pb + 1] - mean_q;
+                    let db = plane[pb + 2] - mean_q;
+                    var_q += dr * dr + dg * dg + db * db;
+                    dot += dr * tpl.norm_rgb[tb]
+                        + dg * tpl.norm_rgb[tb + 1]
+                        + db * tpl.norm_rgb[tb + 2];
+                }
+                // 过滤方差过低的平坦空棋盘格
+                if var_q < n_vals * 85.0 {
+                    continue;
+                }
+                let zncc = dot / var_q.sqrt();
+                let fg_cnt = tpl.fg_indices.len() as f32;
+                let q_rgb = [sum_r / fg_cnt, sum_g / fg_cnt, sum_b / fg_cnt];
+                let rgb_dist = ((q_rgb[0] - tpl.avg_rgb[0]).powi(2)
+                    + (q_rgb[1] - tpl.avg_rgb[1]).powi(2)
+                    + (q_rgb[2] - tpl.avg_rgb[2]).powi(2))
+                .sqrt();
+                let color_bonus = ((65.0 - rgb_dist) / 65.0).clamp(-0.22, 0.12);
+                let ingame_bonus = if tpl.is_ingame { 0.06 } else { 0.0 };
+                let combined = zncc + color_bonus * 0.35 + ingame_bonus;
+                if combined > best_tpl_score {
+                    best_tpl_score = combined;
+                }
+            }
+
+            if best_tpl_score > -1.0
+                && best.as_ref().is_none_or(|(bs, _, _)| best_tpl_score > *bs)
+            {
+                best = Some((best_tpl_score, tpl.champ_name.clone(), tpl.is_ingame));
+            }
+        }
+
+        best.filter(|(sc, _, is_ig)| {
+            let min_gate = if *is_ig {
+                0.46
+            } else if candidate_filter.is_some_and(|s| !s.is_empty() && s.len() <= 12) {
+                0.34
+            } else {
+                0.44
+            };
+            *sc >= min_gate
+        })
+        .map(|(sc, name, is_ig)| (name, sc, is_ig))
+    }
+
+    /// 将玩家从视频帧或当前截图中点选的 `720p` 静止棋子切片一键保存为当前大版本最高优先级模板 `<英雄名>_ingame.png` 并热重载
+    pub fn save_ingame_sprite_template(
+        &mut self,
+        base_dir: &Path,
+        champ_name: &str,
+        crop: &image::DynamicImage,
+    ) -> Result<PathBuf, String> {
+        let trimmed = champ_name.trim();
+        if !self.champ_by_name.contains_key(trimmed) {
+            return Err(format!("当前赛季不存在弈子【{trimmed}】"));
+        }
+        let sprites_dir = Self::season_dir(base_dir, &self.season_id).join("sprites");
+        fs::create_dir_all(&sprites_dir).map_err(|e| format!("创建 sprites 目录失败: {e}"))?;
+        let out_path = sprites_dir.join(format!("{trimmed}_ingame.png"));
+        let normalized = crop.resize_exact(96, 96, image::imageops::FilterType::Lanczos3);
+        normalized
+            .save(&out_path)
+            .map_err(|e| format!("保存真实切片模板失败: {e}"))?;
+        self.reload_sprites(base_dir);
+        Ok(out_path)
+    }
+
+    pub fn reload_sprites(&mut self, base_dir: &Path) {
+        self.sprite_templates =
+            load_season_sprite_templates(base_dir, &self.season_id, &self.champ_by_name);
+    }
+
+    /// 零硬编码反查任意标准合成装的两两基础散件配方（如 "鬼索的狂暴之刃" -> ("反曲之弓", "无用大棒")）
+    pub fn reverse_item_recipe(&self, item_name: &str) -> Option<(String, String)> {
+        let target = self.canonicalize_item_name(item_name);
+        if target.is_empty() || Self::is_base_component(&target) {
+            return None;
+        }
+        for i in 0..BASE_ITEM_COMPONENTS.len() {
+            for j in i..BASE_ITEM_COMPONENTS.len() {
+                let a = BASE_ITEM_COMPONENTS[i];
+                let b = BASE_ITEM_COMPONENTS[j];
+                if let Some(crafted) = self.craft_two_components(a, b)
+                    && crafted == target
+                {
+                    return Some((a.to_string(), b.to_string()));
+                }
+            }
+        }
+        None
+    }
+
+    /// 面向 `lookup_items_and_bis` 结构化 Tool Call 的完整装备合成配方、属性效果与英雄 OP.GG+Blitz 最优三神装检索
+    pub fn query_items_and_bis_json(
+        &self,
+        components: &[String],
+        target_champion: &str,
+        item_query: &str,
+    ) -> Value {
+        use serde_json::json;
+
+        // 1. 枚举传入散件（或玩家库存散件）可两两合成的全部成装及官方效果
+        let clean_comps: Vec<String> = components
+            .iter()
+            .map(|c| self.canonicalize_item_name(c))
+            .filter(|c| Self::is_base_component(c))
+            .collect();
+        let mut craftable_pairs = Vec::new();
+        let mut seen_crafted = BTreeSet::new();
+        for i in 0..clean_comps.len() {
+            for j in (i + 1)..clean_comps.len() {
+                if let Some(crafted) = self.craft_two_components(&clean_comps[i], &clean_comps[j])
+                    && seen_crafted.insert(crafted.clone())
+                {
+                    let eff = self
+                        .get_item(&crafted)
+                        .map(|it| it.effect.clone())
+                        .unwrap_or_default();
+                    craftable_pairs.push(json!({
+                        "recipe": format!("{} + {}", clean_comps[i], clean_comps[j]),
+                        "item": crafted,
+                        "effect": eff,
+                    }));
+                }
+            }
+        }
+
+        // 2. 查询指定英雄在当前赛季 OP.GG + Blitz 阵容库中的最优三神装 (BIS)、合成配方与替代装
+        let mut champion_bis = Value::Null;
+        let champ_q = target_champion.trim();
+        if !champ_q.is_empty()
+            && let Some(resolved_name) = self
+                .get_champion(champ_q)
+                .map(|c| c.name.clone())
+                .or_else(|| self.match_champion_name(champ_q))
+            && let Some(ch) = self.get_champion(&resolved_name)
+        {
+            let mut item_freq: BTreeMap<String, usize> = BTreeMap::new();
+            let mut trios: Vec<Value> = Vec::new();
+            for dk in &self.opgg_decks {
+                if let Some(ub) = dk
+                    .final_units
+                    .iter()
+                    .find(|u| u.name == resolved_name && !u.items.is_empty())
+                {
+                    let canon_list: Vec<String> = ub
+                        .items
+                        .iter()
+                        .map(|x| self.canonicalize_item_name(x))
+                        .filter(|x| !x.is_empty())
+                        .collect();
+                    for it in &canon_list {
+                        *item_freq.entry(it.clone()).or_insert(0) += 1;
+                    }
+                    if trios.len() < 4 {
+                        trios.push(json!({
+                            "deck": dk.name_cn,
+                            "source": dk.source,
+                            "avg_placement": dk.avg_placement,
+                            "bis_items": canon_list,
+                        }));
+                    }
+                }
+            }
+            let mut ranked_items: Vec<(String, usize)> = item_freq.into_iter().collect();
+            ranked_items.sort_by(|a, b| b.1.cmp(&a.1));
+            let top_single_items: Vec<Value> = ranked_items
+                .into_iter()
+                .take(6)
+                .map(|(iname, cnt)| {
+                    let recipe = self
+                        .reverse_item_recipe(&iname)
+                        .map(|(a, b)| format!("{a}+{b}"))
+                        .unwrap_or_else(|| "特殊/纹章/神器".into());
+                    let eff = self
+                        .get_item(&iname)
+                        .map(|it| it.effect.clone())
+                        .unwrap_or_default();
+                    json!({
+                        "item": iname,
+                        "appear_decks": cnt,
+                        "recipe": recipe,
+                        "effect": eff,
+                    })
+                })
+                .collect();
+
+            let local_rec = UnitCompareEngine::recommend_items_local(self, &resolved_name);
+            champion_bis = json!({
+                "champion": ch.name,
+                "cost": ch.cost,
+                "role": ch.role,
+                "damage_type": ch.damage_type,
+                "opgg_blitz_bis_trios": trios,
+                "top_meta_items": top_single_items,
+                "first_principles_core": local_rec.core_items,
+                "situational_alternatives": local_rec.alt_items,
+            });
+        }
+
+        // 3. 查询指定装备/散件/神器/纹章的合成配方、完整效果与高频适配主 C
+        let mut queried_items = Vec::new();
+        let iq = item_query.trim();
+        if !iq.is_empty() {
+            let canon_q = self.canonicalize_item_name(iq);
+            for it in &self.items {
+                if it.name.contains(iq)
+                    || it.name.contains(&canon_q)
+                    || it.keywords.contains(iq)
+                    || it.effect.contains(iq)
+                {
+                    if it.name.contains("棱彩任务") {
+                        continue;
+                    }
+                    let recipe = self
+                        .reverse_item_recipe(&it.name)
+                        .map(|(a, b)| format!("{a} + {b}"));
+                    let mut holders = Vec::new();
+                    for dk in &self.opgg_decks {
+                        for u in &dk.final_units {
+                            if u.items
+                                .iter()
+                                .any(|x| self.canonicalize_item_name(x) == it.name)
+                                && !holders.contains(&u.name)
+                            {
+                                holders.push(u.name.clone());
+                            }
+                        }
+                    }
+                    holders.truncate(5);
+                    queried_items.push(json!({
+                        "name": it.name,
+                        "is_component": Self::is_base_component(&it.name),
+                        "emblem_trait": self.emblem_trait_of_item(&it.name),
+                        "recipe": recipe,
+                        "effect": it.effect,
+                        "best_meta_holders": holders,
+                    }));
+                    if queried_items.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        json!({
+            "season": self.season_id,
+            "input_components": clean_comps,
+            "craftable_from_components": craftable_pairs,
+            "champion_bis": champion_bis,
+            "item_details": queried_items,
+        })
     }
 
     /// 从装备锻造器选装弹窗或装备悬停文字 OCR 中精准提取当前赛季装备名称列表
@@ -3701,6 +4158,22 @@ impl KnowledgeBase {
             }
         }
 
+        // 5. 同步该大版本专属的英雄解锁任务 (url_hero_task) 与棱彩羁绊任务 (url_prismatic_task)
+        let mut synced_hero_tasks: Vec<OfficialHeroTask> = Vec::new();
+        if !ep.url_hero_task.is_empty()
+            && let Ok(resp) = client.get(&ep.url_hero_task).send()
+            && let Ok(tasks) = resp.json::<Vec<OfficialHeroTask>>()
+        {
+            synced_hero_tasks = tasks;
+        }
+        let mut synced_prismatic_tasks: Vec<OfficialPrismaticTask> = Vec::new();
+        if !ep.url_prismatic_task.is_empty()
+            && let Ok(resp) = client.get(&ep.url_prismatic_task).send()
+            && let Ok(ptasks) = resp.json::<Vec<OfficialPrismaticTask>>()
+        {
+            synced_prismatic_tasks = ptasks;
+        }
+
         // 严格锁定写入用户指定的当前大版本档案仓，绝不跳回其他版本！
         let locked_season = target_season_id.to_string();
         let target_season_dir = Self::season_dir(base_dir, &locked_season);
@@ -3808,6 +4281,18 @@ impl KnowledgeBase {
                     serde_json::to_string_pretty(&synced_augments).unwrap_or_default(),
                 );
             }
+            if !synced_hero_tasks.is_empty() {
+                let _ = fs::write(
+                    dir.join("hero_tasks.json"),
+                    serde_json::to_string_pretty(&synced_hero_tasks).unwrap_or_default(),
+                );
+            }
+            if !synced_prismatic_tasks.is_empty() {
+                let _ = fs::write(
+                    dir.join("prismatic_tasks.json"),
+                    serde_json::to_string_pretty(&synced_prismatic_tasks).unwrap_or_default(),
+                );
+            }
             let meta = serde_json::json!({
                 "source": "gtimg_cn_official_rust",
                 "version": version,
@@ -3899,9 +4384,50 @@ pub fn compute_center_item_dhash_and_rgb(img: &image::DynamicImage) -> (u64, [f3
     (h, rgb)
 }
 
+/// 计算装备图标中心 76% 区域的 16x16 彩色零均值 L2 单位归一化向量（用于小尺寸棋子头顶装备框 ZNCC 匹配）
+pub fn compute_center_item_zncc16(img: &image::DynamicImage) -> Option<Vec<f32>> {
+    let (w, h) = img.dimensions();
+    if w < 6 || h < 6 {
+        return None;
+    }
+    let center = if w >= 12 && h >= 12 {
+        let mx = ((w as f32) * 0.12) as u32;
+        let my = ((h as f32) * 0.12) as u32;
+        let cw = w.saturating_sub(mx * 2).max(4);
+        let ch = h.saturating_sub(my * 2).max(4);
+        img.crop_imm(mx, my, cw, ch)
+    } else {
+        img.clone()
+    };
+    let small = center
+        .resize_exact(16, 16, image::imageops::FilterType::Triangle)
+        .to_rgba8();
+    let mut vec = Vec::with_capacity(16 * 16 * 3);
+    for px in small.pixels() {
+        vec.push(px[0] as f32);
+        vec.push(px[1] as f32);
+        vec.push(px[2] as f32);
+    }
+    let mean = vec.iter().sum::<f32>() / (vec.len() as f32);
+    let mut sq = 0.0f32;
+    for v in &mut vec {
+        *v -= mean;
+        sq += (*v) * (*v);
+    }
+    if sq < 1200.0 {
+        return None;
+    }
+    let inv = 1.0 / sq.sqrt();
+    for v in &mut vec {
+        *v *= inv;
+    }
+    Some(vec)
+}
+
 fn build_item_icon_signatures(base_dir: &Path, items: &[ItemData]) -> Vec<ItemIconSignature> {
     use std::sync::OnceLock;
-    static GLOBAL_ITEM_HASH_CACHE: OnceLock<BTreeMap<String, (u64, [f32; 3])>> = OnceLock::new();
+    static GLOBAL_ITEM_HASH_CACHE: OnceLock<BTreeMap<String, (u64, [f32; 3], Vec<f32>)>> =
+        OnceLock::new();
 
     let icons_dir = base_dir.join("data").join("icons").join("items");
     let hash_map = GLOBAL_ITEM_HASH_CACHE.get_or_init(|| {
@@ -3920,7 +4446,10 @@ fn build_item_icon_signatures(base_dir: &Path, items: &[ItemData]) -> Vec<ItemIc
                         continue;
                     }
                     if let Ok(im) = image::open(&p) {
-                        m.insert(fname.to_string(), compute_center_item_dhash_and_rgb(&im));
+                        let (dh, rgb) = compute_center_item_dhash_and_rgb(&im);
+                        let zncc16 =
+                            compute_center_item_zncc16(&im).unwrap_or_else(|| vec![0.0; 16 * 16 * 3]);
+                        m.insert(fname.to_string(), (dh, rgb, zncc16));
                     }
                 }
             }
@@ -3939,19 +4468,137 @@ fn build_item_icon_signatures(base_dir: &Path, items: &[ItemData]) -> Vec<ItemIc
         let Some(fname) = it.image_url.rsplit('/').next() else {
             continue;
         };
-        if let Some(&(dhash, avg_rgb)) = hash_map.get(fname) {
+        if let Some((dhash, avg_rgb, zncc_rgb16)) = hash_map.get(fname) {
             let is_component = BASE_ITEM_COMPONENTS.contains(&it.name.as_str());
             let is_emblem = it.name.ends_with("纹章") || it.name.ends_with("转职");
             sigs.push(ItemIconSignature {
                 name: it.name.clone(),
                 is_component,
                 is_emblem,
-                dhash,
-                avg_rgb,
+                dhash: *dhash,
+                avg_rgb: *avg_rgb,
+                zncc_rgb16: zncc_rgb16.clone(),
             });
         }
     }
     sigs
+}
+
+/// 构建单张静态棋子模板的前景遮罩彩色 ZNCC 签名（透明底自动抠前景；矩形实机截图自动取中心椭圆躯干遮罩）
+pub fn compile_sprite_template(
+    champ_name: String,
+    is_ingame: bool,
+    im: &image::DynamicImage,
+) -> Option<SpriteTemplate> {
+    let rgba = im
+        .resize_exact(
+            SPRITE_ZNCC_DIM,
+            SPRITE_ZNCC_DIM,
+            image::imageops::FilterType::Triangle,
+        )
+        .to_rgba8();
+    let transparent_cnt = rgba.pixels().filter(|p| p[3] <= 32).count();
+    let has_alpha_mask = transparent_cnt >= 48;
+
+    let mut fg_indices = Vec::new();
+    let mut raw_rgb = Vec::new();
+    let (mut sum_r, mut sum_g, mut sum_b) = (0.0f32, 0.0f32, 0.0f32);
+
+    for y in 0..SPRITE_ZNCC_DIM {
+        for x in 0..SPRITE_ZNCC_DIM {
+            let px = rgba.get_pixel(x, y);
+            let is_fg = if has_alpha_mask {
+                px[3] >= 48
+            } else {
+                let nx = (x as f32 + 0.5) / SPRITE_ZNCC_DIM as f32 - 0.5;
+                let ny = (y as f32 + 0.5) / SPRITE_ZNCC_DIM as f32 - 0.5;
+                (nx / 0.40).powi(2) + (ny / 0.44).powi(2) <= 1.0
+            };
+            if is_fg {
+                fg_indices.push((y * SPRITE_ZNCC_DIM + x) as u16);
+                let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+                raw_rgb.push(r);
+                raw_rgb.push(g);
+                raw_rgb.push(b);
+                sum_r += r;
+                sum_g += g;
+                sum_b += b;
+            }
+        }
+    }
+
+    if fg_indices.len() < 32 {
+        return None;
+    }
+    let mean = raw_rgb.iter().sum::<f32>() / (raw_rgb.len() as f32);
+    let mut sq = 0.0f32;
+    for v in &mut raw_rgb {
+        *v -= mean;
+        sq += (*v) * (*v);
+    }
+    if sq < 400.0 {
+        return None;
+    }
+    let inv = 1.0 / sq.sqrt();
+    for v in &mut raw_rgb {
+        *v *= inv;
+    }
+    let n = fg_indices.len() as f32;
+    Some(SpriteTemplate {
+        champ_name,
+        is_ingame,
+        fg_indices,
+        norm_rgb: raw_rgb,
+        avg_rgb: [sum_r / n, sum_g / n, sum_b / n],
+    })
+}
+
+fn load_season_sprite_templates(
+    base_dir: &Path,
+    season_id: &str,
+    champ_by_name: &BTreeMap<String, ChampionData>,
+) -> Vec<SpriteTemplate> {
+    let mut dir = KnowledgeBase::season_dir(base_dir, season_id).join("sprites");
+    if !dir.exists() {
+        let fallback_s19 = KnowledgeBase::season_dir(base_dir, "2026.S19").join("sprites");
+        if fallback_s19.exists() {
+            dir = fallback_s19;
+        } else {
+            return Vec::new();
+        }
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        })
+        .collect();
+    files.sort();
+
+    let mut out = Vec::with_capacity(files.len());
+    for p in files {
+        let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let stem = fname.trim_end_matches(".png").trim_end_matches(".PNG");
+        let is_ingame = stem.contains("_ingame");
+        let base_hero = stem.split('_').next().unwrap_or(stem).trim();
+        if !champ_by_name.contains_key(base_hero) {
+            continue;
+        }
+        if let Ok(im) = image::open(&p)
+            && let Some(tpl) = compile_sprite_template(base_hero.to_string(), is_ingame, &im)
+        {
+            out.push(tpl);
+        }
+    }
+    out
 }
 
 fn char_similarity(a: &str, b: &str) -> f32 {

@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BoardPowerScore {
     pub total_score: f32,
+    /// 以当前版本知识库 T1 标准大成阵为 100.0 分基准的标准化成型度战力分
+    #[serde(default)]
+    pub normalized_cap_score: f32,
     pub unit_power: f32,
     pub item_power: f32,
     pub trait_power: f32,
@@ -71,10 +74,21 @@ pub struct SurvivalToleranceReport {
     pub expected_loss_dmg: i32,
     /// 最坏满入扣血（遭遇满编强敌 0 换怪被剃光头）
     pub max_wipeout_dmg: i32,
-    /// 真实期望容错波数
+    /// 真实期望容错波数（沿未来跨阶段 PVP 回合序列逐场按兰彻斯特剩余敌军累扣至 HP<=0 得出，绝非静态 HP/5 除法）
     pub expected_tolerance_lives: f32,
-    /// 最坏满入可承受次数（0 代表本场一旦被满入当场直接出局）
+    /// 最坏满入可承受次数（沿未来跨阶段 PVP 回合按满编 0 换怪逐场累扣得出；0 代表本场被满入当场出局）
     pub worst_case_lives: i32,
+    /// 若维持当前场面不提质量、连续战败预计出局的具体阶段节点（如 "4-3"）
+    #[serde(default)]
+    pub projected_elimination_stage: String,
+    /// 未来连续 PVP 败场的逐轮扣血轨迹 `[(阶段, 预计该轮扣血, 扣后剩余HP)]`
+    #[serde(default)]
+    pub future_loss_trajectory: Vec<(String, i32, i32)>,
+    /// 我方 vs 当前参考对手的知识库 100 分制标准化成型战力分
+    #[serde(default)]
+    pub ally_cap100_score: f32,
+    #[serde(default)]
+    pub enemy_cap100_score: f32,
     /// 当前容错状态下允许下探的搜牌/提质量金币底线（50 / 30 / 10 / 0）
     pub allowed_roll_gold_floor: i32,
     pub badge_short: String,
@@ -308,8 +322,11 @@ impl CombatSimulator {
 
         let round1 = |v: f32| (v * 10.0).round() / 10.0;
         let total = round1((unit_power + item_power + trait_power).max(1.0));
+        let cap_ref = Self::season_full_cap_raw_benchmark(kb, weights).max(35.0);
+        let normalized_cap_score = round1((total / cap_ref) * 100.0);
         BoardPowerScore {
             total_score: total,
+            normalized_cap_score,
             unit_power: round1(unit_power),
             item_power: round1(item_power),
             trait_power: round1(trait_power),
@@ -318,6 +335,53 @@ impl CombatSimulator {
             two_star_ratio: (two_star_ratio * 100.0).round() / 100.0,
             three_star_ratio: (three_star_ratio * 100.0).round() / 100.0,
         }
+    }
+
+    /// 计算当前版本知识库标准成型阵（OP.GG+Blitz Top1 阵容全员成型带 BIS 神装）的原始物理总分作为 `100.0 分` 标尺
+    pub fn season_full_cap_raw_benchmark(
+        kb: &KnowledgeBase,
+        weights: &CalibratedPowerWeights,
+    ) -> f32 {
+        if let Some(top_dk) = kb.opgg_decks.first()
+            && !top_dk.final_units.is_empty()
+        {
+            let mut units = Vec::with_capacity(top_dk.final_units.len());
+            let mut traits: BTreeMap<String, u8> = BTreeMap::new();
+            for fu in &top_dk.final_units {
+                let ch = kb.get_champion(&fu.name);
+                let zone = if fu.row <= 2 || ch.is_some_and(|c| c.range <= 2) {
+                    BoardCellZone::FrontCenter
+                } else {
+                    BoardCellZone::BackCenter
+                };
+                let mut u = UnitInstance::new(fu.name.clone(), fu.tier.clamp(1, 2), zone);
+                u.items = fu.items.clone();
+                if let Some(c) = ch {
+                    for t in &c.traits {
+                        *traits.entry(t.clone()).or_default() += 1;
+                    }
+                }
+                units.push(u);
+            }
+            let side = Self::compute_side_stats(kb, &units, Some(&traits));
+            let avg_ehp = (side.frontline_phys_ehp + side.frontline_magic_ehp) * 0.5;
+            let pen_p = if side.has_sunder { 1.25 } else { 1.0 };
+            let pen_m = if side.has_shred { 1.25 } else { 1.0 };
+            let burn_b = if side.has_burn { 1.10 } else { 1.0 };
+            let eff_dps = (side.raw_phys_dps * pen_p + side.raw_magic_dps * pen_m) * burn_b;
+            let two_ratio = units.iter().filter(|u| u.star >= 2).count() as f32
+                / (units.len().max(1) as f32);
+            let star_cal =
+                (1.0 + two_ratio * (weights.two_star_mult - 1.0) * 0.65).clamp(0.8, 1.6);
+            let u_pow =
+                ((avg_ehp / 360.0) * weights.ehp_weight + (eff_dps / 24.0) * weights.dps_weight)
+                    * star_cal;
+            let item_cnt: usize = units.iter().map(|u| u.items.len()).sum();
+            let i_pow = (item_cnt.max(6) as f32) * 4.2 * weights.item_mult;
+            let t_pow = 22.0 * weights.trait_tier_mult;
+            return (u_pow + i_pow + t_pow).max(60.0);
+        }
+        115.0
     }
 
     /// 由赛季 `shop_odds` 与 `champions.json` 动态推导指定阶段/等级的全厅期望基准战力分（用于尚未看到任何对手时的客观参照线）
@@ -557,7 +621,78 @@ impl CombatSimulator {
         }
     }
 
-    /// 精确计算当前阶段玩家失败扣血（阶段基础伤 + 敌方剩余存活棋子伤）、真实容错波数与四级紧急生存模式
+    /// 当阶段尚未识别或停留在初始 "1-1" 时，根据玩家真实等级与已损失血量反推合理所处阶段，彻底根绝“万年回退 2-1 固定掉 5 血”！
+    pub fn resolve_effective_stage(board: &BoardState) -> String {
+        let s = board.stage.trim();
+        if !s.is_empty() && s != "1-1" {
+            return s.to_string();
+        }
+        if let Some((last_st, _)) = board.hp_history.last()
+            && !last_st.is_empty()
+            && last_st != "1-1"
+        {
+            return last_st.clone();
+        }
+        if board.level >= 9 || board.hp <= 28 {
+            "5-1".to_string()
+        } else if board.level == 8 || board.hp <= 55 {
+            "4-2".to_string()
+        } else if board.level == 7 {
+            "3-5".to_string()
+        } else if board.level == 6 || board.hp <= 78 {
+            "3-2".to_string()
+        } else if board.level == 5 {
+            "2-5".to_string()
+        } else {
+            "2-1".to_string()
+        }
+    }
+
+    /// 生成从 `start_pvp_stage` 开始的未来连续真实 PVP 对战回合时间轴（自动跳过 X-4 选秀与 X-7 野怪轮）
+    pub fn build_future_pvp_timeline(start_pvp_stage: &str, max_rounds: usize) -> Vec<String> {
+        let major0 = crate::kb::SeasonPlayerDamageRules::stage_major(start_pvp_stage).max(2);
+        let minor0 = start_pvp_stage
+            .split_once('-')
+            .and_then(|(_, r)| r.chars().next())
+            .and_then(|c| c.to_digit(10))
+            .unwrap_or(1)
+            .clamp(1, 6);
+
+        let mut seq = Vec::with_capacity(max_rounds);
+        let mut maj = major0;
+        let mut min = if minor0 == 4 { 5 } else { minor0 };
+        while seq.len() < max_rounds && maj <= 8 {
+            if matches!(min, 1 | 2 | 3 | 5 | 6) {
+                seq.push(format!("{maj}-{min}"));
+            }
+            min += 1;
+            if min == 4 {
+                min = 5;
+            } else if min >= 7 {
+                maj += 1;
+                min = 1;
+            }
+        }
+        seq
+    }
+
+    /// 兰彻斯特平方律（Lanchester's Square Law）推算败北时敌方场上剩余存活棋子数：
+    /// `k_surv = clamp(ceil(N_enemy * sqrt(1 - min(0.96, (S_ally / S_enemy)^2))), 1, N_enemy)`
+    pub fn lanchester_surviving_enemies(
+        ally_score: f32,
+        enemy_score: f32,
+        enemy_board_size: i32,
+    ) -> i32 {
+        let n = enemy_board_size.max(1);
+        if enemy_score <= 0.1 {
+            return (n + 1) / 2;
+        }
+        let ratio = (ally_score / enemy_score).clamp(0.05, 0.98);
+        let rem_frac = (1.0 - (ratio * ratio).min(0.96)).max(0.04).sqrt();
+        ((n as f32 * rem_frac).ceil() as i32).clamp(1, n)
+    }
+
+    /// 精确计算玩家失败扣血（兰彻斯特战力比剩余敌军 + 阶段基础伤）与跨阶段 PVP 时间轴逐轮累扣动态容错
     pub fn evaluate_survival_tolerance(
         kb: &KnowledgeBase,
         board: &BoardState,
@@ -566,20 +701,16 @@ impl CombatSimulator {
         use crate::economy::EconomyEngine;
         use crate::kb::SeasonPlayerDamageRules;
 
-        let raw_stage = if board.stage.trim().is_empty() || board.stage == "1-1" {
-            "2-1"
-        } else {
-            board.stage.trim()
-        };
-        let is_pve_breather = EconomyEngine::is_pve_stage(raw_stage);
-        // 若当前为 X-7 野怪回合，当轮不扣玩家血，但生死容错标尺必须前瞻紧接而来的 (X+1)-1 PVP 回合！
+        let raw_stage = Self::resolve_effective_stage(board);
+        let is_pve_breather = EconomyEngine::is_pve_stage(&raw_stage);
+        // 若当前为 X-7 野怪回合，当轮不扣玩家血，生死容错时间轴从紧接的 (X+1)-1 PVP 回合起算！
         let eval_stage = if is_pve_breather && raw_stage.ends_with("-7") {
-            let major = SeasonPlayerDamageRules::stage_major(raw_stage);
+            let major = SeasonPlayerDamageRules::stage_major(&raw_stage);
             format!("{}-1", major + 1)
         } else if is_pve_breather {
             "2-1".to_string()
         } else {
-            raw_stage.to_string()
+            raw_stage.clone()
         };
 
         let dmg_rules = &kb.season_rules.player_damage_rules;
@@ -592,43 +723,169 @@ impl CombatSimulator {
             lobby_std_size
         };
 
-        // 1. 由场面战力胜率/换怪能力推算若败北时敌方预计剩余存活棋子数
-        let wp = win_prob_hint.unwrap_or_else(|| {
-            let lvl_diff = board.level as i32 - lobby_std_size;
-            (52.0 + lvl_diff as f32 * 10.0 - board.recent_hp_drop() as f32 * 0.7).clamp(15.0, 82.0)
-        });
-        let surv_ratio = (0.90 - (wp / 100.0) * 0.68).clamp(0.22, 0.92);
-        let mut est_surviving = ((est_enemy_board_size as f32 * surv_ratio).round() as i32)
-            .clamp(1, est_enemy_board_size);
+        // 1. 计算基于版本知识库 100 分成型基准的敌我客观战力分 S_ally 与 S_enemy
+        let default_weights = CalibratedPowerWeights::default();
+        let cap_ref = Self::season_full_cap_raw_benchmark(kb, &default_weights).max(35.0);
+        let ally_power = Self::score_ally_board(kb, board, &default_weights);
+        let ally_raw = if ally_power.total_score > 1.5 {
+            ally_power.total_score
+        } else {
+            // 若玩家刚进局尚未扫出具体单卡名，按当前人口与羁绊估算基础盘面分，并允许用 win_prob_hint 反推等效战力比
+            let stage_base_raw =
+                Self::stage_baseline_power(kb, &eval_stage, board.level, &default_weights);
+            let wp_factor = win_prob_hint
+                .map(|wp| ((wp - 50.0) / 36.0).exp().clamp(0.35, 1.45))
+                .unwrap_or_else(|| {
+                    let lvl_diff = board.level as i32 - lobby_std_size;
+                    (1.0 + lvl_diff as f32 * 0.14).clamp(0.45, 1.35)
+                });
+            stage_base_raw * wp_factor
+        };
+        let enemy_now_raw = if !board.enemy_units.is_empty() {
+            Self::score_units_or_counts(kb, &board.enemy_units, &BTreeMap::new(), &default_weights)
+                .total_score
+                .max(12.0)
+        } else {
+            Self::stage_baseline_power(
+                kb,
+                &eval_stage,
+                est_enemy_board_size as u8,
+                &default_weights,
+            )
+        };
 
-        // 2. 融合屏幕 hp_history 最近一轮实测单败扣血，精确反推真实被几只棋子入血
+        // 若外部显式传入了对抗 TTC 胜率提示，平滑对齐战力比使 TTC 站位克制效果同步反映到换怪数上
+        let effective_ally_raw = if let Some(wp) = win_prob_hint {
+            let implied_ratio = (0.32 + (wp / 100.0) * 0.90).clamp(0.25, 1.15);
+            ally_raw * 0.65 + (enemy_now_raw * implied_ratio) * 0.35
+        } else {
+            ally_raw
+        };
+
+        let ally_cap100_score = ((effective_ally_raw / cap_ref) * 100.0 * 10.0).round() / 10.0;
+        let enemy_cap100_score = ((enemy_now_raw / cap_ref) * 100.0 * 10.0).round() / 10.0;
+
+        let mut est_surviving = Self::lanchester_surviving_enemies(
+            effective_ally_raw,
+            enemy_now_raw,
+            est_enemy_board_size,
+        );
+
+        // 2. 融合屏幕 hp_history 最近一轮实测单败扣血，校准真实换怪存活率 bias
         let mut last_measured_loss: Option<(i32, i32)> = None;
+        let mut measured_surv_ratio_bias: Option<f32> = None;
         if let Some((loss_st, loss_hp)) = board.last_single_round_hp_loss() {
             let surv_measured = dmg_rules.invert_surviving_units(&loss_st, loss_hp);
             last_measured_loss = Some((loss_hp, surv_measured));
+            let prev_lobby_n = SeasonPlayerDamageRules::expected_lobby_board_size(&loss_st).max(1);
+            let m_ratio = (surv_measured as f32 / prev_lobby_n as f32).clamp(0.15, 1.0);
             let loss_major = SeasonPlayerDamageRules::stage_major(&loss_st);
             if loss_major + 1 >= eval_major {
-                est_surviving = ((est_surviving + surv_measured.min(est_enemy_board_size) + 1) / 2)
-                    .clamp(1, est_enemy_board_size);
+                measured_surv_ratio_bias = Some(m_ratio);
+                let blended = ((est_surviving as f32) * 0.55
+                    + (m_ratio * est_enemy_board_size as f32) * 0.45)
+                    .round() as i32;
+                est_surviving = blended.clamp(1, est_enemy_board_size);
             }
         }
 
         let min_close_loss_dmg = dmg_rules.loss_damage(&eval_stage, 1).max(1);
-        let expected_loss_dmg = dmg_rules.loss_damage(&eval_stage, est_surviving).max(min_close_loss_dmg);
+        let expected_loss_dmg = dmg_rules
+            .loss_damage(&eval_stage, est_surviving)
+            .max(min_close_loss_dmg);
         let max_wipeout_dmg = dmg_rules
             .loss_damage(&eval_stage, est_enemy_board_size)
             .max(expected_loss_dmg);
 
+        // 3. 沿未来真实 PVP 回合时间轴（自动跨 2→3→4→5 阶段基础伤跳变与大厅人口成长，跳过选秀和野怪）逐场累扣至 HP <= 0！
         let hp = board.hp.clamp(1, 100);
-        let worst_case_lives = (hp - 1) / max_wipeout_dmg.max(1);
-        let expected_tolerance_lives =
-            ((hp as f32 / expected_loss_dmg.max(1) as f32) * 10.0).round() / 10.0;
+        let timeline_stages = Self::build_future_pvp_timeline(&eval_stage, 18);
 
-        // 3. 四级动态容错状态机裁决（零固定血量硬编码，完全由阶段伤害与剩余棋子满入线驱动）
-        let heavy_recent_bleed = last_measured_loss.is_some_and(|(_, surv)| surv >= 6) && eval_major >= 3;
-        let tier = if hp <= max_wipeout_dmg || expected_tolerance_lives <= 1.25 {
+        let mut rem_hp = hp;
+        let mut exact_lives = 0.0f32;
+        let mut projected_elimination_stage = String::from("6-5+");
+        let mut future_loss_trajectory = Vec::new();
+
+        for (idx, st) in timeline_stages.iter().enumerate() {
+            let st_n = if idx == 0 {
+                est_enemy_board_size
+            } else {
+                SeasonPlayerDamageRules::expected_lobby_board_size(st)
+                    .max(est_enemy_board_size.min(9))
+            };
+            let st_surv = if idx == 0 {
+                est_surviving
+            } else {
+                let st_enemy_raw =
+                    Self::stage_baseline_power(kb, st, st_n as u8, &default_weights).max(enemy_now_raw);
+                let mut k =
+                    Self::lanchester_surviving_enemies(effective_ally_raw, st_enemy_raw, st_n);
+                if let Some(m_ratio) = measured_surv_ratio_bias {
+                    k = (((k as f32) * 0.65 + (m_ratio * st_n as f32) * 0.35).round() as i32)
+                        .clamp(1, st_n);
+                }
+                k
+            };
+            let st_dmg = dmg_rules.loss_damage(st, st_surv).max(1);
+            let next_hp = rem_hp - st_dmg;
+            if future_loss_trajectory.len() < 6 {
+                future_loss_trajectory.push((st.clone(), st_dmg, next_hp.max(0)));
+            }
+            if rem_hp > st_dmg {
+                exact_lives += 1.0;
+                rem_hp = next_hp;
+            } else {
+                // 在当前回合 st 被斩杀出局：保留该轮致死前的残血比例 (0.1 ~ 1.0)，确保 1 击必死时 <= 1.0 波
+                let frac = (rem_hp as f32 / st_dmg as f32).clamp(0.1, 1.0);
+                exact_lives += frac;
+                projected_elimination_stage = st.clone();
+                rem_hp = 0;
+                break;
+            }
+        }
+        if rem_hp > 0 {
+            let last_dmg = future_loss_trajectory
+                .last()
+                .map(|(_, d, _)| *d)
+                .unwrap_or(15)
+                .max(1);
+            exact_lives += rem_hp as f32 / last_dmg as f32;
+        }
+        let expected_tolerance_lives = (exact_lives * 10.0).round() / 10.0;
+
+        // 最坏满入可承受满编败场数（同样沿跨阶段真实满入线逐轮扣算）
+        let mut worst_rem_hp = hp;
+        let mut worst_case_lives = 0i32;
+        for (idx, st) in timeline_stages.iter().enumerate() {
+            let st_n = if idx == 0 {
+                est_enemy_board_size
+            } else {
+                SeasonPlayerDamageRules::expected_lobby_board_size(st).max(est_enemy_board_size)
+            };
+            let wipe_dmg = dmg_rules.loss_damage(st, st_n).max(1);
+            if worst_rem_hp > wipe_dmg {
+                worst_case_lives += 1;
+                worst_rem_hp -= wipe_dmg;
+            } else {
+                break;
+            }
+        }
+
+        // 4. 四级动态容错状态机裁决（零固定血量硬编码，完全由跨阶段真实累扣波数与满入斩杀线驱动）
+        let second_round_wipe = timeline_stages
+            .get(1)
+            .map(|st1| {
+                dmg_rules.loss_damage(
+                    st1,
+                    SeasonPlayerDamageRules::expected_lobby_board_size(st1).max(est_enemy_board_size),
+                )
+            })
+            .unwrap_or(max_wipeout_dmg);
+        let heavy_recent_bleed =
+            last_measured_loss.is_some_and(|(_, surv)| surv >= 6) && eval_major >= 3;
+        let tier = if hp <= max_wipeout_dmg || expected_tolerance_lives <= 1.15 {
             SurvivalUrgencyTier::LastStandAllIn
-        } else if hp <= expected_loss_dmg + max_wipeout_dmg || expected_tolerance_lives <= 2.2 {
+        } else if hp <= expected_loss_dmg + second_round_wipe || expected_tolerance_lives <= 2.2 {
             SurvivalUrgencyTier::Emergency
         } else if expected_tolerance_lives <= 3.4 || heavy_recent_bleed {
             SurvivalUrgencyTier::Caution
@@ -637,7 +894,6 @@ impl CombatSimulator {
         };
 
         let allowed_roll_gold_floor = if is_pve_breather {
-            // 野怪回合不扣玩家血，可保留当前整十档多吃最后一轮利息，下轮 PVP 开战前再探底
             ((board.gold / 10) * 10).clamp(0, 50)
         } else {
             match tier {
@@ -649,19 +905,23 @@ impl CombatSimulator {
         };
 
         let measured_note = if let Some((l_hp, l_surv)) = last_measured_loss {
-            format!(" · 上败实测-{l_hp}HP(被入{l_surv}只)")
+            format!(" · 上败实测-{l_hp}HP(入{l_surv}只)")
         } else {
             String::new()
         };
         let formula_breakdown = format!(
-            "阶段{}基础伤 {} + 预估敌存 {}/{}只 = 期望败扣 -{}HP (惜败1只-{} ~ 满入-{}HP){measured_note}",
+            "{}战力{:.0}/{:.0} → 阶段{}基础{}+兰彻斯特敌存{}/{}只 = 本场败扣-{}HP(惜败-{}~满入-{}) · 连败预计{}出局{measured_note}",
+            eval_stage,
+            ally_cap100_score,
+            enemy_cap100_score,
             eval_major,
             stage_base_dmg,
             est_surviving,
             est_enemy_board_size,
             expected_loss_dmg,
             min_close_loss_dmg,
-            max_wipeout_dmg
+            max_wipeout_dmg,
+            projected_elimination_stage
         );
 
         let badge_short = match tier {
@@ -676,16 +936,18 @@ impl CombatSimulator {
             }
             SurvivalUrgencyTier::Emergency => {
                 format!(
-                    "🚨紧急模式·容错~{expected_tolerance_lives:.1}波(败-{expected_loss_dmg}~-{max_wipeout_dmg})"
+                    "🚨紧急模式·余{expected_tolerance_lives:.1}场({projected_elimination_stage}危·败-{expected_loss_dmg}~-{max_wipeout_dmg})"
                 )
             }
             SurvivalUrgencyTier::Caution => {
                 format!(
-                    "🟡警戒稳血·容错~{expected_tolerance_lives:.1}波(败-{expected_loss_dmg}~-{max_wipeout_dmg})"
+                    "🟡警戒稳血·余{expected_tolerance_lives:.1}场({projected_elimination_stage}线·败-{expected_loss_dmg}~-{max_wipeout_dmg})"
                 )
             }
             SurvivalUrgencyTier::Healthy => {
-                format!("🟢容错~{expected_tolerance_lives:.1}波(败-{expected_loss_dmg}~-{max_wipeout_dmg})")
+                format!(
+                    "🟢可败~{expected_tolerance_lives:.1}场(本场败-{expected_loss_dmg}~-{max_wipeout_dmg})"
+                )
             }
         };
 
@@ -697,16 +959,16 @@ impl CombatSimulator {
                     ))
                 } else {
                     Some(format!(
-                        "🔥【绝境生死模式 · 0容错 ALL-IN】：当前 {hp}HP ≤ 本阶段满入线(-{max_wipeout_dmg}HP = 基础{stage_base_dmg}+敌{est_enemy_board_size}只)，输一场惨败即当场出局，死人吃不到下轮利息！立即花光全部 {}G 至 0G 提星级/强拉人口、卖掉备战席非核心杂牌凑最后几刷、散件 100% 全合即战力装，并集中集火敌方薄弱侧多换怪保命！",
+                        "🔥【绝境生死模式 · 0容错 ALL-IN】：当前 {hp}HP ≤ 本阶段满入线(-{max_wipeout_dmg}HP = 基础{stage_base_dmg}+敌{est_enemy_board_size}只)，输一场惨败即在 {eval_stage} 当场出局！立即花光全部 {}G 至 0G 提星级/强拉人口、卖掉备战席非核心杂牌凑最后几刷、散件 100% 全合即战力装！",
                         board.gold
                     ))
                 }
             }
             SurvivalUrgencyTier::Emergency => Some(format!(
-                "🚨【紧急锁血模式 · 仅余 ~{expected_tolerance_lives:.1} 波容错】：当前 {hp}HP 面对阶段 {eval_major} 单败 -{expected_loss_dmg}~-{max_wipeout_dmg}HP，再输一场即跌入一击必死线！立即解除 50G 利息锁，允许破息下探至 10~20G 大搜二星主坦/主C（或直接拉人口稳血），暂停一切慢速冲 9 贪婪计划，散件即刻全合，站位同侧集火多杀敌军（每多换 1 只怪少扣 1 滴血）！"
+                "🚨【紧急锁血模式 · 跨阶段仅余 ~{expected_tolerance_lives:.1} 场可败（不提质量预计 {projected_elimination_stage} 出局）】：当前 {hp}HP 面对 {eval_stage} 单败 -{expected_loss_dmg}~-{max_wipeout_dmg}HP！立即解除 50G 利息锁，允许破息下探至 10~20G 大搜二星主坦/主C稳血，散件即刻全合，多换 1 只怪即少扣 1 滴血！"
             )),
             SurvivalUrgencyTier::Caution if heavy_recent_bleed => Some(format!(
-                "🟡【惨败止血预警】：上轮被敌方剩余 {} 只棋子血入（0换怪重伤）！当前容错已缩至 ~{expected_tolerance_lives:.1} 波，严禁继续空城贪息，建议下探至 30G 补二星前排与破甲/日炎，确保败场也能换掉 4+ 只怪减半掉血。",
+                "🟡【惨败止血预警】：上轮被敌方剩余 {} 只棋子血入！跨阶段仅余 ~{expected_tolerance_lives:.1} 场容错（连败预计 {projected_elimination_stage} 出局），严禁继续空城贪息，建议下探至 30G 补二星前排与破甲/日炎换怪减伤。",
                 last_measured_loss.map(|(_, s)| s).unwrap_or(6)
             )),
             _ => None,
@@ -725,6 +987,10 @@ impl CombatSimulator {
             max_wipeout_dmg,
             expected_tolerance_lives,
             worst_case_lives,
+            projected_elimination_stage,
+            future_loss_trajectory,
+            ally_cap100_score,
+            enemy_cap100_score,
             allowed_roll_gold_floor,
             badge_short,
             formula_breakdown,
@@ -972,7 +1238,7 @@ impl CombatSimulator {
         }
     }
 
-    /// 零幻觉阶段基准局势评估：当尚未切到具体单个对手棋盘快照时，基于【真实阶段标准人口/战力线 + 左侧激活羁绊深度 + 近期掉血动量 + 剩余生命容错波数】推演真实场面强弱！
+    /// 零幻觉阶段基准局势评估：当尚未切到具体单个对手棋盘快照时，基于【真实阶段标准人口/战力线 + 左侧激活羁绊深度 + 近期掉血动量 + 跨阶段兰彻斯特真实容错】推演真实场面强弱！
     fn evaluate_stage_benchmark_situation(
         kb: &KnowledgeBase,
         board: &BoardState,
@@ -980,20 +1246,25 @@ impl CombatSimulator {
         ally_ehp: f32,
         ally_dps: f32,
     ) -> (f32, String) {
-        let major = board.stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
-        let minor = board.stage.chars().nth(2).and_then(|c| c.to_digit(10)).unwrap_or(1);
-
-        // 1. 当前阶段全厅平均基准人口、平均单波入血量与期望激活羁绊数
-        let (expected_lvl, avg_loss_per_defeat, expected_synergies, bench_power) = match (major, minor) {
-            (1, _) => (3.0f32, 3.0f32, 1.0f32, 1200.0f32),
-            (2, 1..=3) => (4.0, 5.0, 2.0, 2200.0),
-            (2, _) => (5.0, 6.0, 2.5, 3200.0),
-            (3, 1..=3) => (6.0, 8.5, 3.2, 5200.0),
-            (3, _) => (6.6, 10.0, 3.8, 6800.0),
-            (4, 1..=3) => (7.8, 13.5, 4.5, 11500.0),
-            (4, _) => (8.0, 15.0, 5.0, 13800.0),
-            (5, _) => (8.7, 17.5, 5.5, 18500.0),
-            _ => (9.3, 21.0, 6.0, 24000.0),
+        let eff_stage = Self::resolve_effective_stage(board);
+        let major = eff_stage.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(2);
+        let expected_lvl =
+            crate::kb::SeasonPlayerDamageRules::expected_lobby_board_size(&eff_stage) as f32;
+        let expected_synergies = match major {
+            1 => 1.0f32,
+            2 => 2.2,
+            3 => 3.5,
+            4 => 4.6,
+            5 => 5.5,
+            _ => 6.0,
+        };
+        let bench_power = match major {
+            1 => 1200.0f32,
+            2 => 2700.0,
+            3 => 6000.0,
+            4 => 12800.0,
+            5 => 18500.0,
+            _ => 24000.0,
         };
 
         let mut score = 50.0f32;
@@ -1022,7 +1293,7 @@ impl CombatSimulator {
             score += ratio.ln() * 18.0;
         }
 
-        // 近期真实掉血动量校准（最真实的实战反馈）
+        // 近期真实掉血动量校准
         let recent_drop = board.recent_hp_drop();
         if board.hp_history.len() >= 2 {
             if recent_drop == 0 {
@@ -1037,7 +1308,8 @@ impl CombatSimulator {
         }
 
         let win_pct = score.clamp(16.0, 88.0);
-        let lives_left = ((board.hp.max(1) as f32) / avg_loss_per_defeat).ceil() as i32;
+        let surv = Self::evaluate_survival_tolerance(kb, board, Some(win_pct));
+        let lives_left = surv.expected_tolerance_lives;
         let trait_summary = if ally_traits.is_empty() {
             format!("Lv.{}", board.level)
         } else {
@@ -1051,16 +1323,17 @@ impl CombatSimulator {
 
         let verdict = if win_pct >= 62.0 {
             format!(
-                "🟢 场面质量占优 (阶段胜算 ~{win_pct:.0}% | {trait_summary} | 容错 ~{lives_left} 波)：可安心吃满整十利息按节奏拉级"
+                "🟢 场面质量占优 (阶段胜算 ~{win_pct:.0}% | {trait_summary} | 可败 ~{lives_left:.1} 场)：可安心吃满整十利息按节奏拉级"
             )
         } else if win_pct >= 45.0 {
             format!(
-                "🟡 场面处于阶段均势线 (阶段胜算 ~{win_pct:.0}% | {trait_summary} | 容错 ~{lives_left} 波)：保利息过渡至锁血回合启动"
+                "🟡 场面处于阶段均势线 (阶段胜算 ~{win_pct:.0}% | {trait_summary} | 本场若败-{}HP·余~{lives_left:.1}场)：保利息过渡至锁血回合启动",
+                surv.expected_loss_dmg
             )
         } else {
             format!(
-                "🔴 场面低于 {} 阶段战力线 (胜算 ~{win_pct:.0}% | 近期掉血{}HP | 仅剩 ~{lives_left} 波容错)：需在锁血节点及时提二星止血！",
-                board.stage, recent_drop
+                "🔴 场面低于 {} 战力线 (胜算 ~{win_pct:.0}% | 本场预计败扣-{}HP | 仅剩 ~{lives_left:.1} 场容错·预计{}危)：需在锁血节点及时提二星止血！",
+                eff_stage, surv.expected_loss_dmg, surv.projected_elimination_stage
             )
         };
 

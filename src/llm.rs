@@ -35,32 +35,89 @@ impl LlmClient {
             && !cfg.model.trim().is_empty()
     }
 
-    /// 判断目标模型是否允许传入自定义非 1.0 的 temperature 参数
-    /// （OpenAI 的 o1 / o3 / o4 / gpt-5 系列模型传入 temperature: 0.2 会直接报 HTTP 400！）
-    pub fn supports_custom_temperature(model: &str) -> bool {
-        let m = model.trim().to_lowercase();
-        !(m.starts_with("o1")
-            || m.starts_with("o3")
-            || m.starts_with("o4")
-            || m.starts_with("gpt-5"))
-    }
-
-    /// 判断目标模型是否原生支持 OpenAI 多模态 `image_url` 输入（对 deepseek-chat / r1 等纯文本模型自动跳过传图防 400 报错）
+    /// 判断目标模型是否默认发送 OpenAI 多模态 `image_url` (`1280×720` JPEG 截图)：
+    /// 采用纯文本模型黑名单排除法——对 `gpt 6.3 astra` 等一切现代/自定义模型默认发送截图；
+    /// 若网关实际不支持图片返回 400，调用方已内置 `strip_vision_images_from_messages` 自动剥离无损重试。
     pub fn supports_vision_input(model: &str) -> bool {
         let m = model.trim().to_lowercase();
-        if m.contains("deepseek-chat") || m.contains("deepseek-reasoner") || m.contains("qwen-plus") {
+        if m.is_empty() {
             return false;
         }
-        m.contains("gpt-4o")
-            || m.contains("gpt-4.1")
-            || m.contains("gpt-5")
-            || m.starts_with("o1")
-            || m.starts_with("o3")
-            || m.starts_with("o4")
-            || m.contains("gemini")
-            || m.contains("claude")
-            || m.contains("vl")
-            || m.contains("vision")
+        const TEXT_ONLY_MODELS: &[&str] = &[
+            "deepseek-chat",
+            "deepseek-reasoner",
+            "deepseek-r1",
+            "deepseek-v3",
+            "qwen-plus",
+            "qwen-turbo",
+            "gpt-3.5",
+        ];
+        !TEXT_ONLY_MODELS.iter().any(|kw| m.contains(kw))
+    }
+
+    /// 统一构建跨模型 100% 兼容的 Chat Completions 请求 JSON：
+    /// 默认省略非必要的 `temperature` 可选字段，彻底根绝推理模型/新一代混合模型与各类中转网关的 `400 temperature does not support` 报错！
+    pub fn build_chat_payload(
+        model: &str,
+        messages: &[Value],
+        tools: Option<&[Value]>,
+        stream: bool,
+    ) -> Value {
+        let mut obj = Map::new();
+        obj.insert("model".into(), json!(model.trim()));
+        if stream {
+            obj.insert("stream".into(), json!(true));
+        }
+        obj.insert("messages".into(), json!(messages));
+        if let Some(t_arr) = tools.filter(|t| !t.is_empty()) {
+            obj.insert("tools".into(), json!(t_arr));
+            obj.insert("tool_choice".into(), json!("auto"));
+        }
+        Value::Object(obj)
+    }
+
+    /// 当目标模型实为纯文本模型却收到多模态 `image_url` 数组返回 400 时，原地剥离图片块还原为纯文本消息
+    pub fn strip_vision_images_from_messages(messages: &mut [Value]) -> bool {
+        let mut stripped = false;
+        for msg in messages.iter_mut() {
+            let Some(arr) = msg.get("content").and_then(|c| c.as_array()).cloned() else {
+                continue;
+            };
+            let has_img = arr
+                .iter()
+                .any(|part| part.get("type").and_then(|t| t.as_str()) == Some("image_url"));
+            if has_img {
+                let joined_txt: Vec<&str> = arr
+                    .iter()
+                    .filter(|part| part.get("type").and_then(|t| t.as_str()) == Some("text"))
+                    .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
+                    .collect();
+                if let Some(obj) = msg.as_object_mut() {
+                    obj.insert("content".into(), json!(joined_txt.join("\n")));
+                    stripped = true;
+                }
+            }
+        }
+        stripped
+    }
+
+    pub fn is_vision_unsupported_error(err: &str) -> bool {
+        let low = err.to_lowercase();
+        low.contains("400")
+            && (low.contains("image_url")
+                || low.contains("image")
+                || low.contains("vision")
+                || low.contains("multimodal")
+                || low.contains("content must be a string"))
+    }
+
+    pub fn is_tools_unsupported_error(err: &str) -> bool {
+        let low = err.to_lowercase();
+        low.contains("400")
+            && (low.contains("tool")
+                || low.contains("function")
+                || low.contains("additionalproperties")
+                || low.contains("unrecognized request argument"))
     }
 
     fn build_request_payload(
@@ -78,23 +135,11 @@ impl LlmClient {
         } else {
             json!(user_prompt)
         };
-
-        let mut obj = Map::new();
-        obj.insert("model".into(), json!(cfg.model.trim()));
-        if Self::supports_custom_temperature(&cfg.model) {
-            obj.insert("temperature".into(), json!(cfg.temperature));
-        }
-        if stream {
-            obj.insert("stream".into(), json!(true));
-        }
-        obj.insert(
-            "messages".into(),
-            json!([
-                { "role": "system", "content": system_prompt },
-                { "role": "user", "content": user_content }
-            ]),
-        );
-        Value::Object(obj)
+        let msgs = [
+            json!({ "role": "system", "content": system_prompt }),
+            json!({ "role": "user", "content": user_content }),
+        ];
+        Self::build_chat_payload(&cfg.model, &msgs, None, stream)
     }
 
     /// 解析单行 OpenAI 标准 SSE 数据帧 (`data: {...}` 或 `data: [DONE]`)
@@ -243,22 +288,18 @@ impl LlmClient {
             return Err("尚未配置 API Key".into());
         }
         let client = build_proxied_client(proxy_url, cfg.timeout_seconds.clamp(10, 45))?;
-        let mut obj = Map::new();
-        obj.insert("model".into(), json!(cfg.model.trim()));
-        if Self::supports_custom_temperature(&cfg.model) {
-            obj.insert("temperature".into(), json!(cfg.temperature));
-        }
-        obj.insert("messages".into(), json!(messages));
-        if !tools.is_empty() {
-            obj.insert("tools".into(), json!(tools));
-            obj.insert("tool_choice".into(), json!("auto"));
-        }
+        let payload = Self::build_chat_payload(
+            &cfg.model,
+            messages,
+            (!tools.is_empty()).then_some(tools),
+            false,
+        );
 
         let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
         let resp = client
             .post(&url)
             .bearer_auth(cfg.api_key.trim())
-            .json(&Value::Object(obj))
+            .json(&payload)
             .send()
             .map_err(|e| {
                 let route = normalize_proxy_url(proxy_url).unwrap_or_else(|| "直连(未配代理)".into());
@@ -336,6 +377,7 @@ impl LlmClient {
         cfg: &LlmConfig,
         proxy_url: &str,
         messages: &[Value],
+        tools: Option<&[Value]>,
         is_cancelled: C,
         mut on_progress: F,
     ) -> Result<String, String>
@@ -348,20 +390,14 @@ impl LlmClient {
         }
 
         let client = build_proxied_client(proxy_url, cfg.timeout_seconds.clamp(10, 45))?;
-        let mut obj = Map::new();
-        obj.insert("model".into(), json!(cfg.model.trim()));
-        if Self::supports_custom_temperature(&cfg.model) {
-            obj.insert("temperature".into(), json!(cfg.temperature));
-        }
-        obj.insert("stream".into(), json!(true));
-        obj.insert("messages".into(), json!(messages));
+        let payload = Self::build_chat_payload(&cfg.model, messages, tools, true);
 
         let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
         let resp = client
             .post(&url)
             .header("Accept", "text/event-stream, application/json")
             .bearer_auth(cfg.api_key.trim())
-            .json(&Value::Object(obj))
+            .json(&payload)
             .send()
             .map_err(|e| {
                 let route = normalize_proxy_url(proxy_url).unwrap_or_else(|| "直连(未配代理)".into());

@@ -3523,14 +3523,6 @@ impl KnowledgeBase {
             return None;
         }
 
-        // 统计哪些英雄已有真实游戏画面 `*_ingame` 模板（若有，则该英雄优先采用真实画面模板评估）
-        let ingame_heroes: BTreeSet<&str> = self
-            .sprite_templates
-            .iter()
-            .filter(|t| t.is_ingame)
-            .map(|t| t.champ_name.as_str())
-            .collect();
-
         // 3 个微窗口容忍血条锚点 ±2~3px 偏移与比例微差
         let sub_windows: [(f32, f32, f32, f32); 3] = [
             (0.0, 0.0, 1.0, 1.0),
@@ -3568,10 +3560,6 @@ impl KnowledgeBase {
                 && !allowed.is_empty()
                 && !allowed.contains(&tpl.champ_name)
             {
-                continue;
-            }
-            // 若该英雄已录入真实游戏截图模板，跳过其离线预渲染底座，以真实游戏画面为准
-            if !tpl.is_ingame && ingame_heroes.contains(tpl.champ_name.as_str()) {
                 continue;
             }
             if tpl.fg_indices.len() < 32 {
@@ -4490,7 +4478,61 @@ pub fn compile_sprite_template(
     is_ingame: bool,
     im: &image::DynamicImage,
 ) -> Option<SpriteTemplate> {
-    let rgba = im
+    // 对离线预置的透明底底座先做紧包围盒等比居中归一化，消除大面积透明留白导致的模型缩小与偏位
+    let normalized = if !is_ingame {
+        let src = im.to_rgba8();
+        let (sw, sh) = src.dimensions();
+        let has_src_alpha = src.pixels().filter(|p| p[3] <= 32).count() >= 48;
+        if has_src_alpha && sw > 0 && sh > 0 {
+            let (mut min_x, mut min_y, mut max_x, mut max_y) = (sw, sh, 0u32, 0u32);
+            let mut found = false;
+            for (x, y, px) in src.enumerate_pixels() {
+                if px[3] >= 48 {
+                    found = true;
+                    min_x = min_x.min(x);
+                    min_y = min_y.min(y);
+                    max_x = max_x.max(x);
+                    max_y = max_y.max(y);
+                }
+            }
+            if found {
+                let bw = max_x - min_x + 1;
+                let bh = max_y - min_y + 1;
+                let need_crop =
+                    (bw as f32) < (sw as f32) * 0.88 || (bh as f32) < (sh as f32) * 0.88;
+                if need_crop {
+                    let max_dim = bw.max(bh);
+                    // 四边保留约 6% 安全边距（有效包围盒最大边占画布 ~88%）
+                    let side = (((max_dim as f32) / 0.88).ceil() as u32).max(max_dim);
+                    let mut canvas = image::RgbaImage::new(side, side);
+                    let ox = (side - bw) / 2;
+                    let oy = (side - bh) / 2;
+                    for dy in 0..bh {
+                        for dx in 0..bw {
+                            canvas.put_pixel(
+                                ox + dx,
+                                oy + dy,
+                                *src.get_pixel(min_x + dx, min_y + dy),
+                            );
+                        }
+                    }
+                    Some(image::DynamicImage::ImageRgba8(canvas))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let rgba = normalized
+        .as_ref()
+        .unwrap_or(im)
         .resize_exact(
             SPRITE_ZNCC_DIM,
             SPRITE_ZNCC_DIM,

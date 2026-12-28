@@ -40,18 +40,21 @@ impl NormRect {
     }
 }
 
-/// 顶部阶段号区域（已拓宽以全面覆盖常规回合、选秀、野怪与奇遇图标偏移）
-pub const ROI_STAGE: NormRect = NormRect(0.280, 0.002, 0.540, 0.072);
+/// 顶部阶段号区域（已基于 1280×720 网格实测校准，避开左上横幅与右侧倒计时，留余量兼容选秀/野怪图标偏移）
+pub const ROI_STAGE: NormRect = NormRect(0.366, 0.003, 0.461, 0.050);
 pub const ROI_OPPONENT_BANNER: NormRect = NormRect(0.515, 0.004, 0.690, 0.058);
-pub const ROI_GOLD: NormRect = NormRect(0.435, 0.868, 0.525, 0.928);
-/// 金币栏右侧连胜(暖红橙火焰)/连败(冷蓝冰心)徽章区域
-pub const ROI_STREAK: NormRect = NormRect(0.524, 0.868, 0.578, 0.928);
-pub const ROI_LEVEL: NormRect = NormRect(0.134, 0.868, 0.220, 0.928);
-pub const ROI_XP_PROGRESS: NormRect = NormRect(0.132, 0.920, 0.228, 0.968);
+/// 底部状态条金币数值区（1280×720 实测 `x=586..668, y=578..612`）
+pub const ROI_GOLD: NormRect = NormRect(0.458, 0.803, 0.522, 0.850);
+/// 金币栏右侧连胜(暖红橙火焰)/连败(冷蓝冰心)徽章区域（1280×720 实测 `x=678..748, y=576..610`）
+pub const ROI_STREAK: NormRect = NormRect(0.530, 0.800, 0.584, 0.847);
+/// 底部状态条等级文本区（1280×720 实测 `x=178..244, y=580..608`）
+pub const ROI_LEVEL: NormRect = NormRect(0.139, 0.806, 0.191, 0.844);
+/// 底部状态条经验进度区（1280×720 实测 `x=248..300, y=580..608`）
+pub const ROI_XP_PROGRESS: NormRect = NormRect(0.194, 0.806, 0.234, 0.844);
 pub const ROI_HP: NormRect = NormRect(0.908, 0.162, 0.994, 0.232);
-pub const ROI_PLAYER_SIDEBAR: NormRect = NormRect(0.875, 0.155, 0.995, 0.825);
-/// 左侧官方局内真实激活羁绊文字栏（起始 X 右移至 0.032 避开左侧装备图标架花色遮挡干扰）
-pub const ROI_TRAITS: NormRect = NormRect(0.032, 0.165, 0.146, 0.775);
+pub const ROI_PLAYER_SIDEBAR: NormRect = NormRect(0.860, 0.155, 0.995, 0.825);
+/// 左侧官方局内真实激活羁绊文字栏（起始 X 紧贴装备架右侧留隔离带零串格，下界留余量兼容 12 羁绊）
+pub const ROI_TRAITS: NormRect = NormRect(0.033, 0.210, 0.148, 0.785);
 pub const ROI_GAME_OVER_CENTER: NormRect = NormRect(0.300, 0.360, 0.700, 0.720);
 pub const ROI_SHOP_SLOTS: [NormRect; 5] = [
     NormRect(0.248, 0.926, 0.352, 0.992),
@@ -60,17 +63,17 @@ pub const ROI_SHOP_SLOTS: [NormRect; 5] = [
     NormRect(0.566, 0.926, 0.670, 0.992),
     NormRect(0.672, 0.926, 0.776, 0.992),
 ];
-/// 备战席 9 个固定台位区域（上半 28% 为固定不变的头顶星级/血条 2D UI，下半 72% 为英雄模型色块区，专供 0-OCR 囤牌追三检测）
+/// 备战席 9 个固定台位区域（`1280×720` 实测 `y=445..560px`，绝不压 `577px` 底部商店黑条 UI；上半 48% 覆盖高矮体型头顶星级/绿血条 `449..490px`，下半 52% 为英雄模型色块区，专供 0-OCR 囤牌追三与切片识别）
 pub const ROI_BENCH_SLOTS: [NormRect; 9] = [
-    NormRect(0.175, 0.715, 0.242, 0.835),
-    NormRect(0.244, 0.715, 0.311, 0.835),
-    NormRect(0.313, 0.715, 0.380, 0.835),
-    NormRect(0.382, 0.715, 0.449, 0.835),
-    NormRect(0.451, 0.715, 0.518, 0.835),
-    NormRect(0.520, 0.715, 0.587, 0.835),
-    NormRect(0.589, 0.715, 0.656, 0.835),
-    NormRect(0.658, 0.715, 0.725, 0.835),
-    NormRect(0.727, 0.715, 0.794, 0.835),
+    NormRect(0.181, 0.618, 0.243, 0.778),
+    NormRect(0.245, 0.618, 0.306, 0.778),
+    NormRect(0.308, 0.618, 0.370, 0.778),
+    NormRect(0.372, 0.618, 0.433, 0.778),
+    NormRect(0.435, 0.618, 0.497, 0.778),
+    NormRect(0.499, 0.618, 0.560, 0.778),
+    NormRect(0.562, 0.618, 0.624, 0.778),
+    NormRect(0.626, 0.618, 0.687, 0.778),
+    NormRect(0.689, 0.618, 0.751, 0.778),
 ];
 /// 右侧参战伤害统计面板中的我方与敌方 2D 官方头像列区域
 pub const ROI_COMBAT_RECAP_AVATARS: NormRect = NormRect(0.895, 0.210, 0.948, 0.780);
@@ -83,8 +86,8 @@ pub const ROI_AUGMENT_CARD_SLOTS: [NormRect; 3] = [
 ];
 /// 开局 / 阶段初局内奇遇横幅公告区域（自动嗅探风女奇遇等版本规则）
 pub const ROI_ENCOUNTER_BANNER: NormRect = NormRect(0.240, 0.075, 0.760, 0.250);
-/// 左侧纵向 10 槽悬浮装备席区域（0-Token 扫描野怪爆出的基础散件、成装、金铲铲/金锅锅与转职纹章）
-pub const ROI_ITEM_RACK: NormRect = NormRect(0.002, 0.215, 0.048, 0.785);
+/// 左侧纵向 10 槽悬浮装备席区域（1280×720 实测 `x=6..38, y=166..540`，与右侧羁绊栏零串格）
+pub const ROI_ITEM_RACK: NormRect = NormRect(0.005, 0.231, 0.030, 0.750);
 /// 中央装备锻造器三选一 / 四选一选装弹窗区域
 pub const ROI_ITEM_ANVIL: NormRect = NormRect(0.175, 0.220, 0.825, 0.540);
 
@@ -2008,7 +2011,7 @@ impl VisionPipeline {
             if sw < 8 || sh < 12 {
                 continue;
             }
-            let head_h = (sh * 30 / 100).max(4);
+            let head_h = (sh * 48 / 100).max(4);
 
             let mut silver_px = 0u32;
             let mut bronze_px = 0u32;
@@ -2153,6 +2156,36 @@ impl VisionPipeline {
             r >= 170 && r > g + 42 && r > b + 42
         };
 
+        // 校验血条上下 2..4px 至少一侧存在深色描边/暗底，拦截青绿色棋盘草地等大面积皮肤误检
+        let has_hp_bar_dark_border = |x_start: u32, x_end: u32, bar_y: u32| -> bool {
+            let x0 = x_start.min(w.saturating_sub(1));
+            let x1 = x_end.min(w);
+            if x1 <= x0 {
+                return false;
+            }
+            let is_dark = |px: &Rgba<u8>| -> bool {
+                let lum = 0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32;
+                lum <= 85.0
+            };
+            let check_up = bar_y >= 3;
+            let check_dn = bar_y + 4 < h;
+            let y_up = bar_y.saturating_sub(3);
+            let y_dn = (bar_y + 4).min(h.saturating_sub(1));
+            let mut total = 0u32;
+            let mut dark_hits = 0u32;
+            let mut x = x0;
+            while x < x1 {
+                total += 1;
+                if (check_up && is_dark(rgba.get_pixel(x, y_up)))
+                    || (check_dn && is_dark(rgba.get_pixel(x, y_dn)))
+                {
+                    dark_hits += 1;
+                }
+                x += 4;
+            }
+            total > 0 && dark_hits * 10 >= total * 6
+        };
+
         let detect_star_around_bar = |cx: u32, bar_y: u32| -> u8 {
             let x0 = cx.saturating_sub(36);
             let x1 = (cx + 12).min(w);
@@ -2232,16 +2265,20 @@ impl VisionPipeline {
             let sy2 = ((rect.3 * h as f32) as u32).clamp(sy1 + 12, h);
             let sw = sx2 - sx1;
             let sh = sy2 - sy1;
-            let head_end = sy1 + (sh * 34 / 100).max(8);
+            let head_end = sy1 + (sh * 48 / 100).max(8);
 
             let mut best_bar_row: Option<(u32, u32)> = None;
             let mut star_badge_px = 0u32;
             for y in sy1..head_end {
                 let mut row_hp = 0u32;
+                let mut row_min_x = sx2;
+                let mut row_max_x = sx1;
                 for x in sx1..sx2 {
                     let p = rgba.get_pixel(x, y);
                     if is_ally_hp_px(p) || is_enemy_hp_px(p) {
                         row_hp += 1;
+                        row_min_x = row_min_x.min(x);
+                        row_max_x = row_max_x.max(x);
                     } else {
                         let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
                         let spread = r.max(g).max(b) - r.min(g).min(b);
@@ -2256,6 +2293,7 @@ impl VisionPipeline {
                     }
                 }
                 if row_hp >= 14
+                    && has_hp_bar_dark_border(row_min_x, row_max_x + 1, y)
                     && best_bar_row.as_ref().is_none_or(|(_, cnt)| row_hp >= *cnt)
                 {
                     best_bar_row = Some((y, row_hp));
@@ -2292,10 +2330,10 @@ impl VisionPipeline {
             });
         }
 
-        // ---------------- B. 扫描 1280×720 棋盘主战区 (y: 92..508, x: 224..1036) 2D 水平血条锚点 ----------------
+        // ---------------- B. 扫描 1280×720 棋盘主战区 (y: 92..442, x: 224..1036) 2D 水平血条锚点 ----------------
         // (cx, bar_bottom_y, strength, is_enemy)
         let mut raw_bars: Vec<(u32, u32, u32, bool)> = Vec::new();
-        for y in (92u32..508).step_by(2) {
+        for y in (92u32..442).step_by(2) {
             let mut x = 224u32;
             while x < 1036 {
                 let p = rgba.get_pixel(x, y);
@@ -2324,7 +2362,10 @@ impl VisionPipeline {
                     x += 1;
                 }
                 let span = x.saturating_sub(gap).saturating_sub(start_x);
-                if (20..=78).contains(&span) && run_hits >= 16 {
+                if (20..=78).contains(&span)
+                    && run_hits >= 16
+                    && has_hp_bar_dark_border(start_x, start_x + span, y)
+                {
                     let cx = start_x + span / 2;
                     raw_bars.push((cx, y + 2, run_hits, enemy_hit));
                 }
@@ -2573,8 +2614,14 @@ pub(crate) fn resolve_self_hp_from_sidebar(
         let mut candidates: Vec<(f32, i32)> = Vec::new();
         // 扫描每行 OCR 文本对应的左侧 0..24% 突出区亮度与色彩活跃度（非本人行左侧为棋盘暗背景，本人高亮行向左伸出）
         let probe_w = (sw * 24 / 100).max(4);
+        // 暖金外边框检测右界严格止于 68%，避开右侧圆形头像内部人脸区域
+        let border_x_end = (sw * 68 / 100).clamp(probe_w, sw);
+        let is_warm_gold_border = |p: &Rgba<u8>| -> bool {
+            let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+            r >= 195 && (145..=222).contains(&g) && b <= 110 && (r - b) >= 95 && r >= g + 15
+        };
         for (cy, txt) in ocr_lines {
-            let Some(hp) = parse_first_int(txt).filter(|&v| (1..=100).contains(&v)) else {
+            let Some(hp) = parse_last_int(txt).filter(|&v| (1..=100).contains(&v)) else {
                 continue;
             };
             if hp > max_plausible_hp {
@@ -2583,6 +2630,8 @@ pub(crate) fn resolve_self_hp_from_sidebar(
             let y0 = (*cy as i32 - 10).max(0) as u32;
             let y1 = (*cy as i32 + 10).clamp(1, sh as i32) as u32;
             let mut bright_score = 0.0f32;
+            let mut gold_hits = 0.0f32;
+            let mut gold_samples = 0.0f32;
             let mut samples = 0.0f32;
             for y in y0..y1 {
                 for x in 0..probe_w {
@@ -2592,11 +2641,27 @@ pub(crate) fn resolve_self_hp_from_sidebar(
                     if lum >= 135.0 || (lum >= 95.0 && sat >= 55.0) {
                         bright_score += 1.0 + sat * 0.01;
                     }
+                    if is_warm_gold_border(p) {
+                        gold_hits += 1.0;
+                    }
+                    gold_samples += 1.0;
                     samples += 1.0;
                 }
             }
+            // 叠加右侧头像前血量/高亮过渡区的上下外边框暖金描边特征
+            let top_band_end = (y0 + 3).min(y1);
+            let bot_band_start = y1.saturating_sub(3).max(y0);
+            for y in (y0..top_band_end).chain(bot_band_start..y1) {
+                for x in probe_w..border_x_end {
+                    if is_warm_gold_border(sidebar_rgba.get_pixel(x, y)) {
+                        gold_hits += 1.0;
+                    }
+                    gold_samples += 1.0;
+                }
+            }
             let protrusion_density = bright_score / samples.max(1.0);
-            // 综合左侧突出高亮密度与同局血量邻近连续性
+            let gold_border_bonus = ((gold_hits / gold_samples.max(1.0)) * 0.35).min(0.20);
+            // 综合左侧突出高亮密度、暖金外边框特征与同局血量邻近连续性
             let continuity_bonus = if !is_new_game && prev_hp < 100 {
                 let diff = (prev_hp - hp).abs();
                 if diff <= 18 {
@@ -2607,7 +2672,7 @@ pub(crate) fn resolve_self_hp_from_sidebar(
             } else {
                 0.0
             };
-            candidates.push((protrusion_density + continuity_bonus, hp));
+            candidates.push((protrusion_density + gold_border_bonus + continuity_bonus, hp));
         }
         if let Some((_, best_hp)) = candidates
             .into_iter()
@@ -2735,6 +2800,28 @@ fn parse_first_int(s: &str) -> Option<i32> {
     num.parse::<i32>().ok()
 }
 
+fn parse_last_int_with_span(s: &str) -> Option<(i32, usize, usize)> {
+    let mut end: Option<usize> = None;
+    let mut start: Option<usize> = None;
+    for (idx, ch) in s.char_indices().rev() {
+        if ch.is_ascii_digit() {
+            if end.is_none() {
+                end = Some(idx + ch.len_utf8());
+            }
+            start = Some(idx);
+        } else if end.is_some() {
+            break;
+        }
+    }
+    let (st, ed) = (start?, end?);
+    let val = s[st..ed].parse::<i32>().ok()?;
+    Some((val, st, ed))
+}
+
+fn parse_last_int(s: &str) -> Option<i32> {
+    parse_last_int_with_span(s).map(|(v, _, _)| v)
+}
+
 fn parse_xp_slash_pair(s: &str) -> Option<(i32, i32)> {
     let cleaned: String = s
         .chars()
@@ -2794,19 +2881,22 @@ fn parse_sidebar_players(raw: &str, self_hp: i32) -> Vec<(String, i32)> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(hp) = parse_first_int(trimmed)
-            && (1..=100).contains(&hp)
+        if let Some((hp, num_start, num_end)) = parse_last_int_with_span(trimmed)
+            && (0..=100).contains(&hp)
         {
-            if !skipped_self && hp == self_hp {
+            if !skipped_self && hp > 0 && hp == self_hp {
                 skipped_self = true;
                 continue;
             }
-            let name_part: String = trimmed
-                .chars()
-                .filter(|c| !c.is_ascii_digit())
-                .collect::<String>()
-                .trim()
-                .to_string();
+            let prefix = trimmed[..num_start].trim();
+            let suffix = trimmed[num_end..].trim();
+            let name_part = if suffix.is_empty() {
+                prefix.to_string()
+            } else if prefix.is_empty() {
+                suffix.to_string()
+            } else {
+                format!("{prefix} {suffix}")
+            };
             let pname = if name_part.chars().count() >= 2 {
                 name_part.chars().take(12).collect()
             } else {

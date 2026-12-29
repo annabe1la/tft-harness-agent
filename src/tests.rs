@@ -3238,6 +3238,122 @@ fn test_720p_sprite_zncc_lanchester_damage_and_match_context_anti_flipflop() {
 }
 
 #[test]
+fn test_season_addons_isolation_smeech_sona_linkage_and_render() {
+    use crate::app::TftHarnessApp;
+    use cpui::{App, Context, Offscreen, Theme, Ui};
+
+    struct MainHarness(TftHarnessApp);
+    impl App for MainHarness {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.render_main(ui);
+        }
+    }
+
+    let dir = project_dir();
+    let kb_s19 = KnowledgeBase::load_season(&dir, "2026.S19");
+    assert_eq!(
+        kb_s19.season_addons.len(),
+        2,
+        "2026.S19 应自动加载 2 个内置 Season Addon"
+    );
+    let smeech_addon = kb_s19
+        .season_addons
+        .iter()
+        .find(|a| a.id == "smeech_unlocker")
+        .expect("应包含史密奇解锁器 Addon");
+    assert_eq!(smeech_addon.solver_kind, "multi_trait_puzzle");
+    assert_eq!(smeech_addon.params.default_level, 9);
+    assert_eq!(smeech_addon.params.min_non_unique_traits, 9);
+
+    let sona_addon = kb_s19
+        .season_addons
+        .iter()
+        .find(|a| a.id == "sona_collab_addon")
+        .expect("应包含合奏·琴女解锁器 Addon");
+    assert_eq!(sona_addon.solver_kind, "dynamic_roster_unlock");
+    assert_eq!(sona_addon.params.dynamic_trait_name, "合奏");
+    assert_eq!(sona_addon.params.proc_target_count, 20);
+    let rule_procs = kb_s19
+        .season_rules
+        .dynamic_roster_traits
+        .get("合奏")
+        .expect("season_rules 应含合奏动态规则")
+        .unlock_proc_target;
+    assert_eq!(
+        sona_addon.params.proc_target_count as u32, rule_procs,
+        "琴女 Addon 触发目标次数应与 season_rules 正式服实装值 (20 次) 严格一致"
+    );
+
+    // 严格多赛季隔离：临时无 addons/ 目录的赛季绝不能 fallback 到 2026.S19
+    let tmp_iso = std::env::temp_dir().join("tft_addon_isolation_test");
+    let _ = fs::remove_dir_all(&tmp_iso);
+    let tmp_static = tmp_iso.join("data/seasons/2099.EMPTY/static");
+    fs::create_dir_all(&tmp_static).unwrap();
+    let kb_empty = KnowledgeBase::load_season(&tmp_iso, "2099.EMPTY");
+    assert!(
+        kb_empty.season_addons.is_empty(),
+        "无 addons/ 的赛季必须严格返回空列表，绝不串赛季污染"
+    );
+    let _ = fs::remove_dir_all(&tmp_iso);
+
+    // 验证 TftHarnessApp 三态点选、导入盘面、双 Addon 共享【合奏】与离屏渲染 0 panic
+    let mut app = TftHarnessApp::new(dir);
+    app.kb = kb_s19;
+    app.active_tab = 1; // 2. 实时经济 Tab
+    app.cycle_addon_unit_state("永恩");
+    assert!(app.addon_owned_units.contains(&"永恩".to_string()));
+    assert!(!app.addon_locked_pillars.contains(&"永恩".to_string()));
+    app.cycle_addon_unit_state("永恩");
+    assert!(app.addon_locked_pillars.contains(&"永恩".to_string()));
+    app.cycle_addon_unit_state("永恩");
+    assert!(
+        !app.addon_owned_units.contains(&"永恩".to_string())
+            && !app.addon_locked_pillars.contains(&"永恩".to_string())
+    );
+
+    // 模拟在【合奏·琴女解锁器】点选本局 5 名随机成员 -> 【史密奇解锁器】自动纳入【合奏】
+    let collab_roster = vec![
+        "伊莉丝".to_string(),
+        "妮蔻".to_string(),
+        "阿木木".to_string(),
+        "古拉加斯".to_string(),
+        "卢锡安".to_string(),
+    ];
+    app.board
+        .match_dynamic_traits
+        .insert("合奏".to_string(), collab_roster.clone());
+    app.board
+        .dynamic_trait_proc_counts
+        .insert("合奏".to_string(), 9);
+    app.select_or_toggle_addon("smeech_unlocker");
+    let puzzle = app.kb.solve_combat_weighted_trait_puzzle(
+        &app.addon_locked_pillars,
+        &app.addon_owned_units,
+        &BTreeMap::new(),
+        &app.board.match_dynamic_traits,
+        9,
+        9,
+    );
+    assert!(
+        puzzle.solved_active_traits.len() >= 9,
+        "史密奇解锁器在联动合奏成员下应凑满 >=9 个非单人羁绊，实际: {:?}",
+        puzzle.solved_active_traits
+    );
+    app.lock_addon_target_champion("史密奇");
+    assert_eq!(app.board.active_special_quest, "史密奇");
+
+    let mut target = Offscreen::new(1120.0, 760.0, 1.5).expect("应创建离屏画布");
+    let mut ctx = Context::new(Theme::dark());
+    let mut mh = MainHarness(app);
+    assert!(ctx.frame(&mut target, &mut mh).drawn, "史密奇解锁器工作台应正常渲染");
+    mh.0.select_or_toggle_addon("sona_collab_addon");
+    assert!(
+        ctx.frame(&mut target, &mut mh).drawn,
+        "合奏·琴女解锁器工作台应正常渲染"
+    );
+}
+
+#[test]
 #[ignore]
 fn seed_live_blitz_platinum_snapshot() {
     let dir = project_dir();

@@ -1,0 +1,14 @@
+{
+  "id": "smeech_unlocker",
+  "season_id": "2026.S19",
+  "title": "史密奇解锁器",
+  "subtitle": "Lv.9 激活 ≥9 个非单人羁绊精确拼图",
+  "target_champion": "史密奇",
+  "solver_kind": "multi_trait_puzzle",
+  "enabled_by_default": true,
+  "params": {
+    "default_level": 9,
+    "min_non_unique_traits": 9,
+    "show_lv8_stabilize_trio": true
+  }
+}

@@ -431,6 +431,17 @@ pub struct TftHarnessApp {
     pub selected_sprite_crop_idx: usize,
     pub sprite_calib_hero_filter: String,
 
+    /// 声明式 Season Addon（赛季定制插件）工作台状态：切赛季自动清空隔离
+    pub addon_panel_open: bool,
+    pub selected_addon_id: String,
+    pub addon_disabled_ids: Vec<String>,
+    pub addon_target_level: usize,
+    pub addon_min_traits: usize,
+    pub addon_owned_units: Vec<String>,
+    pub addon_locked_pillars: Vec<String>,
+    pub addon_emblem_traits: Vec<String>,
+    pub addon_picker_cost_filter: u8,
+
     pub active_tab: usize,
     pub gallery_source_filter: usize,
     pub deck_search_query: String,
@@ -551,6 +562,21 @@ impl TftHarnessApp {
             Self::pick_default_compare_pair(&kb);
         let init_hk = cfg.ai_trigger_hotkey.clone();
         let pi_session = MatchContext::new(&kb.season_id);
+        let init_addon_id = kb
+            .season_addons
+            .first()
+            .map(|a| a.id.clone())
+            .unwrap_or_default();
+        let init_addon_lv = kb
+            .season_addons
+            .first()
+            .map(|a| a.params.default_level.clamp(4, 10))
+            .unwrap_or(9);
+        let init_addon_min_tr = kb
+            .season_addons
+            .first()
+            .map(|a| a.params.min_non_unique_traits.clamp(1, 14))
+            .unwrap_or(9);
         let init_pi_decision = {
             let pw = learner.power_weights();
             let ctx = PiToolContext {
@@ -601,6 +627,15 @@ impl TftHarnessApp {
             sprite_calib_candidates: Vec::new(),
             selected_sprite_crop_idx: 0,
             sprite_calib_hero_filter: String::new(),
+            addon_panel_open: false,
+            selected_addon_id: init_addon_id,
+            addon_disabled_ids: Vec::new(),
+            addon_target_level: init_addon_lv,
+            addon_min_traits: init_addon_min_tr,
+            addon_owned_units: Vec::new(),
+            addon_locked_pillars: Vec::new(),
+            addon_emblem_traits: Vec::new(),
+            addon_picker_cost_filter: 0,
             active_tab: 0,
             gallery_source_filter: 0,
             deck_search_query: String::new(),
@@ -805,6 +840,7 @@ impl TftHarnessApp {
         self.last_round_combat_snap = None;
         self.online_item_cache.clear();
         self.dynamic_roster_search.clear();
+        self.reset_addon_state_for_season();
         self.board.clear_match_ephemeral_state();
         self.ensure_valid_compare_pair();
         self.needs_season_chess_sync = true;
@@ -824,6 +860,131 @@ impl TftHarnessApp {
                 self.kb.traits.len()
             );
         }
+    }
+
+    pub(crate) fn reset_addon_state_for_season(&mut self) {
+        self.addon_panel_open = false;
+        self.addon_disabled_ids.clear();
+        self.addon_owned_units.clear();
+        self.addon_locked_pillars.clear();
+        self.addon_emblem_traits.clear();
+        self.addon_picker_cost_filter = 0;
+        if let Some(first) = self.kb.season_addons.first() {
+            self.selected_addon_id = first.id.clone();
+            self.addon_target_level = first.params.default_level.clamp(4, 10);
+            self.addon_min_traits = first.params.min_non_unique_traits.clamp(1, 14);
+        } else {
+            self.selected_addon_id.clear();
+            self.addon_target_level = 9;
+            self.addon_min_traits = 9;
+        }
+    }
+
+    pub(crate) fn select_or_toggle_addon(&mut self, addon_id: &str) {
+        if self.addon_panel_open && self.selected_addon_id == addon_id {
+            self.addon_panel_open = false;
+            return;
+        }
+        self.selected_addon_id = addon_id.to_string();
+        self.addon_panel_open = true;
+        if let Some(manifest) = self.kb.season_addons.iter().find(|a| a.id == addon_id) {
+            if manifest.params.default_level > 0 {
+                self.addon_target_level = manifest.params.default_level.clamp(4, 10);
+            }
+            if manifest.params.min_non_unique_traits > 0 {
+                self.addon_min_traits = manifest.params.min_non_unique_traits.clamp(1, 14);
+            }
+        }
+    }
+
+    pub(crate) fn toggle_addon_enabled(&mut self, addon_id: &str) {
+        if let Some(pos) = self.addon_disabled_ids.iter().position(|id| id == addon_id) {
+            self.addon_disabled_ids.remove(pos);
+        } else {
+            self.addon_disabled_ids.push(addon_id.to_string());
+            if self.selected_addon_id == addon_id {
+                self.addon_panel_open = false;
+            }
+        }
+    }
+
+    pub(crate) fn import_board_into_addon(&mut self) {
+        let mut owned: Vec<String> = Vec::new();
+        let mut push_unique = |name: &str| {
+            if self.kb.get_champion(name).is_some() && !owned.iter().any(|x| x == name) {
+                owned.push(name.to_string());
+            }
+        };
+        for u in &self.board.ally_units {
+            push_unique(&u.name);
+        }
+        for b in &self.board.bench_units {
+            push_unique(b);
+        }
+        for (name, cnt) in &self.board.tracked_purchased_units {
+            if *cnt > 0 {
+                push_unique(name);
+            }
+        }
+        self.addon_owned_units = owned;
+        // 仅保留当前赛季合法的锁定主力
+        self.addon_locked_pillars
+            .retain(|p| self.addon_owned_units.iter().any(|o| o == p));
+        // 若当前抓屏识别到 1~2 个高费带装核心，自动保留为锁定支柱
+        if self.addon_locked_pillars.is_empty() {
+            for u in &self.board.ally_units {
+                if (!u.items.is_empty() || u.star >= 2)
+                    && self.addon_locked_pillars.len() < 3
+                    && !self.addon_locked_pillars.iter().any(|p| p == &u.name)
+                {
+                    self.addon_locked_pillars.push(u.name.clone());
+                }
+            }
+        }
+        self.status_banner = format!(
+            "已从当前盘面导入 {} 名已有弈子（其中锁定核心 {} 名）到本季 Addon 工作台",
+            self.addon_owned_units.len(),
+            self.addon_locked_pillars.len()
+        );
+    }
+
+    /// 棋子三态循环：未选 -> 已有(绿框) -> 锁死不下场核心(金框) -> 取消
+    pub(crate) fn cycle_addon_unit_state(&mut self, champ_name: &str) {
+        let in_owned = self.addon_owned_units.iter().any(|x| x == champ_name);
+        let in_locked = self.addon_locked_pillars.iter().any(|x| x == champ_name);
+        if !in_owned {
+            self.addon_owned_units.push(champ_name.to_string());
+        } else if !in_locked {
+            self.addon_locked_pillars.push(champ_name.to_string());
+        } else {
+            self.addon_owned_units.retain(|x| x != champ_name);
+            self.addon_locked_pillars.retain(|x| x != champ_name);
+        }
+    }
+
+    pub(crate) fn toggle_addon_emblem(&mut self, trait_name: &str) {
+        if let Some(pos) = self.addon_emblem_traits.iter().position(|t| t == trait_name) {
+            self.addon_emblem_traits.remove(pos);
+        } else {
+            self.addon_emblem_traits.push(trait_name.to_string());
+        }
+    }
+
+    pub(crate) fn lock_addon_target_champion(&mut self, champ_name: &str) {
+        let trimmed = champ_name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.board.active_special_quest == trimmed {
+            self.board.active_special_quest.clear();
+            self.status_banner = format!("已取消本局特殊解锁目标【{trimmed}】");
+        } else {
+            self.board.active_special_quest = trimmed.to_string();
+            self.status_banner = format!(
+                "🎯 已锁定本局解锁目标【{trimmed}】，悬浮窗 4 行指令与商店留牌提醒已同步联动！"
+            );
+        }
+        self.recompute_local(None);
     }
 
     /// 独立按钮 1：重新同步【当前选中大版本】的官方棋子、羁绊、装备、符文与缺失头像贴图

@@ -148,6 +148,31 @@ impl TftHarnessApp {
                                 clicked_ctrl = true;
                                 self.open_floating_question_box();
                             }
+                            if !self.kb.season_addons.is_empty()
+                                && ui
+                                    .button("插件")
+                                    .icon(IconName::Sparkle)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip("打开本季 Addon 插件工作台")
+                                    .clicked()
+                            {
+                                clicked_ctrl = true;
+                                self.active_tab = 1;
+                                if !self.addon_panel_open
+                                    && let Some(target_id) = self
+                                        .kb
+                                        .season_addons
+                                        .iter()
+                                        .find(|a| {
+                                            !self.addon_disabled_ids.iter().any(|d| d == &a.id)
+                                        })
+                                        .map(|a| a.id.clone())
+                                {
+                                    self.select_or_toggle_addon(&target_id);
+                                }
+                            }
                             if ui
                                 .button("刷新")
                                 .icon(IconName::Refresh)

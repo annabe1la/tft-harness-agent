@@ -12,14 +12,14 @@ use crate::config::{
 use crate::economy::{
     ChaseStatus, ContestedAction, CurrentTurnXpActionKind, EconomyEngine, StreakScenario,
 };
-use crate::kb::{BASE_ITEM_COMPONENTS, KnowledgeBase, OpggMetaDeck};
+use crate::kb::{BASE_ITEM_COMPONENTS, KnowledgeBase, OpggMetaDeck, SeasonAddonManifest};
 use crate::llm::LlmClient;
 use crate::meta_advisor::{AugmentPickVerdict, CompCommitmentPhase, PrimaryGoalKind, QualityGateState};
 use crate::quest_solver::QuestActionKind;
 use crate::unit_compare::{RecommendedItemProfile, UnitCompareEngine};
 use crate::vision::VisionPipeline;
 use cpui::{Bitmap, Color, Gradient, IconName, Sizing, Style, Ui};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -1458,6 +1458,1193 @@ impl TftHarnessApp {
         }
     }
 
+    // ----------------------- 声明式 Season Addon 插件条与通用求解工作台 -----------------------
+    fn render_season_addons_bar_and_drawer(&mut self, ui: &mut Ui<'_>) {
+        if self.kb.season_addons.is_empty() {
+            return;
+        }
+
+        let addons: Vec<SeasonAddonManifest> = self.kb.season_addons.clone();
+        let enabled_count = addons
+            .iter()
+            .filter(|a| !self.addon_disabled_ids.iter().any(|d| d == &a.id))
+            .count();
+
+        let cyan_col = Color::hex(0x38bdf8);
+        let green_light = Color::hex(0x4ade80);
+        let purple_col = Color::hex(0xc084fc);
+        let muted_col = Color::hex(0x94a3b8);
+
+        let mut click_select_id: Option<String> = None;
+        let mut click_toggle_enable_id: Option<String> = None;
+
+        ui.container(
+            Style::column()
+                .w_fill()
+                .px(12)
+                .py(9)
+                .gap(8)
+                .bg(Color::hex(0x0c1526))
+                .border(1, Color::hex(0x243b5e))
+                .rounded(14),
+        )
+        .children(|ui| {
+            ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                ui.icon(IconName::Sparkle).size(15).text_color(purple_col);
+                ui.text("本季 Addon 插件")
+                    .text_size(12.2)
+                    .font_bold()
+                    .text_color(Color::hex(0xf1f5f9));
+                ui.badge(format_args!("{enabled_count}/{}", addons.len())).primary();
+
+                for manifest in &addons {
+                    let is_disabled = self.addon_disabled_ids.iter().any(|d| d == &manifest.id);
+                    let is_active = self.addon_panel_open
+                        && self.selected_addon_id == manifest.id
+                        && !is_disabled;
+                    let chip_border = if is_active {
+                        cyan_col.alpha(0.9)
+                    } else if is_disabled {
+                        Color::hex(0x1f2a3d)
+                    } else {
+                        Color::hex(0x2a4063)
+                    };
+                    let chip_bg = if is_active {
+                        Color::hex(0x112b4a)
+                    } else if is_disabled {
+                        Color::hex(0x090f1b)
+                    } else {
+                        Color::hex(0x0e192d)
+                    };
+
+                    ui.container(
+                        Style::row()
+                            .pl(4)
+                            .pr(2)
+                            .py(2)
+                            .gap(2)
+                            .items_center()
+                            .bg(chip_bg)
+                            .border(1, chip_border)
+                            .rounded(99),
+                    )
+                    .children(|ui| {
+                        let label = if is_disabled {
+                            format!("{} (已停用)", manifest.title)
+                        } else {
+                            manifest.title.clone()
+                        };
+                        let chip_btn = if is_active {
+                            ui.button(label).primary().small()
+                        } else if is_disabled {
+                            ui.button(label).ghost().small()
+                        } else {
+                            ui.button(label).outline().small()
+                        };
+                        if chip_btn
+                            .tooltip(if is_disabled {
+                                "此插件已停用，点击右侧开关重新启用"
+                            } else if manifest.subtitle.is_empty() {
+                                "点击展开或收起插件工作台"
+                            } else {
+                                manifest.subtitle.as_str()
+                            })
+                            .clicked()
+                            && !is_disabled
+                        {
+                            click_select_id = Some(manifest.id.clone());
+                        }
+
+                        if ui
+                            .button(if is_disabled { "启用" } else { "停用" })
+                            .icon(if is_disabled {
+                                IconName::Close
+                            } else {
+                                IconName::Check
+                            })
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(if is_disabled {
+                                format!("启用【{}】插件", manifest.title)
+                            } else {
+                                format!("停用【{}】插件", manifest.title)
+                            })
+                            .clicked()
+                        {
+                            click_toggle_enable_id = Some(manifest.id.clone());
+                        }
+                    });
+                }
+
+                if enabled_count == 0 {
+                    ui.text("当前所有插件已停用，点击芯片右侧开关即可启用")
+                        .text_size(11.0)
+                        .text_color(muted_col);
+                } else if !self.addon_panel_open {
+                    ui.text("点击插件芯片展开实时工作台")
+                        .text_size(11.0)
+                        .text_color(green_light.alpha(0.85));
+                }
+            });
+        });
+
+        if let Some(id) = click_toggle_enable_id {
+            self.toggle_addon_enabled(&id);
+        }
+        if let Some(id) = click_select_id {
+            self.select_or_toggle_addon(&id);
+        }
+
+        if !self.addon_panel_open {
+            return;
+        }
+        let Some(active_manifest) = self
+            .kb
+            .season_addons
+            .iter()
+            .find(|a| {
+                a.id == self.selected_addon_id
+                    && !self.addon_disabled_ids.iter().any(|d| d == &a.id)
+            })
+            .cloned()
+        else {
+            return;
+        };
+
+        match active_manifest.solver_kind.as_str() {
+            "multi_trait_puzzle" => self.render_addon_multi_trait_puzzle(ui, &active_manifest),
+            "dynamic_roster_unlock" => {
+                self.render_addon_dynamic_roster_unlock(ui, &active_manifest)
+            }
+            other => {
+                ui.container(
+                    Style::row()
+                        .w_fill()
+                        .p(12)
+                        .gap(8)
+                        .items_center()
+                        .bg(Color::hex(0x0b1322))
+                        .border(1, Color::hex(0x2a4063))
+                        .rounded(12),
+                )
+                .children(|ui| {
+                    ui.icon(IconName::Info).size(15).text_color(Color::hex(0xfbbf24));
+                    ui.text(format_args!(
+                        "【{}】使用了当前客户端暂不支持的求解器类型：{other}",
+                        active_manifest.title
+                    ))
+                    .text_sm()
+                    .text_color(muted_col);
+                });
+            }
+        }
+    }
+
+    fn render_addon_multi_trait_puzzle(
+        &mut self,
+        ui: &mut Ui<'_>,
+        manifest: &SeasonAddonManifest,
+    ) {
+        let cyan_col = Color::hex(0x38bdf8);
+        let green_light = Color::hex(0x4ade80);
+        let amber_light = Color::hex(0xfbbf24);
+        let muted_col = Color::hex(0x94a3b8);
+
+        let official_task = self
+            .kb
+            .hero_tasks
+            .iter()
+            .find(|t| !manifest.target_champion.is_empty() && t.name == manifest.target_champion)
+            .cloned();
+
+        let owned_set: BTreeSet<String> = self.addon_owned_units.iter().cloned().collect();
+        let locked_set: BTreeSet<String> = self.addon_locked_pillars.iter().cloned().collect();
+        let emblem_set: BTreeSet<String> = self.addon_emblem_traits.iter().cloned().collect();
+        let min_bps = self.kb.non_unique_trait_min_breakpoints();
+
+        // 构造带转职纹章偏移的等效 OCR 羁绊表（严格匹配求解器契约：emblem_bonus = ocr_v - unit_v）
+        let mut simulated_ocr: BTreeMap<String, u8> = BTreeMap::new();
+        if !self.addon_emblem_traits.is_empty() {
+            let mut unit_tr_cnt: BTreeMap<String, u8> = BTreeMap::new();
+            let mut unique_owned: BTreeSet<&str> = BTreeSet::new();
+            for u in self
+                .addon_locked_pillars
+                .iter()
+                .chain(self.addon_owned_units.iter())
+            {
+                if unique_owned.insert(u.as_str()) && self.kb.get_champion(u).is_some() {
+                    for tr in self
+                        .kb
+                        .effective_traits_of(u, &self.board.match_dynamic_traits)
+                    {
+                        *unit_tr_cnt.entry(tr).or_default() += 1;
+                    }
+                }
+            }
+            for tr in &self.addon_emblem_traits {
+                let base = unit_tr_cnt.get(tr).copied().unwrap_or(0);
+                let cur = simulated_ocr.get(tr).copied().unwrap_or(base);
+                simulated_ocr.insert(tr.clone(), cur.saturating_add(1));
+            }
+        }
+
+        let plan = self.kb.solve_combat_weighted_trait_puzzle(
+            &self.addon_locked_pillars,
+            &self.addon_owned_units,
+            &simulated_ocr,
+            &self.board.match_dynamic_traits,
+            self.addon_target_level,
+            self.addon_min_traits,
+        );
+
+        let dynamic_links: Vec<(String, usize)> = self
+            .board
+            .match_dynamic_traits
+            .iter()
+            .filter(|(_, members)| !members.is_empty())
+            .map(|(k, v)| (k.clone(), v.len()))
+            .collect();
+
+        let lv8_trio = if manifest.params.show_lv8_stabilize_trio
+            && !manifest.target_champion.is_empty()
+        {
+            self.kb
+                .recommend_lv8_stabilization_trio_for_7cost(&manifest.target_champion)
+        } else {
+            None
+        };
+
+        let cost_filter = self.addon_picker_cost_filter;
+        let mut filtered_champs: Vec<(String, u8)> = self
+            .kb
+            .champions
+            .iter()
+            .filter(|c| cost_filter == 0 || c.cost == cost_filter)
+            .map(|c| (c.name.clone(), c.cost))
+            .collect();
+        filtered_champs.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+        let is_target_locked = !manifest.target_champion.is_empty()
+            && self.board.active_special_quest == manifest.target_champion;
+
+        let mut set_level: Option<usize> = None;
+        let mut min_trait_delta: i32 = 0;
+        let mut do_import = false;
+        let mut do_clear = false;
+        let mut do_lock_target = false;
+        let mut set_cost_filter: Option<u8> = None;
+        let mut cycle_unit: Option<String> = None;
+        let mut toggle_emblem: Option<String> = None;
+
+        ui.container(
+            Style::column()
+                .w_fill()
+                .p(14)
+                .gap(10)
+                .bg(Color::hex(0x0b1424))
+                .border(1, cyan_col.alpha(0.5))
+                .rounded(16),
+        )
+        .children(|ui| {
+            // 顶栏：标题 + 目标人口切换(8/9/10) + 目标非单人羁绊(-/+)
+            ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                ui.icon(IconName::Layers).size(17).text_color(cyan_col);
+                ui.text(&manifest.title).text_size(14.0).font_bold();
+                if let Some(ref task) = official_task
+                    && let Some(req_lv) = task.required_level
+                {
+                    ui.badge(format_args!("官方要求 Lv.{req_lv}")).primary();
+                }
+                ui.spacer();
+
+                ui.row().items_center().gap(4).children(|ui| {
+                    ui.text("目标人口:").text_sm().muted();
+                    for lv in [8usize, 9, 10] {
+                        let btn = if self.addon_target_level == lv {
+                            ui.button(format!("{lv}")).primary().small()
+                        } else {
+                            ui.button(format!("{lv}")).outline().small()
+                        };
+                        if btn.clicked() {
+                            set_level = Some(lv);
+                        }
+                    }
+                });
+
+                ui.row().items_center().gap(4).children(|ui| {
+                    ui.text("目标羁绊:").text_sm().muted();
+                    if ui.button("-").outline().small().clicked() {
+                        min_trait_delta = -1;
+                    }
+                    ui.badge(format_args!("≥ {} 羁绊", self.addon_min_traits));
+                    if ui.button("+").outline().small().clicked() {
+                        min_trait_delta = 1;
+                    }
+                });
+            });
+
+            // 官方任务描述或插件副标题
+            let desc_line = official_task
+                .as_ref()
+                .map(|t| t.desc.as_str())
+                .filter(|d| !d.trim().is_empty())
+                .unwrap_or(manifest.subtitle.as_str());
+            if !desc_line.is_empty() {
+                ui.text(desc_line)
+                    .w_fill()
+                    .line_height(17)
+                    .text_size(11.6)
+                    .text_color(Color::hex(0xcbd5e1));
+            }
+
+            // 快捷操作栏
+            ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                if ui
+                    .button("导入当前盘面")
+                    .icon(IconName::Download)
+                    .outline()
+                    .small()
+                    .tooltip("导入当前抓屏/手动盘面中的场上、备战席及已购入弈子")
+                    .clicked()
+                {
+                    do_import = true;
+                }
+                if ui
+                    .button("清空选择")
+                    .icon(IconName::RotateCcw)
+                    .ghost()
+                    .small()
+                    .clicked()
+                {
+                    do_clear = true;
+                }
+                if !manifest.target_champion.is_empty() {
+                    let lock_btn = if is_target_locked {
+                        ui.button(format!("已锁定本局目标：{}", manifest.target_champion))
+                            .icon(IconName::Lock)
+                            .primary()
+                            .small()
+                    } else {
+                        ui.button(format!("锁定本局目标：{}", manifest.target_champion))
+                            .icon(IconName::Unlock)
+                            .outline()
+                            .small()
+                    };
+                    if lock_btn.clicked() {
+                        do_lock_target = true;
+                    }
+                }
+                ui.text("点选三态：暗框未选 → 绿框已有(✓) → 金框锁死(锁) → 取消")
+                    .text_size(10.8)
+                    .text_color(muted_col);
+            });
+
+            // 跨 Addon 动态羁绊联动提示条
+            if !dynamic_links.is_empty() {
+                let summary: Vec<String> = dynamic_links
+                    .iter()
+                    .map(|(n, c)| format!("【{n}】{c} 名成员"))
+                    .collect();
+                ui.container(
+                    Style::row()
+                        .w_fill()
+                        .px(10)
+                        .py(6)
+                        .gap(6)
+                        .items_center()
+                        .bg(Color::hex(0x063826).alpha(0.7))
+                        .border(1, green_light.alpha(0.55))
+                        .rounded(9),
+                )
+                .children(|ui| {
+                    ui.icon(IconName::Link).size(14).text_color(green_light);
+                    ui.text(format_args!(
+                        "已自动纳入本局 {} 参与拼图求解！",
+                        summary.join("、")
+                    ))
+                    .w_fill()
+                    .text_size(11.4)
+                    .font_medium()
+                    .text_color(Color::hex(0xd1fae5));
+                });
+            }
+
+            // 费级快筛条
+            ui.flow().w_fill().items_center().gap(5).children(|ui| {
+                ui.text("费级筛选:").text_sm().muted();
+                for (fv, lbl) in [
+                    (0u8, "全部"),
+                    (1, "1费"),
+                    (2, "2费"),
+                    (3, "3费"),
+                    (4, "4费"),
+                    (5, "5费"),
+                    (7, "7费"),
+                ] {
+                    let btn = if cost_filter == fv {
+                        ui.button(lbl).primary().small()
+                    } else {
+                        ui.button(lbl).outline().small()
+                    };
+                    if btn.clicked() {
+                        set_cost_filter = Some(fv);
+                    }
+                }
+                ui.badge(format_args!(
+                    "已选 {} / 锁死 {}",
+                    owned_set.len(),
+                    locked_set.len()
+                ));
+            });
+
+            // 棋子头像三态点选网格
+            ui.flow().w_fill().gap(6).children(|ui| {
+                for (idx, (cname, _cost)) in filtered_champs.iter().enumerate() {
+                    let is_locked = locked_set.contains(cname);
+                    let is_owned = owned_set.contains(cname);
+                    let (b_col, bg_col, tag_txt, tag_col) = if is_locked {
+                        (amber_light, Color::hex(0x2a1e07), "锁", amber_light)
+                    } else if is_owned {
+                        (green_light, Color::hex(0x092418), "✓", green_light)
+                    } else {
+                        (Color::hex(0x1f2e47), Color::hex(0x09101d), "", muted_col)
+                    };
+
+                    ui.key(("addon_puzzle_pick", idx), |ui| {
+                        let (_, tile_resp) = ui
+                            .container(
+                                Style::column()
+                                    .w(64)
+                                    .p(4)
+                                    .gap(2)
+                                    .items_center()
+                                    .bg(bg_col)
+                                    .border(if is_locked || is_owned { 2 } else { 1 }, b_col)
+                                    .rounded(9),
+                            )
+                            .children_with_response(|ui| {
+                                ui.container(Style::stack()).children(|ui| {
+                                    draw_champ_avatar(
+                                        ui,
+                                        &self.champ_bitmaps,
+                                        &self.kb,
+                                        cname,
+                                        34,
+                                    );
+                                    if !tag_txt.is_empty() {
+                                        ui.container(
+                                            Style::row()
+                                                .absolute()
+                                                .top(-3)
+                                                .right(-4)
+                                                .px(3)
+                                                .py(0)
+                                                .bg(b_col)
+                                                .rounded(4),
+                                        )
+                                        .children(|ui| {
+                                            ui.text(tag_txt)
+                                                .text_size(9.2)
+                                                .font_bold()
+                                                .text_color(Color::hex(0x060a12));
+                                        });
+                                    }
+                                });
+                                ui.text(cname)
+                                    .text_size(10.0)
+                                    .text_color(if is_locked || is_owned {
+                                        tag_col
+                                    } else {
+                                        Color::hex(0xcbd5e1)
+                                    })
+                                    .truncate();
+                            });
+                        if tile_resp.clicked() {
+                            cycle_unit = Some(cname.clone());
+                        }
+                    });
+                }
+            });
+
+            // 转职纹章点选条（动态读取全部非单人羁绊）
+            if !min_bps.is_empty() {
+                ui.flow().w_fill().items_center().gap(5).children(|ui| {
+                    ui.text("转职纹章(+1):").text_sm().muted();
+                    for tr in min_bps.keys() {
+                        let picked = emblem_set.contains(tr);
+                        let btn = if picked {
+                            ui.button(format!("✓ {tr}")).primary().small()
+                        } else {
+                            ui.button(tr).outline().small()
+                        };
+                        if btn.clicked() {
+                            toggle_emblem = Some(tr.clone());
+                        }
+                    }
+                });
+            }
+
+            // 实时求解结果区
+            let solved_cnt = plan.solved_active_traits.len();
+            let target_cnt = self.addon_min_traits;
+            let achieved = solved_cnt >= target_cnt;
+
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(12)
+                    .gap(8)
+                    .bg(Color::hex(0x080f1c))
+                    .border(
+                        1,
+                        if achieved {
+                            green_light.alpha(0.65)
+                        } else {
+                            amber_light.alpha(0.6)
+                        },
+                    )
+                    .rounded(12),
+            )
+            .children(|ui| {
+                ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                    if achieved {
+                        ui.badge(format_args!(
+                            "✅ 拼图激活 {solved_cnt} / {target_cnt} 个非单人羁绊 · 已达标！"
+                        ))
+                        .success();
+                    } else {
+                        let gap = target_cnt.saturating_sub(solved_cnt);
+                        ui.badge(format_args!(
+                            "拼图激活 {solved_cnt} / {target_cnt} 个非单人羁绊 · 还差 {gap} 个"
+                        ));
+                    }
+                    ui.text(format_args!(
+                        "目标人口 Lv.{} · 当前已激活 {} 个",
+                        plan.team_slots,
+                        plan.current_active_non_unique.len()
+                    ))
+                    .text_sm()
+                    .muted();
+                });
+
+                // 推荐阵容头像卡
+                if !plan.solved_roster.is_empty() {
+                    ui.flow().w_fill().gap(6).children(|ui| {
+                        for (rname, rcost) in &plan.solved_roster {
+                            let is_locked = locked_set.contains(rname);
+                            let is_owned = owned_set.contains(rname);
+                            let (badge_txt, badge_col, border_col) = if is_locked {
+                                ("锁", amber_light, amber_light.alpha(0.85))
+                            } else if is_owned {
+                                ("已有 ✓", green_light, green_light.alpha(0.75))
+                            } else {
+                                ("需补 +", cyan_col, cyan_col.alpha(0.5))
+                            };
+
+                            ui.container(
+                                Style::column()
+                                    .w(76)
+                                    .p(5)
+                                    .gap(3)
+                                    .items_center()
+                                    .bg(Color::hex(0x0d1729))
+                                    .border(1, border_col)
+                                    .rounded(10),
+                            )
+                            .children(|ui| {
+                                draw_champ_avatar(
+                                    ui,
+                                    &self.champ_bitmaps,
+                                    &self.kb,
+                                    rname,
+                                    34,
+                                );
+                                ui.text(format_args!("{rname}({rcost})"))
+                                    .text_size(10.0)
+                                    .font_medium()
+                                    .truncate();
+                                ui.text(badge_txt)
+                                    .text_size(9.8)
+                                    .font_bold()
+                                    .text_color(badge_col);
+                            });
+                        }
+                    });
+                }
+
+                // 激活的非单人羁绊标签清单
+                if !plan.solved_active_traits.is_empty() {
+                    ui.flow().w_fill().items_center().gap(5).children(|ui| {
+                        ui.text("激活羁绊:").text_sm().muted();
+                        for tr in &plan.solved_active_traits {
+                            ui.badge(tr).success();
+                        }
+                    });
+                }
+
+                // 8 人口锁血三支柱（由 manifest.params.show_lv8_stabilize_trio 控制）
+                if let Some((holder, bis_items, ranged_carry, main_tank)) = lv8_trio {
+                    ui.container(Style::row().w_fill().h(1).bg(Color::hex(0x1e2f4a)))
+                        .children(|_| {});
+                    ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                        ui.text("🛡 8人口锁血三支柱:")
+                            .text_sm()
+                            .font_bold()
+                            .text_color(amber_light);
+
+                        ui.row().items_center().gap(4).children(|ui| {
+                            draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, &holder, 24);
+                            ui.text(format_args!("打工:{holder}")).text_sm().font_bold();
+                        });
+
+                        if !bis_items.is_empty() {
+                            ui.flow().items_center().gap(4).children(|ui| {
+                                ui.text("神装:").text_sm().muted();
+                                for it in &bis_items {
+                                    ui.row().items_center().gap(2).children(|ui| {
+                                        if let Some(ibmp) = self.item_bitmaps.get(it) {
+                                            ui.image(ibmp).size(18, 18).alt(it).tooltip(it);
+                                        }
+                                        ui.text(it).text_size(11.0).text_color(Color::hex(0xfde68a));
+                                    });
+                                }
+                            });
+                        }
+
+                        ui.row().items_center().gap(4).children(|ui| {
+                            draw_champ_avatar(
+                                ui,
+                                &self.champ_bitmaps,
+                                &self.kb,
+                                &ranged_carry,
+                                24,
+                            );
+                            ui.text(format_args!("主C:{ranged_carry}")).text_sm();
+                        });
+
+                        ui.row().items_center().gap(4).children(|ui| {
+                            draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, &main_tank, 24);
+                            ui.text(format_args!("主坦:{main_tank}")).text_sm();
+                        });
+                    });
+                }
+            });
+        });
+
+        if let Some(lv) = set_level {
+            self.addon_target_level = lv.clamp(4, 10);
+        }
+        if min_trait_delta != 0 {
+            self.addon_min_traits =
+                (self.addon_min_traits as i32 + min_trait_delta).clamp(1, 14) as usize;
+        }
+        if do_import {
+            self.import_board_into_addon();
+        }
+        if do_clear {
+            self.addon_owned_units.clear();
+            self.addon_locked_pillars.clear();
+            self.addon_emblem_traits.clear();
+        }
+        if do_lock_target {
+            self.lock_addon_target_champion(&manifest.target_champion);
+        }
+        if let Some(fv) = set_cost_filter {
+            self.addon_picker_cost_filter = fv;
+        }
+        if let Some(unit) = cycle_unit {
+            self.cycle_addon_unit_state(&unit);
+        }
+        if let Some(tr) = toggle_emblem {
+            self.toggle_addon_emblem(&tr);
+        }
+    }
+
+    fn render_addon_dynamic_roster_unlock(
+        &mut self,
+        ui: &mut Ui<'_>,
+        manifest: &SeasonAddonManifest,
+    ) {
+        let pink_col = Color::hex(0xf472b6);
+        let green_light = Color::hex(0x4ade80);
+        let cyan_col = Color::hex(0x38bdf8);
+        let amber_light = Color::hex(0xfbbf24);
+        let muted_col = Color::hex(0x94a3b8);
+
+        let dyn_trait = manifest.params.dynamic_trait_name.clone();
+        if dyn_trait.is_empty() {
+            ui.container(
+                Style::row()
+                    .w_fill()
+                    .p(12)
+                    .bg(Color::hex(0x0b1322))
+                    .border(1, Color::hex(0x2a4063))
+                    .rounded(12),
+            )
+            .children(|ui| {
+                ui.text(format_args!(
+                    "【{}】缺少 dynamic_trait_name 参数配置",
+                    manifest.title
+                ))
+                .text_sm()
+                .text_color(muted_col);
+            });
+            return;
+        }
+
+        let official_task = self
+            .kb
+            .hero_tasks
+            .iter()
+            .find(|t| !manifest.target_champion.is_empty() && t.name == manifest.target_champion)
+            .cloned();
+
+        let roster = self
+            .board
+            .match_dynamic_traits
+            .get(&dyn_trait)
+            .cloned()
+            .unwrap_or_default();
+        let roster_set: BTreeSet<String> = roster.iter().cloned().collect();
+        let cur_procs = self
+            .board
+            .dynamic_trait_proc_counts
+            .get(&dyn_trait)
+            .copied()
+            .unwrap_or(0);
+        let rule_target_procs = self
+            .kb
+            .season_rules
+            .dynamic_roster_traits
+            .get(&dyn_trait)
+            .map(|r| r.unlock_proc_target)
+            .unwrap_or(0);
+        let target_procs = rule_target_procs
+            .max(manifest.params.proc_target_count.max(0) as u32)
+            .max(1);
+        let is_target_locked = !manifest.target_champion.is_empty()
+            && self.board.active_special_quest == manifest.target_champion;
+
+        let cost_filter = self.addon_picker_cost_filter;
+        let mut filtered_champs: Vec<(String, u8)> = self
+            .kb
+            .champions
+            .iter()
+            .filter(|c| cost_filter == 0 || c.cost == cost_filter)
+            .map(|c| (c.name.clone(), c.cost))
+            .collect();
+        filtered_champs.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+        let plan = self.kb.solve_dynamic_roster_plan(&dyn_trait, &roster);
+
+        let mut proc_delta: Option<i32> = None;
+        let mut proc_reset = false;
+        let mut do_lock_target = false;
+        let mut do_import_board = false;
+        let mut do_clear_roster = false;
+        let mut set_cost_filter: Option<u8> = None;
+        let mut toggle_member: Option<String> = None;
+
+        ui.container(
+            Style::column()
+                .w_fill()
+                .p(14)
+                .gap(10)
+                .bg(Color::hex(0x0b1424))
+                .border(1, pink_col.alpha(0.5))
+                .rounded(16),
+        )
+        .children(|ui| {
+            // 顶栏
+            ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                ui.icon(IconName::Sparkle).size(17).text_color(pink_col);
+                ui.text(&manifest.title).text_size(14.0).font_bold();
+                ui.badge(format_args!("已选 {} 名【{dyn_trait}】成员", roster.len()));
+                if let Some(ref task) = official_task
+                    && let Some(req_lv) = task.required_level
+                {
+                    ui.badge(format_args!("官方要求 Lv.{req_lv}")).primary();
+                }
+                ui.spacer();
+                if !manifest.target_champion.is_empty() {
+                    let lock_btn = if is_target_locked {
+                        ui.button(format!("已锁定本局目标：{}", manifest.target_champion))
+                            .icon(IconName::Lock)
+                            .primary()
+                            .small()
+                    } else {
+                        ui.button(format!("锁定本局目标：{}", manifest.target_champion))
+                            .icon(IconName::Unlock)
+                            .outline()
+                            .small()
+                    };
+                    if lock_btn.clicked() {
+                        do_lock_target = true;
+                    }
+                }
+            });
+
+            // 优先展示与正式服/season_rules 实装值一致的说明（防止官方静态 JS 滞后导致 15/20 冲突）
+            let desc_line = if !manifest.subtitle.trim().is_empty() {
+                manifest.subtitle.as_str()
+            } else {
+                official_task
+                    .as_ref()
+                    .map(|t| t.desc.as_str())
+                    .unwrap_or("")
+            };
+            if !desc_line.is_empty() {
+                ui.text(desc_line)
+                    .w_fill()
+                    .line_height(17)
+                    .text_size(11.6)
+                    .text_color(Color::hex(0xcbd5e1));
+            }
+
+            // 触发进度条与快捷按钮
+            let ratio = ((cur_procs as f32) / (target_procs as f32)).clamp(0.0, 1.0);
+            let done = cur_procs >= target_procs;
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(10)
+                    .gap(6)
+                    .bg(Color::hex(0x09111f))
+                    .border(
+                        1,
+                        if done {
+                            green_light.alpha(0.65)
+                        } else {
+                            pink_col.alpha(0.4)
+                        },
+                    )
+                    .rounded(11),
+            )
+            .children(|ui| {
+                ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                    ui.text(format_args!(
+                        "灵光一闪 / 触发计数：{cur_procs} / {target_procs}"
+                    ))
+                    .text_sm()
+                    .font_bold()
+                    .text_color(if done { green_light } else { pink_col });
+                    if done {
+                        ui.badge("已达成").success();
+                    }
+                    ui.spacer();
+                    if ui.button("-1").outline().small().clicked() {
+                        proc_delta = Some(-1);
+                    }
+                    if ui.button("+1").primary().small().clicked() {
+                        proc_delta = Some(1);
+                    }
+                    if ui.button("+3").outline().small().clicked() {
+                        proc_delta = Some(3);
+                    }
+                    if ui.button("归零").ghost().small().clicked() {
+                        proc_reset = true;
+                    }
+                });
+
+                ui.container(
+                    Style::row()
+                        .w_fill()
+                        .h(8)
+                        .bg(Color::hex(0x162238))
+                        .rounded(4),
+                )
+                .children(|ui| {
+                    if ratio > 0.0 {
+                        ui.container(
+                            Style::row()
+                                .w(Sizing::Grow(ratio))
+                                .h(8)
+                                .bg(if done { green_light } else { pink_col })
+                                .rounded(4),
+                        )
+                        .children(|_| {});
+                    }
+                    if ratio < 1.0 {
+                        ui.container(
+                            Style::row()
+                                .w(Sizing::Grow((1.0 - ratio).max(0.001)))
+                                .h(8),
+                        )
+                        .children(|_| {});
+                    }
+                });
+            });
+
+            // 快捷操作与费级快筛
+            ui.flow().w_fill().items_center().gap(6).children(|ui| {
+                if ui
+                    .button("一键导入场上棋子")
+                    .icon(IconName::Download)
+                    .outline()
+                    .small()
+                    .clicked()
+                {
+                    do_import_board = true;
+                }
+                if !roster.is_empty()
+                    && ui
+                        .button("清空名单")
+                        .icon(IconName::RotateCcw)
+                        .ghost()
+                        .small()
+                        .clicked()
+                {
+                    do_clear_roster = true;
+                }
+                ui.text("费级:").text_sm().muted();
+                for (fv, lbl) in [
+                    (0u8, "全部"),
+                    (1, "1费"),
+                    (2, "2费"),
+                    (3, "3费"),
+                    (4, "4费"),
+                    (5, "5费"),
+                    (7, "7费"),
+                ] {
+                    let btn = if cost_filter == fv {
+                        ui.button(lbl).primary().small()
+                    } else {
+                        ui.button(lbl).outline().small()
+                    };
+                    if btn.clicked() {
+                        set_cost_filter = Some(fv);
+                    }
+                }
+            });
+
+            // 已选成员快捷标签
+            if !roster.is_empty() {
+                ui.flow().w_fill().items_center().gap(5).children(|ui| {
+                    ui.text("当前成员(点击移出):").text_sm().muted();
+                    for m in &roster {
+                        let mut remove_it = false;
+                        ui.container(
+                            Style::row()
+                                .px(6)
+                                .py(2)
+                                .gap(4)
+                                .items_center()
+                                .bg(Color::hex(0x1f142b))
+                                .border(1, pink_col.alpha(0.7))
+                                .rounded(9),
+                        )
+                        .children(|ui| {
+                            draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, m, 20);
+                            if ui.button(format_args!("{m} ×")).ghost().small().clicked() {
+                                remove_it = true;
+                            }
+                        });
+                        if remove_it {
+                            toggle_member = Some(m.clone());
+                        }
+                    }
+                });
+            }
+
+            // 成员点选头像网格（与 match_dynamic_traits 实时互通）
+            ui.flow().w_fill().gap(6).children(|ui| {
+                for (idx, (cname, _cost)) in filtered_champs.iter().enumerate() {
+                    let picked = roster_set.contains(cname);
+                    let b_col = if picked {
+                        pink_col
+                    } else {
+                        Color::hex(0x1f2e47)
+                    };
+                    let bg_col = if picked {
+                        Color::hex(0x28132b)
+                    } else {
+                        Color::hex(0x09101d)
+                    };
+
+                    ui.key(("addon_dyn_pick", idx), |ui| {
+                        let (_, tile_resp) = ui
+                            .container(
+                                Style::column()
+                                    .w(64)
+                                    .p(4)
+                                    .gap(2)
+                                    .items_center()
+                                    .bg(bg_col)
+                                    .border(if picked { 2 } else { 1 }, b_col)
+                                    .rounded(9),
+                            )
+                            .children_with_response(|ui| {
+                                ui.container(Style::stack()).children(|ui| {
+                                    draw_champ_avatar(
+                                        ui,
+                                        &self.champ_bitmaps,
+                                        &self.kb,
+                                        cname,
+                                        34,
+                                    );
+                                    if picked {
+                                        ui.container(
+                                            Style::row()
+                                                .absolute()
+                                                .top(-3)
+                                                .right(-4)
+                                                .px(3)
+                                                .py(0)
+                                                .bg(pink_col)
+                                                .rounded(4),
+                                        )
+                                        .children(|ui| {
+                                            ui.text("✓")
+                                                .text_size(9.2)
+                                                .font_bold()
+                                                .text_color(Color::hex(0x060a12));
+                                        });
+                                    }
+                                });
+                                ui.text(cname)
+                                    .text_size(10.0)
+                                    .text_color(if picked {
+                                        pink_col
+                                    } else {
+                                        Color::hex(0xcbd5e1)
+                                    })
+                                    .truncate();
+                            });
+                        if tile_resp.clicked() {
+                            toggle_member = Some(cname.clone());
+                        }
+                    });
+                }
+            });
+
+            // 实时求解结果区
+            if let Some(p) = plan {
+                ui.container(
+                    Style::column()
+                        .w_fill()
+                        .p(12)
+                        .gap(8)
+                        .bg(Color::hex(0x080f1c))
+                        .border(1, pink_col.alpha(0.5))
+                        .rounded(12),
+                )
+                .children(|ui| {
+                    ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                        ui.text(format_args!(
+                            "无公式核心过渡阵（{} 人）:",
+                            p.best_core_units.len()
+                        ))
+                        .text_sm()
+                        .font_bold()
+                        .text_color(pink_col);
+                        for cu in &p.best_core_units {
+                            ui.row().items_center().gap(4).children(|ui| {
+                                draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, cu, 26);
+                                ui.text(cu).text_sm().font_bold();
+                            });
+                        }
+                    });
+
+                    if !p.bridge_units.is_empty() {
+                        ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text("外部高重叠桥梁卡:")
+                                .text_sm()
+                                .font_bold()
+                                .text_color(cyan_col);
+                            for (bu, btrs) in &p.bridge_units {
+                                ui.row().items_center().gap(4).children(|ui| {
+                                    draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, bu, 26);
+                                    ui.text(format_args!("{bu}(+{})", btrs.join("/"))).text_sm();
+                                });
+                            }
+                        });
+                    }
+
+                    if !p.activated_synergies.is_empty() {
+                        ui.flow().w_fill().items_center().gap(5).children(|ui| {
+                            ui.text("闭合羁绊:").text_sm().muted();
+                            for syn in &p.activated_synergies {
+                                ui.badge(syn).success();
+                            }
+                        });
+                    }
+
+                    let back_d = p.best_backline_driver.as_deref().unwrap_or("高攻速后排");
+                    let front_d = p.best_frontline_driver.as_deref().unwrap_or("前排主坦");
+                    ui.flow().w_fill().items_center().gap(8).children(|ui| {
+                        ui.text("⚡ 高频叠层带装司机:")
+                            .text_sm()
+                            .font_bold()
+                            .text_color(amber_light);
+                        if let Some(ref b) = p.best_backline_driver {
+                            draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, b, 22);
+                        }
+                        ui.text(format_args!("后排：{back_d}")).text_sm();
+                        if let Some(ref f) = p.best_frontline_driver {
+                            draw_champ_avatar(ui, &self.champ_bitmaps, &self.kb, f, 22);
+                        }
+                        ui.text(format_args!("前排：{front_d}")).text_sm();
+                    });
+                });
+            }
+        });
+
+        let mut recompute = false;
+        if let Some(delta) = proc_delta {
+            let entry = self
+                .board
+                .dynamic_trait_proc_counts
+                .entry(dyn_trait.clone())
+                .or_insert(0);
+            *entry = (*entry as i32 + delta).clamp(0, 999) as u32;
+            recompute = true;
+        }
+        if proc_reset {
+            self.board.dynamic_trait_proc_counts.insert(dyn_trait.clone(), 0);
+            recompute = true;
+        }
+        if do_lock_target {
+            self.lock_addon_target_champion(&manifest.target_champion);
+        }
+        if do_import_board {
+            let entry = self
+                .board
+                .match_dynamic_traits
+                .entry(dyn_trait.clone())
+                .or_default();
+            for u in &self.board.ally_units {
+                if self.kb.get_champion(&u.name).is_some() && !entry.iter().any(|x| x == &u.name) {
+                    entry.push(u.name.clone());
+                }
+            }
+            recompute = true;
+        }
+        if do_clear_roster {
+            self.board.match_dynamic_traits.remove(&dyn_trait);
+            recompute = true;
+        }
+        if let Some(fv) = set_cost_filter {
+            self.addon_picker_cost_filter = fv;
+        }
+        if let Some(m) = toggle_member {
+            let entry = self
+                .board
+                .match_dynamic_traits
+                .entry(dyn_trait)
+                .or_default();
+            if let Some(pos) = entry.iter().position(|x| x == &m) {
+                entry.remove(pos);
+            } else {
+                entry.push(m);
+            }
+            recompute = true;
+        }
+        if recompute {
+            self.recompute_local(None);
+        }
+    }
+
     // ----------------------- Tab 2: 💰 全自动屏幕经济感知 & 清晰上人口全景规划系统 -----------------------
     fn render_tab_realtime_economy(&mut self, ui: &mut Ui<'_>) {
         let green_col = Color::hex(0x22c55e);
@@ -1503,6 +2690,8 @@ impl TftHarnessApp {
             .collect();
 
         ui.column().w_fill().gap(14).pb(28).children(|ui| {
+            self.render_season_addons_bar_and_drawer(ui);
+
             let ec = &self.meta_report.econ_curve;
             let et = &self.econ_timeline;
             let alp = &et.auto_level_plan;

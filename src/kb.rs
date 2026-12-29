@@ -762,6 +762,40 @@ impl SeasonProfileInfo {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SeasonAddonParams {
+    #[serde(default)]
+    pub default_level: usize,
+    #[serde(default)]
+    pub min_non_unique_traits: usize,
+    #[serde(default)]
+    pub show_lv8_stabilize_trio: bool,
+    /// 动态随机名单羁绊名称（如 "合奏"），供 `dynamic_roster_unlock` 类 Addon 读取
+    #[serde(default)]
+    pub dynamic_trait_name: String,
+    /// 目标触发次数（以 season_rules 与正式服实装为准，如娑娜 20 次【灵光一闪】）
+    #[serde(default)]
+    pub proc_target_count: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SeasonAddonManifest {
+    pub id: String,
+    #[serde(default)]
+    pub season_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub target_champion: String,
+    /// 通用内置求解器类型："multi_trait_puzzle" | "dynamic_roster_unlock"
+    pub solver_kind: String,
+    #[serde(default = "default_true")]
+    pub enabled_by_default: bool,
+    #[serde(default)]
+    pub params: SeasonAddonParams,
+}
+
 #[derive(Debug, Clone)]
 pub struct KnowledgeBase {
     pub season_id: String,
@@ -792,6 +826,7 @@ pub struct KnowledgeBase {
     item_by_name: BTreeMap<String, ItemData>,
     en_to_cn_champ: BTreeMap<String, String>,
     en_to_cn_item: BTreeMap<String, String>,
+    pub season_addons: Vec<SeasonAddonManifest>,
 }
 
 impl KnowledgeBase {
@@ -1452,6 +1487,7 @@ impl KnowledgeBase {
         let champ_by_name: BTreeMap<String, ChampionData> =
             champions.iter().map(|c| (c.name.clone(), c.clone())).collect();
         let sprite_templates = load_season_sprite_templates(base_dir, &resolved_id, &champ_by_name);
+        let season_addons = load_season_addons(base_dir, &resolved_id);
         let trait_by_name = traits.iter().map(|t| (t.name.clone(), t.clone())).collect();
         let item_by_name = items.iter().map(|it| (it.name.clone(), it.clone())).collect();
 
@@ -1481,6 +1517,7 @@ impl KnowledgeBase {
             item_by_name,
             en_to_cn_champ,
             en_to_cn_item,
+            season_addons,
         }
     }
 
@@ -4593,6 +4630,47 @@ pub fn compile_sprite_template(
         norm_rgb: raw_rgb,
         avg_rgb: [sum_r / n, sum_g / n, sum_b / n],
     })
+}
+
+fn load_season_addons(base_dir: &Path, season_id: &str) -> Vec<SeasonAddonManifest> {
+    let dir = KnowledgeBase::season_dir(base_dir, season_id).join("addons");
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        })
+        .collect();
+    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+
+    let mut out = Vec::new();
+    for p in files {
+        let Ok(raw) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let Ok(mut manifest) = serde_json::from_str::<SeasonAddonManifest>(&raw) else {
+            continue;
+        };
+        manifest.id = manifest.id.trim().to_string();
+        manifest.solver_kind = manifest.solver_kind.trim().to_string();
+        if manifest.id.is_empty() || manifest.solver_kind.is_empty() {
+            continue;
+        }
+        if manifest.season_id.trim().is_empty() {
+            manifest.season_id = season_id.to_string();
+        }
+        out.push(manifest);
+    }
+    out
 }
 
 fn load_season_sprite_templates(

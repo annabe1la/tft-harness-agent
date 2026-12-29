@@ -1,0 +1,14 @@
+{
+  "id": "sona_collab_addon",
+  "season_id": "2026.S19",
+  "title": "合奏·琴女解锁器",
+  "subtitle": "Lv.10 · 【合奏】PVP 灵光一闪 20 次解锁娑娜",
+  "target_champion": "娑娜",
+  "solver_kind": "dynamic_roster_unlock",
+  "enabled_by_default": true,
+  "params": {
+    "default_level": 10,
+    "dynamic_trait_name": "合奏",
+    "proc_target_count": 20
+  }
+}
